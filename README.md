@@ -190,8 +190,8 @@ GGUF stops with the reason.
   *Build And Tune*).
 
 **Then it derives the GPU/CPU split.** It loads the model once with
-`--fit-target 2048` on a spare port, with the context, batch, cache types and
-flash attention from `server.ini`'s `[*]` section, and records the fitter's
+`--fit-target 2048` on a spare port, with the context, batch, cache types,
+flash attention and load mode from `server.ini`'s `[*]` section, and records the fitter's
 choice in `LOAD` as `n-cpu-moe` with the fit line and date. **Close anything holding VRAM first**,
 because the split is sized from what is free at that moment.
 
@@ -213,6 +213,22 @@ generation speed. A model must reach 20 tok/s to be a candidate for the lineup.
 - If the request fails or returns no timing, a `WARNING` says the speed was not
   measured. An unmeasured model is never treated as fast.
 - `--no-probe` and `--refit` measure nothing.
+
+**Then it reads the RAM the loaded model holds.** After the speed request it
+prints the probe server's resident and swapped memory and what the box still has
+available, in MiB, and writes the same line into the builder's comment.
+
+- The load uses `server.ini`'s `load-mode`, so the weights are read into RAM as
+  the router reads them. Until 2026-12-04 the probe memory-mapped them, and its
+  result said nothing about RAM.
+- A swapped figure above 0 means the model did not fit in RAM at that moment,
+  even when the load succeeded.
+- If the server is gone or not ready, the line says the RAM was not measured,
+  with the reason.
+- Nothing stops a probe that runs the box out of RAM. For a model close to the
+  limit, watch memory during the load.
+- `--no-probe` and `--refit` do not read it. A refit still loads with the
+  model's own `load-mode`.
 
 The floor exists because a dense 27B model (`qwen38`, 2026-11-19) was scaffolded
 and spike-tested before anyone saw that it generates at 6.7 tok/s.

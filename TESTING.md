@@ -276,7 +276,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
-| `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, HuggingFace lookup, and the checksum handoff |
+| `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
 | `eval/test_failure_paths.py` | every runner stops when the model it is calling crashes, records a single failed call and keeps going, leaves no empty run folder after an abort, and ends quietly on Ctrl-C |
 | `eval/test_code.py` | `coding_tasks.py`: each fresh task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap |
 | `eval/test_tools.py` | the `run-tools.py` scorer: expected calls, argument normalization, the no-call tasks, answer checks, tool-error wording and the second round |

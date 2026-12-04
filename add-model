@@ -279,9 +279,12 @@ def refuse_if_router_busy() -> None:
 # for serving, and passing them would stop the fitter choosing one.
 # moe-cache-mib joined on 2026-11-11: the expert cache takes its own size in VRAM,
 # so a split fitted without it is that much too generous.
+# load-mode joined on 2026-12-04: the router reads the weights into RAM, and a
+# probe on llama-server's default memory-maps them, so it could not say whether
+# a model fits in RAM the way it is served.
 PROBE_FLAGS = (("ctx-size", "-c"), ("ubatch-size", "-ub"), ("cache-type-k", "-ctk"),
                ("cache-type-v", "-ctv"), ("flash-attn", "-fa"),
-               ("moe-cache-mib", "--moe-cache-mib"))
+               ("moe-cache-mib", "--moe-cache-mib"), ("load-mode", "-lm"))
 
 
 class Fit:
@@ -294,6 +297,10 @@ class Fit:
         # in `unmeasured`. Left at None/"" when no measurement was asked for.
         self.tok_s: float | None = None
         self.unmeasured = ""
+        # RAM once loaded, in MiB: (resident, swapped, still available on the
+        # box), or None with the reason in `ram_unmeasured`.
+        self.ram: tuple[int, int, int] | None = None
+        self.ram_unmeasured = ""
 
 
 def measure_speed(proc: subprocess.Popen, port: int, deadline: float) -> tuple[float | None, str]:
@@ -336,6 +343,42 @@ def measure_speed(proc: subprocess.Popen, port: int, deadline: float) -> tuple[f
     if not isinstance(speed, (int, float)) or speed <= 0:
         return None, "the reply carried no generation timing"
     return float(speed), ""
+
+
+def measure_ram(proc: subprocess.Popen, port: int) -> tuple[tuple[int, int, int] | None, str]:
+    """RAM the loaded probe server holds, and what the box has left, in MiB.
+
+    Returns ((resident, swapped, available), "") or (None, why not). Read only
+    from a server that answers /health: the offload line is printed while the
+    weights are still being read, so an earlier reading would be too small.
+    Swapped is reported beside resident because weights pushed to swap leave
+    the resident figure looking as if the model fitted.
+    """
+    if proc.poll() is not None:
+        return None, "the probe server had exited"
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with direct.open(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+            ready = resp.status == 200
+    except (urllib.error.URLError, OSError):
+        ready = False
+    if not ready:
+        return None, "the probe server was not ready, so its memory was still filling"
+
+    def kib(path: str, key: str) -> int | None:
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        m = re.search(rf"^{key}:\s+([0-9]+) kB", text, re.MULTILINE)
+        return int(m.group(1)) if m else None
+
+    status = f"/proc/{proc.pid}/status"
+    values = (kib(status, "VmRSS"), kib(status, "VmSwap"), kib("/proc/meminfo", "MemAvailable"))
+    if None in values:
+        return None, "the kernel reported no memory figures for the probe server"
+    resident, swapped, available = (v // 1024 for v in values)
+    return (resident, swapped, available), ""
 
 
 def shared_settings() -> dict[str, str]:
@@ -421,10 +464,13 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
                 die(f"the fit probe timed out after {FIT_TIMEOUT}s. Read the log: {log}")
             time.sleep(1)
         tok_s, unmeasured = (None, "")
+        ram, ram_unmeasured = (None, "")
         if speed:
             print(f"  Measuring generation speed ({SPEED_TOKENS} tokens, thinking off).")
             sys.stdout.flush()
             tok_s, unmeasured = measure_speed(proc, port, deadline)
+            # After the request, so the context it allocated is counted.
+            ram, ram_unmeasured = measure_ram(proc, port)
     finally:
         stop(proc)
 
@@ -464,6 +510,7 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
                   f"dense model: the fitter kept {on} of {total} layers on the GPU rather "
                   f"than offloading experts")
     fit.tok_s, fit.unmeasured = tok_s, unmeasured
+    fit.ram, fit.ram_unmeasured = ram, ram_unmeasured
     return fit
 
 
@@ -565,6 +612,11 @@ def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool) -> str
         out.append(f"# Speed at probe time: {fit.tok_s:.1f} tok/s generation, thinking off{verdict}")
     elif fit.unmeasured:
         out.append(f"# Speed not measured at probe time: {fit.unmeasured}.")
+    if fit.ram is not None:
+        out.append("# RAM at probe time: {} MiB resident, {} MiB swapped, {} MiB still "
+                   "available on the box.".format(*fit.ram))
+    elif fit.ram_unmeasured:
+        out.append(f"# RAM not measured at probe time: {fit.ram_unmeasured}.")
     out.append("LOAD=(")
     if fit.n:
         out.append(f"  '{fit.key} = {fit.n}'")
@@ -751,6 +803,12 @@ def main(argv: list[str]) -> int:
               f"{name}\n", file=sys.stderr)
     else:
         print("  speed:     not measured (--no-probe)")
+    if fit.ram is not None:
+        print("  ram:       {} MiB resident, {} MiB swapped, {} MiB still available".format(*fit.ram))
+    elif probe:
+        print(f"  ram:       not measured: {fit.ram_unmeasured}")
+    else:
+        print("  ram:       not measured (--no-probe)")
     if fit.n:
         print(f"  split:     {fit.key} = {fit.n}  ({fit.line})")
         print()

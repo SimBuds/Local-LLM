@@ -411,6 +411,8 @@ esac
 # "error" for a 500, or "down" for a server that never listens.
 port=""; prev=""
 for a in "$@"; do [ "$prev" = "--port" ] && port="$a"; prev="$a"; done
+# "gone" is a server that exits once it has loaded, before anything is read from it.
+if [ "${FAKE_SPEED:-40}" = "gone" ]; then exit 0; fi
 if [ "${FAKE_SPEED:-40}" = "down" ] || [ "$FAKE_MODE" = "silent" ] || [ -z "$port" ]; then
   while true; do sleep 1; done
 fi
@@ -540,6 +542,26 @@ class ProbeFitTests(AddModelTestCase):
         args = self.spawned_args()
         for flag in ("-ctk", "-ctv", "-fa"):
             self.assertNotIn(flag, args)
+
+    def test_probe_sends_the_load_mode_server_ini_sets(self):
+        # The router reads the weights into RAM (load-mode = none). A probe left
+        # on llama-server's default memory-maps them, so it says nothing about
+        # whether the model fits in RAM the way it will be served (2026-12-04).
+        (self.repo / "server.ini").write_text(
+            "[*]\nctx-size = 131072\nload-mode = none\n")
+        r = self.probe_run("spill", "loaded\n", "free-plain.gguf")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned_args()
+        self.assertIn("-lm", args)
+        self.assertEqual(args[args.index("-lm") + 1], "none")
+
+    def test_probe_sends_no_load_mode_server_ini_does_not_set(self):
+        # The router then loads with llama-server's default, so the probe must too.
+        (self.repo / "server.ini").write_text("[*]\nctx-size = 131072\n")
+        r = self.probe_run("spill", "defaultload\n", "free-plain.gguf")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for flag in ("-lm", "--load-mode"):
+            self.assertNotIn(flag, self.spawned_args())
 
     def test_probe_never_passes_the_pinning_keys(self):
         # Guard, not a regression test: server.ini pins fit = off and
@@ -681,6 +703,45 @@ class ProbeFitTests(AddModelTestCase):
         r = self.run_add_model(stdin="unprobed\n", args=["--no-probe", "free-plain.gguf"])
         self.assertIn("speed:     not measured (--no-probe)", r.stdout)
         self.assertNotIn("Speed at probe time", self.builder("unprobed"))
+
+    # --- RAM at probe time ----------------------------------------------------
+    # 2026-12-04: Qwen4 ships a 10.7 GiB table that has to sit in system RAM, and
+    # the probe reported VRAM and speed only.
+
+    RAM_LINE = re.compile(r"ram:       (\d+) MiB resident, (\d+) MiB swapped, "
+                          r"(\d+) MiB still available")
+
+    def test_ram_reading_is_printed_and_recorded_in_the_builder(self):
+        r = self.speed_run("40", name="weighed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = self.RAM_LINE.search(r.stdout)
+        self.assertIsNotNone(m, r.stdout)
+        # The fake server is a live Python process, so a real reading is above 0.
+        self.assertGreater(int(m.group(1)), 0)
+        self.assertGreater(int(m.group(3)), 0)
+        self.assertRegex(self.builder("weighed"),
+                         rf"# RAM at probe time: {m.group(1)} MiB resident, {m.group(2)} MiB "
+                         rf"swapped, {m.group(3)} MiB still available on the box\.")
+
+    def test_unmeasured_ram_is_said_and_never_shown_as_a_number(self):
+        # "down" never listens, so its memory may still be filling. "gone" has
+        # exited, so there is no process to read.
+        for speed, why in (("down", "not ready"), ("gone", "exited")):
+            with self.subTest(speed):
+                name = f"unweighed{speed}"
+                r = self.speed_run(speed, name=name, extra={"FIT_TIMEOUT": "4"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("ram:       not measured", r.stdout)
+                self.assertIn(why, r.stdout.split("ram:       not measured", 1)[1].splitlines()[0])
+                self.assertNotIn("MiB resident", r.stdout)
+                self.assertIn("# RAM not measured at probe time", self.builder(name))
+                self.assertNotIn("MiB resident", self.builder(name))
+
+    def test_no_probe_says_the_ram_was_not_measured(self):
+        r = self.run_add_model(stdin="unweighed\n", args=["--no-probe", "free-plain.gguf"])
+        self.assertIn("ram:       not measured (--no-probe)", r.stdout)
+        # "# RAM", because PARAMS contains the bare letters.
+        self.assertNotIn("# RAM", self.builder("unweighed"))
 
     def test_no_probe_flag_skips_the_probe_entirely(self):
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "FAKE_MODE": "spill",
@@ -988,6 +1049,23 @@ class RefitTests(AddModelTestCase):
     def test_refit_sends_no_moe_cache_a_model_does_not_set(self):
         self.refit("spill", "moetwo")
         self.assertNotIn("--moe-cache-mib", self.spawned_args())
+
+    def test_refit_probes_with_the_models_own_load_mode(self):
+        # A model's own load-mode wins over the shared one, as it does when served.
+        ini = self.repo / "models" / "models.ini"
+        text = ini.read_text().replace("fit = off\n", "fit = off\nload-mode = none\n", 1)
+        ini.write_text(text.replace("n-cpu-moe = 30\n", "n-cpu-moe = 30\nload-mode = mmap\n", 1))
+        old = time.time() - 30
+        os.utime(ini, (old, old))
+        r = self.refit("spill", "moe")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned_args()
+        self.assertEqual(args[args.index("-lm") + 1], "none")
+        self.args_file.unlink()
+        r = self.refit("spill", "moetwo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned_args()
+        self.assertEqual(args[args.index("-lm") + 1], "mmap")
 
     def test_dense_pin_is_compared_as_gpu_layers(self):
         r = self.refit("dense", "dense")
