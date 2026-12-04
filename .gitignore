@@ -4,3 +4,4 @@ models/
 memory/*.md
 !memory/*.example.md
 IMPLEMENT.md
+.scratch/

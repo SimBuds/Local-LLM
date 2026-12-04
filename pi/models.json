@@ -13,6 +13,11 @@
           "contextWindow": 131072
         },
         {
+          "id": "qwen4",
+          "name": "qwen4 (Qwen4 35B A3B, local)",
+          "contextWindow": 131072
+        },
+        {
           "id": "gemma",
           "name": "gemma (Gemma 4 26B A4B, local)",
           "contextWindow": 131072

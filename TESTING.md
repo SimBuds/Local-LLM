@@ -958,6 +958,70 @@ at once, which it has. No further work on the cause is planned.
 The notes below are retained for decision history. Prefer the current snapshot
 above when choosing a model today.
 
+### Qwen4 first load (2026-12-04)
+
+Qwen4-35B-A3B was loaded for the first time, from
+`unsloth/Qwen4-35B-A3B-GGUF` at UD-Q4_K_M, under the scaffold name `qwen4`.
+Both files matched HuggingFace's checksums.
+
+- **Build.** llama.cpp build 12992 (`a274a3948`), built into `build-next` and
+  not swapped in. Build 12605, the live one, predates Qwen4 support
+  (`74e7f4465`, 2026-12-03). Every number below is from 12992.
+- **Files.** Two files per quant: 22.04 GiB of weights and a 10.73 GiB file
+  that holds only the per-layer n-gram table. Today's `qwen` is one 21.1 GiB
+  file.
+- **Probe.** `./add-model` with `build-next` first on `PATH`, at 131072 context,
+  `ubatch-size` 1024, `q4_0` KV, flash attention on, `load-mode = none`, MTP on,
+  with 1125 MiB of the card held by other processes.
+
+| Reading | Value |
+|---|---|
+| Fit line | 42 layers (40 overflowing), 6361 MiB used, 2168 MiB free |
+| Split pinned | `n-cpu-moe = 40` |
+| Speed, thinking off | 31.2 tok/s (floor 20) |
+| RAM, probe server | 20356 MiB resident, 0 MiB swapped |
+| RAM left on the box | 2996 MiB available |
+| Load time | about 27 s |
+
+A scratch router on 8081 from the same build then served the built preset and
+answered one question twice (a trip from 14:10 to 16:45, no system prompt):
+
+| Thinking | Reply | Generation | Draft acceptance |
+|---|---|---|---|
+| off | correct, no `reasoning_content` | 31.1 tok/s (14 tokens) | 8 of 15 |
+| on | correct, `reasoning_content` filled | 40.6 tok/s (119 tokens) | 78 of 123 |
+
+- **`enable_thinking` works** through `chat_template_kwargs`, as it does for the
+  rest of the lineup.
+- **Where the memory is.** The served process held 21.5 GiB resident: 20.4 GiB
+  in shared anonymous buffers, 0.2 GiB of file pages, and 6272 MiB on the card.
+  Both GGUF files were also mapped read-only. The two files total 32.8 GiB, so
+  about 6 GiB was neither on the card nor resident. Which tensors that is was
+  not determined. If it is part of the n-gram table, the table is read from
+  disk as rows are needed, and resident memory will grow with use.
+- **The box is tight with it loaded.** About 3.0 to 3.2 GiB was available, and
+  swap in use rose from 5.0 to 7.0 GiB during the session, which is other
+  programs being pushed out.
+- **Slower than today's `qwen`**, which measured 49.9 to 58.8 tok/s at its pin
+  on 2026-11-20. These are single short requests, not a speed run.
+- **Not done yet:** any eval suite, and a measurement of RAM after long
+  prompts.
+
+`n-cpu-moe = 40` then passed the spike test (`./eval/spike-test.py qwen4`, with
+`build-next` first on `PATH`):
+
+| Cycle | Other GPU use | Peak | Min free | Load | Generation |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 3023 MiB | 9450 MiB | 790 MiB | 20.8 s | 26.7 tok/s |
+| 2 | 3051 MiB | 9434 MiB | 806 MiB | 19.0 s | 29.4 tok/s |
+| 3 | 3027 MiB | 9417 MiB | 823 MiB | 17.2 s | 31.5 tok/s |
+| 4 | 3016 MiB | 9405 MiB | 835 MiB | 17.4 s | 30.8 tok/s |
+| 5 | 3015 MiB | 9404 MiB | 836 MiB | 17.5 s | 31.3 tok/s |
+
+PASS, 5 of 5 cycles with no out-of-memory line. The 790 MiB left at the peak is
+less than `gemma` (about 1.3 GB) and the 3.6 `qwen` (about 1.1 GB) keep at their
+pins.
+
 ### Pi on the shell agent tasks (2026-11-21)
 
 The first scored run of Pi as a harness. `./eval/run-pi.py --models qwen gemma

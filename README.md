@@ -733,7 +733,7 @@ shell command, and recommend a container or VM.
 
 | File | Goes to, in the guest | What it sets |
 |---|---|---|
-| `pi/models.json` | `~/.pi/agent/models.json` | One provider, `local-llm`, at `http://localhost:8080/v1` (the guest end of an SSH reverse tunnel to the host's router), with `gemma`, `qwen` and `lite` at the served context of 131072. The key is a placeholder: the router accepts any. |
+| `pi/models.json` | `~/.pi/agent/models.json` | One provider, `local-llm`, at `http://localhost:8080/v1` (the guest end of an SSH reverse tunnel to the host's router), with `gemma`, `qwen`, `qwen4` and `lite` at the served context of 131072. The key is a placeholder: the router accepts any. |
 | `pi/settings.json` | `~/.pi/agent/settings.json` | `qwen` as the default model, install telemetry off, and Pi's built-in llama.cpp extension off. |
 
 - **The built-in llama.cpp extension stays off.** Its `/llama` command loads,
