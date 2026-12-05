@@ -1163,6 +1163,12 @@ repos, and one ended in a colon with no template after it.)
   file*. (2026-11-20)
   `nemotron` left the lineup on 2026-11-20 by Casey's decision, so its 50 is a
   record only. (2026-11-20)
+  `qwen4` (Qwen4 35B A3B, unsloth UD-Q4_K_M, two files) was fitted at 40 by
+  `./add-model` on 2026-12-04, on build 12992. It passed the spike test 5 of 5 at
+  about 3.0 GB of other GPU use, with 790 MiB free at the worst peak, less than
+  `gemma` and `qwen` keep. It holds about 20.4 GiB of RAM and leaves about
+  3 GiB available on the box, so RAM is its tighter limit. Details in
+  `TESTING.md`, *Qwen4 first load*. (2026-12-04)
 - **Locked: `load-mode = none` and `ubatch-size = 1024` in `server.ini`, with
   `lite` held at `ubatch-size = 512` in `build-lite`.** Measured on build 11022:
   prompt ingest 2.4× and 2.7× for gemma and qwen, with generation unchanged and
@@ -1227,6 +1233,10 @@ repos, and one ended in a colon with no template after it.)
   Changing the port, a model name, the context size, or the structured-output
   shape breaks those apps, so it needs Casey's approval and a matching change
   planned in each app's repo. `add-model` refuses all four names. (2026-09-15)
+  Jobhunt's config sent every task to `lite` when read on 2026-12-04. The router
+  also serves `qwen4` since that day. Casey kept the names as they are: `qwen`
+  stays on the Qwen3.6 file, and no app calls `qwen4` yet, so it is not a
+  contract name. (2026-12-04)
 - **A new model is added with `./add-model`, not by copying a builder.** It
   refuses a router name that collides with the `gemma` / `qwen` / `lite` / `freedom` contract,
   reads MTP support from the GGUF header rather than the filename (gemma4-26b

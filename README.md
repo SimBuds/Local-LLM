@@ -22,6 +22,7 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | 128K | 26 MoE layers on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` (two files) | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It leaves about 3 GiB of RAM free while loaded. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma` and `qwen` activate few
@@ -96,6 +97,7 @@ and names the path if its file is missing.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | `bartowski/google_gemma-4-26B-A4B-it-GGUF`, staged 2026-11-20. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` and `-00002-of-00002.gguf` | `unsloth/Qwen4-35B-A3B-GGUF`, folder `UD-Q4_K_M`, staged 2026-12-04. The second file holds only the per-layer n-gram table, and llama.cpp finds it by name, so keep both names. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
 
 Check the files against the checksums the benchmarks used. Each line must print
@@ -107,6 +109,8 @@ cd ~/models/gguf && sha256sum -c <<'EOF'
 a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a  google_gemma-4-26B-A4B-it-Q4_K_M.gguf
 0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b  qwen3.6-35b-a3b-mtp-q4_K_M.gguf
 e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp-q4_K_M.gguf
+e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76  Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf
 EOF
 ```
 
@@ -116,6 +120,8 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/qwen3.5-9b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf`.
 - `qwen` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`.
+- `qwen4` downloads again with `./add-model unsloth/Qwen4-35B-A3B-GGUF`, which
+  prints the `curl` and checksum lines for both files of the quant you pick.
 - `gemma` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/google_gemma-4-26B-A4B-it-Q4_K_M.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf`.
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
@@ -402,9 +408,10 @@ field. Day to day it runs as the `llama-server` user service over
 `~/.config/llama.cpp/models.ini` (see *Serving other apps*). `make serve` runs a
 router in the foreground over the repo's own `models/models.ini`.
 
-The installed build is 12605 (commit `40b7a546d`, since 2026-11-21). The
-leaderboard was measured on build 12439 (`8bfd64b5a`) on 2026-11-20, which is
-now the rollback target. llama.cpp is built
+The installed build is 12992 (commit `a274a3948`, since 2026-12-04), the first
+with Qwen4 support. The leaderboard's `standard` and agent rows were measured on
+it that day. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
+load `qwen4`. llama.cpp is built
 from source because the AUR `llama.cpp-cuda` package was reported stale. Earlier
 builds and the 2026-09 compiler fixes are in [`TESTING.md`](TESTING.md),
 *llama.cpp build history*.
@@ -547,7 +554,9 @@ nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
 The router is a machine-level service. Jobhunt, SEO-LLM, Friends-Hermes, this
 repo's evals and editors are all clients of `http://localhost:8080`:
 
-- Jobhunt and SEO-LLM use `gemma`, `qwen` and `lite`.
+- SEO-LLM calls `qwen` by default, with `gemma` as an option for its verify
+  and rewrite steps. Jobhunt's config sends every task to `lite` (read
+  2026-12-04). `qwen4` is served since 2026-12-04, and no app calls it yet.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
@@ -815,6 +824,11 @@ suites, learn and tutor, and `deep` for a several-hour confidence run.
 ./eval/run-profile.py judged --models gemma qwen lite
 ```
 
+`./eval/background-usage.py` prints what the workstation uses besides
+llama-server (GPU memory, RAM, CPU, swap) and whether the session is locked or
+in use. The two states differ, and [`TESTING.md`](TESTING.md), *Background use*,
+keeps a row for each.
+
 Single runners, for targeted sweeps:
 
 ```bash
@@ -905,14 +919,20 @@ newest one, so a pass that runs through midnight UTC still counts as one pass.
 
 ## Benchmark Leaderboard
 
-**Measured on llama.cpp build 12439, 2026-11-20** (`standard` profile, then the
-agent suite, then learn and tutor at one judge repeat, with pinned offload gemma
-26, qwen 38 and nemotron 50, 131072 context, `load-mode = none`,
-`ubatch-size = 1024`, prompt caching off). No suite was rerun and no GPU fault
-occurred. This is the first pass on the `gemma` and `qwen` files that arrived
-that day, so it does not compare with earlier passes for those two models.
-[`TESTING.md`](TESTING.md), *Four-model pass on the new gemma and qwen files*,
-has the per-task detail.
+**Measured on llama.cpp build 12992, 2026-12-04** (`standard` profile for
+`gemma`, `qwen`, `qwen4` and `lite`, then the agent suite for `qwen` and `qwen4`
+only, with pinned offload gemma 26, qwen 38 and qwen4 40, 131072 context,
+`load-mode = none`, `ubatch-size = 1024`, prompt caching off). No suite was rerun
+and no GPU fault occurred. [`TESTING.md`](TESTING.md), *Four-model pass with
+Qwen4*, has the per-task detail.
+
+- **The Learning and Tutor rows are older.** They are from 2026-11-20 on build
+  12439, with `nemotron` and without `qwen4`. The `nemotron` column exists only
+  for those two rows.
+- **The agent row has two models.** `gemma` and `lite` were not run on
+  2026-12-04. Their last agent scores, 25 of 28 each, are from 2026-11-20.
+- **These suites do not separate the models well** (Casey, 2026-12-04). Wider
+  coverage is planned as a `quality` profile.
 
 - **Read close rows as ties.** Between two identical 12009 passes `lite` moved 3
   points on coding and on tool calling, and the persona suite's spread at low attempt
@@ -926,38 +946,42 @@ has the per-task detail.
 
 <!-- BENCH:START -->
 
-_Generated by `./eval/promote.py` from 9 runs, 20261120T193410Z–20261120T220550Z (`eval/runs/`). Do not hand-edit: re-run the script._
+_Generated by `./eval/promote.py` from 9 runs, 20261120T214837Z–20261204T222659Z (`eval/runs/`). Do not hand-edit: re-run the script._
 
-| Suite | Winner | `lite` | `qwen` | `gemma` | `nemotron` |
-|---|---|---|---|---|---|
-| Speed | `lite` | 133.2, all GPU, MTP | 54.9, GPU + 38 MoE layers on CPU, MTP | 38.6, GPU + 26 MoE layers on CPU | 35.7, GPU + 50 MoE layers on CPU, MTP |
-| Coding | `gemma` | 25/45 | 37/45 | 45/45 | 32/45 |
-| Content | tie | 8/9 | 9/9 | 9/9 | 7/9 |
-| Learning | tie | 7.4, 9/12 | 9.9, 12/12 | 9.8, 12/12 | 9.9, 12/12 |
-| Tutor (leak-gated) | `gemma` | 4.1, 8/15 | 5.1, 7/15 | 7.4, 3/15 | 6.6, 4/15 |
-| JSON / long-context | tie | 80%, 2.3 | 90%, 7.1 | 90%, 6.3 | 78%, 8.6 |
-| Prompt stack | tie | 67% | 90% | 95% | 52% |
-| Tool calling | `qwen` | 33/39, 85% | 39/39, 100% | 33/39, 85% | 26/39, 67% |
-| Agentic tasks | tie | 25/28, 9.1 | 24/28, 8.1 | 25/28, 9.1 | 23/28, 10.3 |
+> ⚠ **Mixed run dates.** 2 suite(s) below (_Learning, Tutor (leak-gated)_) come from a run that began more than 12 hours before the newest run and may describe a different base or lineup. Rows marked ⚠ are not comparable with the rest; rerun `./eval/run-profile.py standard` and `judged` to refresh them.
+
+| Suite | Winner | `lite` | `qwen` | `gemma` | `qwen4` | `nemotron` |
+|---|---|---|---|---|---|---|
+| Speed | `lite` | 145.2, all GPU, MTP | 61.0, GPU + 38 MoE layers on CPU, MTP | 40.2, GPU + 26 MoE layers on CPU | 38.1, GPU + 40 MoE layers on CPU, MTP | — |
+| Coding | `gemma` | 26/45 | 32/45 | 43/45 | 33/45 | — |
+| Content | tie | 6/9 | 7/9 | 9/9 | 9/9 | — |
+| Learning | ⚠ tie | 7.4, 9/12 | 9.9, 12/12 | 9.8, 12/12 | — | 9.9, 12/12 |
+| Tutor (leak-gated) | ⚠ `gemma` | 4.1, 8/15 | 5.1, 7/15 | 7.4, 3/15 | — | 6.6, 4/15 |
+| JSON / long-context | `gemma` | 90%, 2.2 | 90%, 7.1 | 100%, 6.2 | 90%, 7.8 | — |
+| Prompt stack | `gemma` | 62% | 90% | 100% | 86% | — |
+| Tool calling | tie | 33/39, 85% | 39/39, 100% | 30/39, 77% | 39/39, 100% | — |
+| Agentic tasks | `qwen4` | 24/28, 8.5 | 24/28, 7.6 | 23/28, 7.2 | 27/28, 6.1 | — |
 
 Winner is `tie` where the runner flagged the margin as within its close-result threshold — those rows should break on speed, not the headline metric. Per-suite run directories:
 
-- Speed: `eval/runs/20261120T193410Z/speed/summary.md` — 133 tok/s (all GPU, MTP, thinking OFF)
-- Coding: `eval/runs/20261120T193546Z/code/summary.md` — 45/45 (100%) @ 40 tok/s
-- Content: `eval/runs/20261120T195826Z/content/summary.md` — 9/9 clean (100%) @ 49 tok/s
-- Learning: `eval/runs/20261120T214837Z/learn/summary.md` — teach 9.9/10 (code 12/12, explanation 9.9/10)
-- Tutor (leak-gated): `eval/runs/20261120T220550Z/tutor/summary.md` — teach 7.4/10 (leaks 3/15, explanation 9.2/10, non-leak explanation 9.3/10)
-- JSON / long-context: `eval/runs/20261120T201136Z/json/summary.md` — score 90% (schema 100%, facts 92%)
-- Prompt stack: `eval/runs/20261120T200351Z/persona/summary.md` — 20/21 clean (95%)
-- Tool calling: `eval/runs/20261120T203820Z/tools/summary.md` — 39/39 (100%)
-- Agentic tasks: `eval/runs/20261120T205035Z/agent/summary.md` — 25/28 (89%) in 9.1 steps
+- Speed: `eval/runs/20261204T204651Z/speed/summary.md` — 145 tok/s (all GPU, MTP, thinking OFF)
+- Coding: `eval/runs/20261204T204823Z/code/summary.md` — 43/45 (96%) @ 41 tok/s
+- Content: `eval/runs/20261204T210855Z/content/summary.md` — 9/9 clean (100%) @ 40 tok/s
+- Learning: `eval/runs/20261120T214837Z/learn/summary.md` ⚠ older run — teach 9.9/10 (code 12/12, explanation 9.9/10)
+- Tutor (leak-gated): `eval/runs/20261120T220550Z/tutor/summary.md` ⚠ older run — teach 7.4/10 (leaks 3/15, explanation 9.2/10, non-leak explanation 9.3/10)
+- JSON / long-context: `eval/runs/20261204T212126Z/json/summary.md` — score 100% (schema 100%, facts 100%)
+- Prompt stack: `eval/runs/20261204T211430Z/persona/summary.md` — 21/21 clean (100%)
+- Tool calling: `eval/runs/20261204T213305Z/tools/summary.md` — 39/39 (100%)
+- Agentic tasks: `eval/runs/20261204T222659Z/agent/summary.md` — 27/28 (96%) in 6.1 steps
 
 <!-- BENCH:END -->
 
 ### Current picks
 
-Casey's picks on 2026-11-20, from the four-model pass above on build 12439 at
-131072 context. `gemma` and `qwen` are new files with one pass each, so no
+Casey's picks on 2026-11-20, from that day's four-model pass on build 12439 at
+131072 context ([`TESTING.md`](TESTING.md), *Four-model pass on the new gemma and
+qwen files*), not from the 2026-12-04 leaderboard above. They have not been
+revisited since `qwen4` arrived. `gemma` and `qwen` are new files with one pass each, so no
 earlier record backs these picks except where the basis says so.
 
 | Use | Pick | Basis |
@@ -1007,9 +1031,8 @@ Benchmarks are for this box: RTX 3080 10 GB, Ryzen 5900x, 32 GB DDR4-3600.
 Models that fit fully on the GPU run fast. Dense spillover is usually too slow,
 and MoE spillover can stay usable. Desktop apps hold about 1 GB of the card at
 idle, so a model plus its KV cache has about 8.6 GB. Runtime: llama.cpp build
-12605 (`40b7a546d`), compiled against CUDA 13.5, the installed toolkit. It has
-not been benchmarked yet: the leaderboard above was measured on build 12439,
-which was compiled against CUDA 13.4.
+12992 (`a274a3948`), installed 2026-12-04. The leaderboard's `standard` and
+agent rows above were measured on it.
 
 ## Docs
 

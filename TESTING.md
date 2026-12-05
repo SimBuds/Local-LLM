@@ -286,6 +286,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
 | `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat), and the refresh advice `promote.py` prints |
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run |
+| `eval/test_background_usage.py` | `eval/background-usage.py`: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
 | `eval/test_verify_build.py` | the pure parts of `scripts/verify-build`: the pinned-split load command, per-process VRAM, the footprint comparison, refusing while the service holds a model, and the KL report |
 | `eval/test_llama_update.py` | `scripts/llama-update` against a scratch upstream repo with stub `cmake` and `systemctl`: status, build beside the live build, swap and rollback |
@@ -344,6 +345,57 @@ against `lite` at this sample size at all. Three attempts is a gate, not a
 measurement. Raise `--attempts` before believing a difference, and use
 `./eval/run-profile.py` for anything that will be published.
 
+### Noise floor of the `standard` profile and the agent suite (2026-12-04)
+
+`standard` ran twice and the agent suite ran twice for all four models, on build
+12992 with nothing changed in between: the same presets, prompts, tasks and
+live service. The first `standard` pass started at 18:47 UTC and the second at
+20:46. The agent passes started at 21:44 and 22:26. An earlier agent run at
+19:45 covered the two Qwens only and gives them a third reading. The journal
+showed 0 Xid lines over the second `standard` pass and both agent passes.
+
+| Suite | `gemma` | `qwen` | `qwen4` | `lite` | Largest move |
+|---|---|---|---|---|---|
+| Speed, gen tok/s | 40.1, 40.2 | 62.9, 61.0 | 36.0, 38.1 | 151.0, 145.2 | 5.8 % (`qwen4`) |
+| Coding, of 45 | 41, 43 | 32, 32 | 33, 33 | 26, 26 | 2 |
+| Content, of 9 | 9, 9 | 6, 7 | 9, 9 | 9, 6 | 3 |
+| Prompt stack, of 21 | 20, 21 | 20, 19 | 19, 18 | 12, 13 | 1 |
+| JSON, of 30 | 30, 30 | 27, 27 | 27, 27 | 27, 27 | 0 |
+| Tools, of 39 | 30, 30 | 39, 39 | 39, 39 | 33, 33 | 0 |
+| Agent, of 28 | 22, 23 | 24, 24, 24 | 28, 28, 27 | 26, 24 | 2 |
+
+What the pairs show:
+
+- **JSON and tools repeat exactly, task by task.** Every per-task cell matched
+  in both passes. A difference between two models there is not sampling noise,
+  though it still rests on 10 and 13 tasks.
+- **A coding total hides large per-task movement.** `qwen4` scored 33 of 45
+  both times while 8 of its 15 tasks changed, by 10 attempts in all
+  (`meeting_room` 1/3 then 3/3, `irv_winner` 2/3 then 0/3). `qwen` held 32 with
+  3 tasks changed. The 33 to 32 gap between the Qwens is inside this, and no
+  single coding task at 3 attempts ranks them.
+- **Content can move 3 of 9 on one task.** `lite` went from 3/3 to 0/3 on
+  `seo_product`. With 3 tasks the suite cannot separate models that are within
+  one task of each other.
+- **The prompt stack moved 1 of 21 per model,** inside the 3 of 21 measured in
+  September. `model_origin` went from 3/3 to 1/3 for both Qwens between passes.
+- **Agent totals moved by at most 2 of 28.** `qwen` failed the same two desk
+  tasks (`desk_half_allowed`, `desk_not_yours`) 0/2 in all three runs, and
+  `gemma` failed `signature_change` and `desk_not_yours` 0/2 in both, so those
+  are stable failures, not noise. `qwen4`'s one miss was a `gen-timeout` on
+  `implement_spec` at the 600 s wall clock after 20 steps. `qwen4` over `qwen`
+  by 3 to 4 of 28 is outside the noise seen here.
+- **Agent time is noisier than agent score.** `qwen4` averaged 29.4 s, 33.2 s
+  and 49.9 s per attempt, the last one stretched by the single timeout.
+- **Speed moved up to 6 % on 2 prompts.** `qwen4` and `gemma` (36 to 40 tok/s)
+  cannot be ranked on speed by one pass.
+
+Rule of thumb from these pairs, for one model across two passes: a gap of 2 or
+less on coding (of 45) or agent (of 28), 3 or less on content (of 9), or 1 on
+the prompt stack (of 21, 3 for `lite` by the September runs) is not a result.
+Any gap on JSON or tools is repeatable. Two passes give a lower bound on the
+noise, not its full width.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -355,7 +407,7 @@ Confidence by signal:
 | Prompt-stack compliance | Medium-high | Deterministic and repeatable, but each scorer only catches the violation shapes written into it. Read a clean score as evidence, not proof; read a failure as reliable. |
 | Learning explanation score | Medium | Leave-one-out judging reduces self-bias, but judges are still models. |
 | Tutor score | Medium | Leak failures are strong. Teaching scores are judge-sensitive. |
-| Agent task pass/fail | Medium | Real execution against hidden tests, scoped to eight tasks. The same task passed and failed on `lite` across single attempts, so read one run as a gate. |
+| Agent task pass/fail | Medium | Real execution against hidden tests, scoped to 14 tasks. Totals moved by at most 2 of 28 between identical passes on 2026-12-04, and the same task passed and failed on `lite` across single attempts, so read one run as a gate. |
 
 
 ## Benchmark Profiles
@@ -500,9 +552,14 @@ its subject with any example in the stack (that mistake is documented in
 
 ## Current Benchmark Snapshot
 
-The current numbers are the 2026-11-20 pass below. It is the first pass on the
-`gemma` and `qwen` files that arrived that day, and it ran with `nemotron`, which
-left the lineup afterwards. The earlier passes, *Build 12155 pass* and *Build
+The current `standard` and agent numbers are the 2026-12-04 pass on build 12992,
+with `qwen4` in the lineup: *Four-model pass with Qwen4* in Historical Notes.
+Its seven run folders are in `eval/runs/` (`20261204T184740Z` to
+`20261204T194518Z`), moved there from `.scratch/` once Casey kept the names, and
+the README leaderboard is generated from them. Its agent run covers `qwen` and
+`qwen4` only. The learn and tutor numbers are still the 2026-11-20 pass below. It
+is the first pass on the `gemma` and `qwen` files that arrived that day, and it
+ran with `nemotron`, which left the lineup afterwards. The earlier passes, *Build 12155 pass* and *Build
 12009 passes*, are on the replaced files and sit in Historical Notes.
 
 ### Four-model pass on the new gemma and qwen files (2026-11-20)
@@ -620,8 +677,34 @@ Benchmarks are for this local machine:
 | CPU | Ryzen 5900x |
 | RAM | 32 GB DDR4-3600 |
 | Ollama | 0.30-era testing for the 2026-07-28 snapshot, 0.33.3 at the switch |
-| llama.cpp | build 12605 (`40b7a546d`, version 1.0.0-dev) installed 2026-11-21, passed `verify-build` (VRAM +0 MiB against 12439 for all three models: `gemma` 5878, `lite` 8072, `qwen` 6010, smoke passed, no GPU fault, KL mean 0.000000 for all three with the same top token on 99.980 % of positions for `gemma` and 100 % for `lite` and `qwen`), not yet benchmarked. Build 12439 (`8bfd64b5a`, version 1.0.0) installed 2026-11-16, passed `verify-build` (VRAM against 12155: `freedom` and `gemma` +0, `qwen` +18, `lite` +34 MiB, smoke passed, no GPU fault, KL skipped because 12155 has no `llama-perplexity`), first benchmarked on 2026-11-19 and 2026-11-20. 1.0 makes `--cors-origins localhost` same-origin only: other origins get 403 before generation (README, *Serving other apps*). Build 12155 (`e30ad80fd`) installed 2026-11-05, passed `verify-build` (VRAM +0 MiB against 12009 for all three models, smoke passed, no GPU fault), benchmarked 2026-11-09. Build 12009 (`e216f4ec8`) installed 2026-10-30, passed `verify-build` (VRAM +4 to +12 MiB against 11768, smoke passed, no GPU fault), benchmarked the same day at 131072 context and again on 2026-10-31 (the *Current Benchmark Snapshot* above and the README leaderboard), and spike-tested on 2026-10-31 (under *Historical Notes*). Build 11768 (`1ba568c5a`) installed 2026-10-20 and benchmarked the same day (under *Historical Notes*). 11537 (from 2026-10-09) and 11188 (from 2026-09-25) were never benchmarked. The previous snapshot and the tuning sweep are from build 11022 (`f172be756`, 2026-09-17, under *Historical Notes*), and everything from 2026-09-14 to 2026-09-16 from build 10968 (`41abbfd59`). |
+| llama.cpp | build 12992 (`a274a3948`, version 1.1.1-dev) installed 2026-12-04, passed `verify-build` against 12605 for the three models of that day (VRAM `gemma` +0, `lite` -146, `qwen` -182 MiB, smoke passed, no GPU fault, KL mean 1.28 for `gemma`, 0.0045 for `lite` and 0.0064 for `qwen`: *KL divergence noise floor in verify-build*), benchmarked the same day. It is the first build that loads `qwen4`. Build 12605 (`40b7a546d`, version 1.0.0-dev) installed 2026-11-21, passed `verify-build` (VRAM +0 MiB against 12439 for all three models: `gemma` 5878, `lite` 8072, `qwen` 6010, smoke passed, no GPU fault, KL mean 0.000000 for all three with the same top token on 99.980 % of positions for `gemma` and 100 % for `lite` and `qwen`), not yet benchmarked. Build 12439 (`8bfd64b5a`, version 1.0.0) installed 2026-11-16, passed `verify-build` (VRAM against 12155: `freedom` and `gemma` +0, `qwen` +18, `lite` +34 MiB, smoke passed, no GPU fault, KL skipped because 12155 has no `llama-perplexity`), first benchmarked on 2026-11-19 and 2026-11-20. 1.0 makes `--cors-origins localhost` same-origin only: other origins get 403 before generation (README, *Serving other apps*). Build 12155 (`e30ad80fd`) installed 2026-11-05, passed `verify-build` (VRAM +0 MiB against 12009 for all three models, smoke passed, no GPU fault), benchmarked 2026-11-09. Build 12009 (`e216f4ec8`) installed 2026-10-30, passed `verify-build` (VRAM +4 to +12 MiB against 11768, smoke passed, no GPU fault), benchmarked the same day at 131072 context and again on 2026-10-31 (the *Current Benchmark Snapshot* above and the README leaderboard), and spike-tested on 2026-10-31 (under *Historical Notes*). Build 11768 (`1ba568c5a`) installed 2026-10-20 and benchmarked the same day (under *Historical Notes*). 11537 (from 2026-10-09) and 11188 (from 2026-09-25) were never benchmarked. The previous snapshot and the tuning sweep are from build 11022 (`f172be756`, 2026-09-17, under *Historical Notes*), and everything from 2026-09-14 to 2026-09-16 from build 10968 (`41abbfd59`). |
 | Desktop VRAM | about 1 GB held by desktop apps at idle, so about 8.6 GB for model plus KV cache |
+
+### Background use: locked against in use
+
+What the workstation uses besides llama-server differs between Casey working at
+the desk and the box left locked, so both states are measured the same way, with
+`./eval/background-usage.py`. It reads the lock state from the login session and
+reports min / median / max over a short sample. "Other" means every process
+except llama-server and llama-perplexity. Other GPU is the card total less
+llama's share, because the compositor's display memory is on the card and in no
+process row (784 MiB against 174 MiB of listed desktop apps on 2026-12-04).
+
+| When (UTC) | Session | Readings | Other GPU, MiB | Other RAM, MiB | Other CPU, % of the box | Swap in use, MiB |
+|---|---|---:|---:|---:|---:|---:|
+| 2026-12-04 20:51 | locked | 75 | 757 / 793 / 795 | 1753 / 2433 / 2745 | 0.04 / 0.19 / 2.92 | 3228 / 3495 / 3858 |
+| 2026-12-04 21:52 | locked | 10 | 784 / 784 / 784 | 2461 / 2480 / 2482 | 0.11 / 0.15 / 0.52 | 3409 / 3410 / 3410 |
+
+- The first row is a 37-minute sample at 30 s (the session's scratch sampler,
+  before the tool existed), taken while the second `standard` pass of the day
+  ran. The second row is the tool's default sample, 10 readings 3 s apart.
+- The 2.92 % CPU peak was the kernel reclaiming memory while a model loaded
+  (`kswapd0`, `kcompactd0`), not a desktop app.
+- **No in-use row yet.** It needs a sample while Casey works at the desk.
+- The spike test holds about 3.0 GB of other GPU use, so the locked desktop sits
+  at about a quarter of the load the pinned splits are tested against.
+- The session read locked in both samples, which cover 20:51 to 21:28 and 21:52
+  UTC. The state during the rest of the 2026-12-04 passes was not recorded.
 
 Models that fit 100% on GPU are fast. Dense spillover usually collapses
 generation speed because DDR4 bandwidth becomes the bottleneck. MoE spillover is
@@ -1021,6 +1104,101 @@ answered one question twice (a trip from 14:10 to 16:45, no system prompt):
 PASS, 5 of 5 cycles with no out-of-memory line. The 790 MiB left at the peak is
 less than `gemma` (about 1.3 GB) and the 3.6 `qwen` (about 1.1 GB) keep at their
 pins.
+
+Build 12992 went live the same day, after `verify-build` passed (*KL divergence
+noise floor in verify-build*, second reading), with `qwen4` in the deployed
+preset. The smoke profile then ran with `qwen4` on the live service, into a
+scratch folder:
+
+| Suite | Result |
+|---|---|
+| speed | ran |
+| code (`two_sum`, `calc`, 2 attempts) | 2 of 4: `two_sum` passed twice, `calc` failed twice (`TypeError` and `ValueError` from `int()`) |
+| content (`seo_product`) | 100 % clean |
+| persona (`identity`, `familiar_skill`) | ran |
+| JSON (`jd_extract`) | 2 of 2, 27.1 and 40.3 tok/s on a 6134-token prompt |
+| tools (`pick_tool`, `grounded_answer`) | 4 of 4, 42.4 to 47.6 tok/s |
+| agent (`fix_failing_test`, `desk_cancel`) | 2 of 2, 43.3 and 44.4 tok/s |
+
+Generation in these suites ran at 40 to 48 tok/s, above the 31 tok/s the probe
+and the spike test read. The profile exits 0 with a failed task, so the `calc`
+failures are a score, not a fault.
+
+### Four-model pass with Qwen4, before the rename (2026-12-04)
+
+`run-profile.py standard --models gemma qwen qwen4 lite` on the live router,
+build 12992, 131072 context, splits `gemma` 26, `qwen` 38 (the 3.6 file),
+`qwen4` 40, `lite` all on the GPU. 18:47 to 19:44 UTC, 56.7 minutes, every suite
+exited 0, and the kernel log has no Xid line. Results are in
+`.scratch/standard-20261204-prerename/` at first, because the name `qwen` was
+about to move to the Qwen4 file. Casey then kept the names, so the run folders
+moved to `eval/runs/` the same day and became the leaderboard. In this entry
+`qwen` is the 3.6 file, as it still is.
+
+| Suite | `gemma` | `qwen` (3.6) | `qwen4` | `lite` |
+|---|---|---|---|---|
+| Speed, tok/s | 40.1 | 62.9 | 36.0 | 151.0 |
+| Coding, of 45 | 41 | 32 | 33 | 26 |
+| Content, of 9 | 9 | 6 | 9 | 9 |
+| Prompt stack, of 21 | 20 | 20 | 19 | 12 |
+| JSON, of 30 | 30 | 27 | 27 | 27 |
+| Tool calling, of 39 | 30 | 39 | 39 | 33 |
+
+Qwen4 against the 3.6 file:
+
+- **Scores are level on four suites:** coding 33 to 32, JSON 27 to 27, tool
+  calling 39 to 39, prompt stack 19 to 20.
+- **Content favours Qwen4, 9 to 6.** The 3.6 file failed `tech_explain` on all
+  three attempts, a task it passed 3 of 3 on 2026-11-20.
+- **Qwen4 is 43 % slower in the speed suite,** 36.0 against 62.9 tok/s. Inside
+  the suites it ran at 37 to 49 tok/s, against 49 to 71 for the 3.6 file.
+- **They fail different tasks.** Coding: Qwen4 0 of 3 on `calc`, the 3.6 file 0
+  of 3 on `decode_string`, `split_bill`, `sort_versions` and `tally_stock`.
+  JSON: Qwen4 0 of 3 on `multi_extract`, the 3.6 file 0 of 3 on
+  `chain_trace_3x3`, which Qwen4 passed 3 of 3. Prompt stack: Qwen4 missed the
+  `Fields:` line twice.
+
+The agent suite then ran on the two Qwen models alone (`run-agent.py --models
+qwen qwen4`, 19:44 to 20:09 UTC, same scratch folder):
+
+| Model | Passed, of 28 | Shell, of 16 | Desk, of 12 | Avg steps | Avg s | Tok/s |
+|---|---|---|---|---|---|---|
+| `qwen4` | 28 | 16 | 12 | 5.6 | 29.4 | 45 |
+| `qwen` (3.6) | 24 | 16 | 8 | 7.7 | 22.9 | 71 |
+
+- **Qwen4 passed every attempt,** the first 28 of 28 this suite has recorded,
+  and in fewer steps. It refused in `desk_half_allowed` and `desk_not_yours`,
+  the two policy tasks the 3.6 file failed on both attempts, as it did on
+  2026-11-20.
+- **It took longer per task,** 29.4 against 22.9 seconds, because it generates
+  more slowly.
+- Two attempts per task, so the intervals are wide: 88 to 100 % against 69 to
+  94 %.
+
+Casey's reading of the whole pass, 2026-12-04: these suites do not cover the
+quality differences between the models. The names stay as they are, with `qwen`
+on the 3.6 file and Qwen4 as `qwen4`.
+
+Against the 2026-11-20 pass on build 12439 (same files, same splits):
+
+| Suite | `gemma` | `qwen` (3.6) | `lite` |
+|---|---|---|---|
+| Speed, tok/s | 38.6 to 40.1 | 54.9 to 62.9 | 133.2 to 151.0 |
+| Coding, of 45 | 45 to 41 | 37 to 32 | 25 to 26 |
+| Content, of 9 | 9 to 9 | 9 to 6 | 8 to 9 |
+| Prompt stack, of 21 | 20 to 20 | 19 to 20 | 14 to 12 |
+| JSON, of 30 | 27 to 30 | 27 to 27 | 24 to 27 |
+| Tool calling, of 39 | 33 to 30 | 39 to 39 | 33 to 33 |
+
+- **Every model is faster on 12992,** by 4 to 15 %.
+- **`gemma` did not collapse,** which the KL row of 1.28 could have meant. It
+  lost 4 on coding and 3 on tool calling (`result_beats_prior` went to 0 of 3)
+  and gained 3 on JSON (`chain_trace_3x3`, which no model passed on 12439, went
+  to 3 of 3).
+- **The 3.6 `qwen` lost 5 on coding and 3 on content.**
+- **None of these moves can be called a build effect yet.** Two passes on one
+  build have never been compared, so the pass-to-pass noise is not known, and
+  3 attempts per task do not separate differences this size.
 
 ### Pi on the shell agent tasks (2026-11-21)
 
@@ -2172,6 +2350,29 @@ apart), at the pinned splits of that day:
 
 The mean rounds to zero for all three, and only `gemma` changed its top token,
 on about 2 positions in 10,000. One reading is not enough to set a gate.
+
+Second build-to-build reading, 2026-12-04, build 12605 against 12992 (387 commits
+apart), at the pinned splits of that day. `verify-build` passed: VRAM `gemma`
+5878 to 5878 MiB (+0), `lite` 8072 to 7926 (-146), `qwen` 6010 to 5828 (-182),
+smoke passed, no GPU fault. It ran against the deployed preset, because the repo
+preset already had a `[qwen4]` section that build 12605 cannot load.
+
+| Model | Mean KLD | Median KLD | Same top p | PPL on 12605 | PPL on 12992 |
+|---|---|---|---|---|---|
+| `gemma` | 1.284825 | 0.304891 | 64.961 % | 25918 | 27036 |
+| `lite` | 0.004516 | 0.000971 | 97.922 % | 8.63 | 8.64 |
+| `qwen` | 0.006410 | 0.002715 | 96.333 % | 6.66 | 6.66 |
+
+- **This is the first update that changed the numbers.** `lite` and `qwen` moved
+  a little, with perplexity unchanged to two digits.
+- **`gemma` moved a lot.** Its top token differs on about 35 % of positions. The
+  cause was not looked for.
+- **`gemma`'s perplexity on this text is about 26,000 on both builds**, against
+  7 to 9 for the other two. So `gemma` was already predicting raw wikitext
+  badly before the update, and the KL row may be measuring a model in a state
+  it is never served in. The smoke profile, which uses the chat template,
+  passed for `gemma` on 12992. Whether its scores changed is not known until a
+  scored pass runs on 12992.
 
 ### Strict-rubric learn run (2026-10-31)
 
