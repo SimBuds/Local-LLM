@@ -32,6 +32,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import _workstation
+
 LLM_URL = os.environ.get("LLM_URL", "http://localhost:8080").rstrip("/")
 CHAT_URL = f"{LLM_URL}/v1/chat/completions"
 MODELS_URL = f"{LLM_URL}/models"
@@ -499,6 +501,12 @@ def prompt_tok_per_s(meta: dict) -> float:
     return n / (d / 1e9) if n and d else 0.0
 
 
+# Each run folder records what the workstation was doing when the run began.
+WORKSTATION_FILE = "workstation.md"
+# One reading: long enough to measure a CPU share, short enough not to be felt.
+STAMP_INTERVAL_S = 1.0
+
+
 def new_run_dir(out_root: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir = out_root / stamp
@@ -508,7 +516,26 @@ def new_run_dir(out_root: Path) -> Path:
         n += 1
     run_dir.mkdir(parents=True)
     atexit.register(_prune_empty_dirs, run_dir)
+    stamp_workstation(run_dir)
     return run_dir
+
+
+def stamp_workstation(run_dir: Path) -> None:
+    """Write what the workstation was doing as the run began into `run_dir`.
+
+    Locked or in use, and the GPU memory, RAM and CPU that everything except
+    llama-server holds: the same row background-usage.py prints. Scores and
+    timings are read against it (TESTING.md, *Background use*). A reading that
+    fails is recorded as such and never stops a run.
+    """
+    when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    try:
+        state = _workstation.read_lock_state()
+        readings = _workstation.take(1, STAMP_INTERVAL_S)
+        text = f"{_workstation.HEADER}\n{_workstation.row(when, state, readings)}\n"
+    except (OSError, ValueError) as e:
+        text = f"Workstation state not read at {when} UTC: {e}\n"
+    (run_dir / WORKSTATION_FILE).write_text(text, encoding="utf-8")
 
 
 def _prune_empty_dirs(run_dir: Path) -> None:
@@ -519,7 +546,13 @@ def _prune_empty_dirs(run_dir: Path) -> None:
     promote.py skipped but which cluttered eval/runs/. rmdir() refuses a folder
     with anything in it, so written results are never touched, and the walk never
     climbs above `run_dir` to the out_root the caller passed.
+
+    The workstation stamp alone is not a result: when it is the only file the
+    run wrote, it goes too, so an aborted run still leaves nothing.
     """
+    stamp = run_dir / WORKSTATION_FILE
+    if not any(f.is_file() and f != stamp for f in run_dir.rglob("*")):
+        stamp.unlink(missing_ok=True)
     dirs = sorted((d for d in run_dir.rglob("*") if d.is_dir()),
                   key=lambda d: len(d.parts), reverse=True)
     for d in [*dirs, run_dir]:

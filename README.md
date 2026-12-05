@@ -827,7 +827,8 @@ suites, learn and tutor, and `deep` for a several-hour confidence run.
 `./eval/background-usage.py` prints what the workstation uses besides
 llama-server (GPU memory, RAM, CPU, swap) and whether the session is locked or
 in use. The two states differ, and [`TESTING.md`](TESTING.md), *Background use*,
-keeps a row for each.
+keeps a row for each. Every run writes the same row to `workstation.md` in its
+run folder as it starts.
 
 Single runners, for targeted sweeps:
 

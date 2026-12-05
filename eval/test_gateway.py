@@ -797,6 +797,81 @@ class SandboxExecTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class RunStampTests(unittest.TestCase):
+    """new_run_dir() stamps each run with the workstation state it started in.
+    The reading itself is tested in test_background_usage.py, so it is patched
+    here: no nvidia-smi, no loginctl, no one-second wait."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        self.hooks: list = []
+        self.patch(gw.atexit, "register", lambda fn, *a: self.hooks.append((fn, a)))
+        self.patch(gw._workstation, "read_lock_state", lambda: "locked")
+        self.take = self.patch(gw._workstation, "take", mock.Mock(return_value=[self.reading()]))
+
+    def patch(self, obj, name, value):
+        p = mock.patch.object(obj, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+        return value
+
+    def reading(self, gpu=784):
+        return gw._workstation.Reading(gpu_other_mib=gpu, ram_other_mib=2480,
+                                       cpu_other_pct=0.15, swap_used_mib=3410)
+
+    def stamp(self, run_dir: Path) -> str:
+        return (run_dir / gw.WORKSTATION_FILE).read_text()
+
+    def run_exit_hooks(self):
+        for fn, a in self.hooks:
+            fn(*a)
+
+    def test_a_locked_start_is_recorded_as_the_tools_table(self):
+        text = self.stamp(gw.new_run_dir(self.out))
+        self.assertTrue(text.startswith(gw._workstation.HEADER + "\n| "), text)
+        self.assertIn("| locked | 1 | 784 / 784 / 784 | 2480 / 2480 / 2480 | "
+                      "0.15 / 0.15 / 0.15 | 3410 / 3410 / 3410 |", text)
+
+    def test_an_in_use_start_is_recorded(self):
+        self.patch(gw._workstation, "read_lock_state", lambda: "in use")
+        self.assertIn("| in use | 1 |", self.stamp(gw.new_run_dir(self.out)))
+
+    def test_one_short_reading_is_taken(self):
+        gw.new_run_dir(self.out)
+        self.take.assert_called_once_with(1, gw.STAMP_INTERVAL_S)
+
+    def test_an_unreadable_gpu_and_session_are_said(self):
+        self.patch(gw._workstation, "read_lock_state", lambda: "unknown")
+        self.take.return_value = [self.reading(gpu=None)]
+        text = self.stamp(gw.new_run_dir(self.out))
+        self.assertIn("| unknown | 1 | unreadable | 2480", text)
+
+    def test_a_failed_reading_is_said_and_the_run_still_starts(self):
+        self.take.side_effect = OSError("no /proc here")
+        run_dir = gw.new_run_dir(self.out)
+        self.assertTrue(run_dir.is_dir())
+        text = self.stamp(run_dir)
+        self.assertIn("not read", text)
+        self.assertIn("no /proc here", text)
+        self.assertNotIn("| locked |", text)
+
+    def test_an_aborted_run_leaves_no_stamp_behind(self):
+        run_dir = gw.new_run_dir(self.out)
+        (run_dir / "code" / "qwen").mkdir(parents=True)
+        self.run_exit_hooks()
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_a_run_with_results_keeps_its_stamp(self):
+        run_dir = gw.new_run_dir(self.out)
+        (run_dir / "code").mkdir()
+        (run_dir / "code" / "summary.md").write_text("# Coding benchmark\n")
+        self.run_exit_hooks()
+        self.assertTrue((run_dir / gw.WORKSTATION_FILE).is_file())
+        self.assertTrue((run_dir / "code" / "summary.md").is_file())
+
+
 class PositiveIntTests(unittest.TestCase):
     """--attempts 0 used to run nothing and write a summary reading "(all failed)"."""
 

@@ -271,7 +271,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 
 | File | Covers |
 |---|---|
-| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()` |
+| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
@@ -286,7 +286,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
 | `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat), and the refresh advice `promote.py` prints |
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run |
-| `eval/test_background_usage.py` | `eval/background-usage.py`: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
+| `eval/test_background_usage.py` | `eval/_workstation.py`, the readings behind `eval/background-usage.py` and the run stamp: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
 | `eval/test_verify_build.py` | the pure parts of `scripts/verify-build`: the pinned-split load command, per-process VRAM, the footprint comparison, refusing while the service holds a model, and the KL report |
 | `eval/test_llama_update.py` | `scripts/llama-update` against a scratch upstream repo with stub `cmake` and `systemctl`: status, build beside the live build, swap and rollback |
@@ -694,13 +694,24 @@ process row (784 MiB against 174 MiB of listed desktop apps on 2026-12-04).
 |---|---|---:|---:|---:|---:|---:|
 | 2026-12-04 20:51 | locked | 75 | 757 / 793 / 795 | 1753 / 2433 / 2745 | 0.04 / 0.19 / 2.92 | 3228 / 3495 / 3858 |
 | 2026-12-04 21:52 | locked | 10 | 784 / 784 / 784 | 2461 / 2480 / 2482 | 0.11 / 0.15 / 0.52 | 3409 / 3410 / 3410 |
+| 2026-12-05 01:38 | in use | 10 | 646 / 647 / 652 | 6017 / 6021 / 6027 | 7.10 / 7.71 / 8.07 | 2671 / 2671 / 2671 |
 
 - The first row is a 37-minute sample at 30 s (the session's scratch sampler,
   before the tool existed), taken while the second `standard` pass of the day
   ran. The second row is the tool's default sample, 10 readings 3 s apart.
 - The 2.92 % CPU peak was the kernel reclaiming memory while a model loaded
   (`kswapd0`, `kcompactd0`), not a desktop app.
-- **No in-use row yet.** It needs a sample while Casey works at the desk.
+- The in-use row was taken with VS Code open and a coding agent session working
+  in it, with no model loaded. Other RAM was about 6.0 GiB against 2.5 GiB
+  locked, and other CPU about 8 % of the box against under 1 %. Other GPU use was
+  lower in use than locked (647 against 784 MiB), so the lock screen is not the
+  lighter state for the card. One sample of each state on one evening is a
+  reading, not a range.
+- **Every run is stamped.** Since 2026-12-05 `new_run_dir()` writes the same
+  row, from one reading over one second, to `<run>/workstation.md` as the run
+  starts, under `eval/runs/` and under any `--out-root`. A reading that fails is
+  written as such and the run goes on. An aborted run that wrote nothing else
+  loses its stamp with its folder. Runs before that date carry no stamp.
 - The spike test holds about 3.0 GB of other GPU use, so the locked desktop sits
   at about a quarter of the load the pinned splits are tested against.
 - The session read locked in both samples, which cover 20:51 to 21:28 and 21:52

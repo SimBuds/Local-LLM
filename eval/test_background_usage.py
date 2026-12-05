@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit tests for background-usage.py. No GPU and no login session needed: the
+Unit tests for the workstation readings in _workstation.py, which
+background-usage.py prints and the gateway stamps runs with. No GPU and no login session needed: the
 nvidia-smi and loginctl text was captured from this box on 2026-12-04, and
 /proc is a folder the tests write. Run with:
 
@@ -16,11 +17,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-# BACKGROUND_USAGE_SRC points a mutation run at a scratch copy (AGENTS.md,
+# WORKSTATION_SRC points a mutation run at a scratch copy (AGENTS.md,
 # project rules: a mutation harness never rewrites the tracked file).
-_PATH = Path(os.environ.get("BACKGROUND_USAGE_SRC",
-                            Path(__file__).resolve().parent / "background-usage.py"))
-_spec = importlib.util.spec_from_file_location("background_usage", _PATH)
+_PATH = Path(os.environ.get("WORKSTATION_SRC",
+                            Path(__file__).resolve().parent / "_workstation.py"))
+_spec = importlib.util.spec_from_file_location("_workstation_under_test", _PATH)
 bg = importlib.util.module_from_spec(_spec)
 # Registered before it runs: dataclasses look their module up in sys.modules.
 sys.modules[_spec.name] = bg
