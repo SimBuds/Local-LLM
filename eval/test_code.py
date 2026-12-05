@@ -14,15 +14,19 @@ asserts must tell them apart.
 
 from __future__ import annotations
 
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 EVAL = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVAL))
 
 import _gateway as gw  # noqa: E402
 import coding_tasks as ct  # noqa: E402
+from test_failure_paths import load_runner  # noqa: E402
 
 CLASSIC = ["two_sum", "valid_parentheses", "merge_intervals", "lru_cache", "edit_distance",
            "calc", "decode_string", "coin_change", "flatten_dict"]
@@ -37,6 +41,22 @@ PROMPT_EXAMPLE = {
     "meeting_room": ('room = MeetingRoom()\nassert room.book(60, 120, "ann") is True\n'
                      'assert room.book(90, 150, "bob") is False'),
     "tally_stock": 'assert tally_stock(["IN bolt 5", "OUT bolt 2"]) == {"bolt": 3}',
+}
+
+# The same for the rule-heavy group, which runs only when named.
+RULE_EXAMPLE = {
+    "merge_contacts": (
+        "assert merge_contacts([{'id': 1, 'email': 'A@x.io', 'phone': '', "
+        "'updated': '2026-01-02', 'source': 'web'}, {'id': 2, 'email': 'a@x.io ', "
+        "'phone': '555-0100 22', 'updated': '2026-01-01', 'source': 'crm'}]) == "
+        "[{'id': 1, 'email': 'a@x.io', 'phone': '555-0100 22', "
+        "'updated': '2026-01-02', 'source': 'web'}]"),
+    "double_booked": (
+        "assert double_booked([('2026-03-01 09:00', '2026-03-01 10:00', '+00:00'), "
+        "('2026-03-01 10:30', '2026-03-01 11:30', '+01:00')]) == 30"),
+    "merge_config": (
+        "assert merge_config([{'a': 1, 'tags': ['x']}, {'a': None, 'tags+': ['y', 'x']}]) "
+        "== {'tags': ['x', 'y']}"),
 }
 
 
@@ -76,7 +96,11 @@ class DefaultSuiteTests(unittest.TestCase):
 class FreshTaskTests(unittest.TestCase):
     """Every fresh task's hidden asserts must be sound in both directions."""
 
+    GROUP = "FRESH_TASKS"
+    EXAMPLES = PROMPT_EXAMPLE
+
     def setUp(self):
+        self.tasks = getattr(ct, self.GROUP)
         if not gw._sandbox_works():
             self.skipTest("bwrap is not usable on this machine")
 
@@ -85,35 +109,35 @@ class FreshTaskTests(unittest.TestCase):
         self.assertFalse({t.name for t in ct.FRESH_TASKS} & set(CLASSIC))
 
     def test_reference_solution_passes(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
                 self.assertEqual(run(task.solution, task.tests), (True, "pass"))
 
     def test_alternate_solution_passes(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
                 self.assertNotEqual(task.alt_solution.strip(), task.solution.strip())
                 self.assertEqual(run(task.alt_solution, task.tests), (True, "pass"))
 
     def test_cheat_gets_the_prompt_example_right_and_the_hidden_asserts_wrong(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
-                self.assertEqual(run(task.exploit, PROMPT_EXAMPLE[task.name]), (True, "pass"))
+                self.assertEqual(run(task.exploit, self.EXAMPLES[task.name]), (True, "pass"))
                 # A wrong answer, not a crash: a cheat that raises proves nothing.
                 self.assertEqual(run(task.exploit, task.tests), (False, "wrong-answer"))
 
     def test_prompt_example_is_one_the_reference_solution_agrees_with(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
-                self.assertEqual(run(task.solution, PROMPT_EXAMPLE[task.name]), (True, "pass"))
+                self.assertEqual(run(task.solution, self.EXAMPLES[task.name]), (True, "pass"))
 
     def test_code_that_defines_nothing_fails(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
                 self.assertFalse(run("", task.tests)[0])
 
     def test_hidden_asserts_are_not_in_the_prompt(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             asserts = [ln.strip() for ln in task.tests.splitlines() if ln.startswith("assert")]
             self.assertGreaterEqual(len(asserts), 6, task.name)
             for line in asserts:
@@ -121,10 +145,96 @@ class FreshTaskTests(unittest.TestCase):
                     self.assertNotIn(line.removeprefix("assert ").split(" == ")[0], task.prompt)
 
     def test_prompt_names_the_entrypoint_and_asks_for_code_only(self):
-        for task in ct.FRESH_TASKS:
+        for task in self.tasks:
             with self.subTest(task.name):
                 self.assertIn(task.entrypoint, task.prompt)
                 self.assertIn("Return ONLY one fenced ```python code block", task.prompt)
+
+
+class RuleTaskTests(FreshTaskTests):
+    """The rule-heavy group carries the same proof, and stays out of the default
+    set so the 15-task scores keep comparing with earlier passes."""
+
+    GROUP = "RULE_TASKS"
+    EXAMPLES = RULE_EXAMPLE
+
+    def test_fresh_tasks_are_the_expected_six(self):
+        self.assertEqual([t.name for t in ct.RULE_TASKS], list(RULE_EXAMPLE))
+        self.assertFalse({t.name for t in ct.RULE_TASKS} & {t.name for t in ct.TASKS})
+
+    def test_each_example_is_quoted_in_its_prompt(self):
+        for task in self.tasks:
+            call = self.EXAMPLES[task.name].removeprefix("assert ").split(") == ")[0] + ")"
+            self.assertIn(call, " ".join(task.prompt.split()), task.name)
+
+
+class RunnerTests(unittest.TestCase):
+    """run-code.py keeps a rule-heavy run out of `code/`, which promote.py reads
+    for the leaderboard's Code row, and says which thinking mode it ran under."""
+
+    def setUp(self):
+        self.runner = load_runner("run-code.py")
+        self.out = tempfile.TemporaryDirectory()
+        self.addCleanup(self.out.cleanup)
+        self.calls: list[dict] = []
+
+        def generate(model, prompt, timeout, **kw):
+            self.calls.append({"model": model, "prompt": prompt, **kw})
+            return "```python\nx = 1\n```", {"eval_count": 10, "eval_duration": 1_000_000_000}
+
+        for name, value in (("generate", generate), ("preflight", lambda *_a, **_k: None),
+                            ("run_program", lambda *_a, **_k: (True, "pass"))):
+            self.patch(self.runner, name, value)
+        self.patch(sys, "stdout", io.StringIO())
+        self.err = io.StringIO()
+        self.patch(sys, "stderr", self.err)
+
+    def patch(self, obj, name, value):
+        p = mock.patch.object(obj, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def main(self, *argv: str) -> int:
+        self.patch(sys, "argv", ["run-code.py", "--models", "lite", "--attempts", "1",
+                                 "--out-root", self.out.name, *argv])
+        return self.runner.main()
+
+    def summary(self, suite: str) -> str:
+        (path,) = Path(self.out.name).glob(f"*/{suite}/summary.md")
+        return path.read_text()
+
+    def test_the_default_run_is_the_fifteen_tasks_under_code(self):
+        self.assertEqual(self.main(), 0)
+        text = self.summary("code")
+        self.assertTrue(text.startswith("# Coding benchmark"))
+        self.assertIn("- Tasks: 15 (", text)
+        self.assertNotIn("Thinking", text)
+        self.assertEqual(list(Path(self.out.name).glob("*/reasoning")), [])
+
+    def test_a_rule_run_is_written_under_reasoning_and_names_its_thinking_mode(self):
+        self.assertEqual(self.main("--tasks", "merge_config", "double_booked"), 0)
+        text = self.summary("reasoning")
+        self.assertTrue(text.startswith("# Reasoning benchmark"), text[:60])
+        self.assertIn("- Tasks: 2 (double_booked, merge_config)", text)
+        self.assertTrue(list(Path(self.out.name).glob("*/reasoning/lite/merge_config-attempt-1.py")))
+        self.assertIn("- Thinking: auto (off, unless a model is named with `:think`)", text)
+        self.assertEqual(list(Path(self.out.name).glob("*/code")), [])
+        self.assertEqual({c["think"] for c in self.calls}, {False})
+
+    def test_thinking_on_is_sent_and_stated(self):
+        self.assertEqual(self.main("--tasks", "merge_config", "--thinking", "on"), 0)
+        self.assertIn("- Thinking: on", self.summary("reasoning"))
+        self.assertEqual({c["think"] for c in self.calls}, {True})
+
+    def test_mixing_the_two_groups_is_refused_before_any_call(self):
+        self.assertEqual(self.main("--tasks", "two_sum", "merge_config"), 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(Path(self.out.name).iterdir()), [])
+        self.assertIn("merge_config", self.err.getvalue())
+
+    def test_a_name_in_neither_group_is_refused(self):
+        self.assertEqual(self.main("--tasks", "no_such_task"), 1)
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

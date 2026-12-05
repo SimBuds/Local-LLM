@@ -69,6 +69,13 @@ PROFILES: dict[str, list[list[str]]] = {
         ["run-content.py", "--tasks", "seo_section", "section_clinic", "section_roaster",
          "section_solar", "check_cycle", "check_clinic", "check_roaster", "check_solar",
          "--attempts", "3"],
+        # Rule-heavy coding, thinking off and then on, so the readout shows what
+        # thinking buys each model and what it costs. A thinking reply needs longer
+        # than the 120 s default.
+        ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
+         "--attempts", "3"],
+        ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
+         "--attempts", "3", "--thinking", "on", "--timeout", "300"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

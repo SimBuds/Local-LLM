@@ -42,7 +42,7 @@ from _gateway import (  # noqa: E402
     rel_path, resolve_model, run_program, sample_caveat, sandbox_note, seed_opts,
     spread_note, tok_per_s,
 )
-from coding_tasks import TASKS, Task  # noqa: E402
+from coding_tasks import RULE_TASKS, TASKS, Task  # noqa: E402
 
 CLOSE_PTS = 0.05  # pass-rate gaps within 5 points are a tie, not a quality win
 
@@ -98,15 +98,22 @@ def main() -> int:
     ap.add_argument("--out-root", type=Path, default=DEFAULT_OUT_ROOT)
     args = ap.parse_args()
 
-    tasks = TASKS if not args.tasks else [t for t in TASKS if t.name in set(args.tasks)]
+    named = set(args.tasks or [])
+    tasks = TASKS if not named else [t for t in TASKS + RULE_TASKS if t.name in named]
     if not tasks:
         print(f"no tasks matched {args.tasks}", file=sys.stderr)
+        return 1
+    rule_names = sorted(t.name for t in tasks if t in RULE_TASKS)
+    if rule_names and len(rule_names) != len(tasks):
+        print(f"rule-heavy tasks ({', '.join(rule_names)}) cannot share a run with the "
+              f"default tasks: their runs are kept apart. Run them separately.",
+              file=sys.stderr)
         return 1
 
     # Fail before creating a run dir, not after filling it with zeros.
     preflight(list(args.models))
 
-    run_dir = new_run_dir(args.out_root) / "code"
+    run_dir = new_run_dir(args.out_root) / ("reasoning" if rule_names else "code")
     run_dir.mkdir(parents=True)
     per_task = args.attempts
     total = len(tasks) * per_task
@@ -137,12 +144,20 @@ def main() -> int:
         npass = sum(1 for r in rs if r["passed"])
         print(f"  -> {npass}/{len(rs)} passed\n")
 
-    write_summary(run_dir, results, tasks, args.attempts)
+    write_summary(run_dir, results, tasks, args.attempts,
+                  thinking=args.thinking if rule_names else None)
     return 0
 
 
+# How a reasoning summary words each --thinking mode.
+THINKING_LINE = {"auto": "auto (off, unless a model is named with `:think`)",
+                 "on": "on", "off": "off"}
+
+
 def write_summary(run_dir: Path, results: dict[str, list[dict]],
-                  tasks: list[Task], attempts: int) -> None:
+                  tasks: list[Task], attempts: int, thinking: str | None = None) -> None:
+    """`thinking` is the --thinking mode of a rule-heavy run, which is titled and
+    labelled as its own benchmark. None is the default suite."""
     task_names = [t.name for t in tasks]
     ranked = []
     for model, rs in results.items():
@@ -158,9 +173,13 @@ def write_summary(run_dir: Path, results: dict[str, list[dict]],
                        "bytask": bytask})
     ranked.sort(key=lambda r: (-r["rate"], -r["avg_tps"]))
 
-    L = ["# Coding benchmark", "",
+    L = ["# Coding benchmark" if thinking is None
+         else "# Reasoning benchmark (rule-heavy coding)", "",
          f"- Tasks: {len(tasks)} ({', '.join(task_names)})",
-         f"- Attempts per task: {attempts}",
+         f"- Attempts per task: {attempts}"]
+    if thinking is not None:
+        L += [f"- Thinking: {THINKING_LINE[thinking]}"]
+    L += [
          "- Score = fraction of (task × attempt) runs whose code passed all "
          "hidden asserts (real execution).", ""]
     if ranked:

@@ -108,10 +108,22 @@ class QualityProfileTests(unittest.TestCase):
     def test_quality_runs_every_grounded_writing_task_at_three_attempts(self):
         sys.path.insert(0, str(EVAL))
         from content_tasks import GROUNDED_TASKS
-        self.assertEqual(self.lines("quality"),
+        self.assertEqual(self.lines("quality")[:1],
                          [f"{EVAL / 'run-content.py'} --models lite qwen --tasks "
                           f"{' '.join(GROUNDED_TASKS)} --attempts 3"])
         self.assertEqual(len(GROUNDED_TASKS), 8)
+
+    def test_quality_runs_the_rule_heavy_coding_tasks_with_thinking_off_then_on(self):
+        sys.path.insert(0, str(EVAL))
+        from coding_tasks import RULE_TASKS, TASKS
+        names = " ".join(t.name for t in RULE_TASKS)
+        plain = f"{EVAL / 'run-code.py'} --models lite qwen --tasks {names} --attempts 3"
+        self.assertEqual(self.lines("quality")[1:],
+                         [plain, plain + " --thinking on --timeout 300"])
+        for name in ("smoke", "standard", "deep"):
+            for step in profile.PROFILES[name]:
+                self.assertFalse(set(step) & {t.name for t in RULE_TASKS}, (name, step))
+        self.assertFalse({t.name for t in RULE_TASKS} & {t.name for t in TASKS})
 
     def test_quality_passes_out_root_through(self):
         with tempfile.TemporaryDirectory() as d:

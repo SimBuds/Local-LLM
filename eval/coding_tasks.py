@@ -11,6 +11,9 @@ parser — enough to separate the models rather than have everyone score 100%.
 
 TASKS is nine classic textbook problems followed by six fresh tasks written for
 this repo. Only the fresh ones carry validity fixtures, checked by test_code.py.
+
+RULE_TASKS is a separate group of longer rule sets, with the same fixtures. It is
+outside TASKS and runs only when its tasks are named.
 """
 
 from __future__ import annotations
@@ -743,3 +746,452 @@ def tally_stock(events):
 ]
 
 TASKS.extend(FRESH_TASKS)
+
+# --- rule-heavy tasks ----------------------------------------------------------
+# The fifteen tasks above tie the stronger models with thinking off. These are
+# longer rule sets modelled on pipeline code (a dedupe, a schedule check, a config
+# merge), where several rules interact and the obvious shortcut is wrong. They are
+# NOT added to TASKS: they run only when named (the `quality` profile names them,
+# with thinking off and on), and their runs go to `reasoning/`, so the 15-task
+# scores keep comparing with earlier passes.
+
+RULE_TASKS: list[Task] = [
+    Task(
+        name="merge_contacts",
+        difficulty="hard",
+        entrypoint="merge_contacts",
+        prompt=_p(
+            "def merge_contacts(records: list[dict]) -> list[dict]:",
+            "Each record is a dict with the keys 'id' (int, unique), 'email' (str), "
+            "'phone' (str), 'updated' (a date as 'YYYY-MM-DD') and 'source' ('crm', "
+            "'web' or 'import'). An email that is empty after trimming spaces is "
+            "unknown, and so is an empty phone. Two records are the same contact "
+            "when their emails are equal after trimming spaces and ignoring case, or "
+            "when their phones are equal after removing every character that is not "
+            "a digit. An unknown value never matches anything, and neither does a "
+            "phone with fewer than 7 digits. Sameness chains: if A matches B and B "
+            "matches C, all three are one contact, even when A and C share nothing, "
+            "and whatever order the records come in. Return one record per contact, "
+            "sorted by 'id'. The record kept for a contact is the one with the latest "
+            "'updated'. On equal dates 'crm' beats 'web' and 'web' beats 'import'. "
+            "If still tied, the lowest id wins. Return it as a new dict with its own "
+            "values, except that an unknown email or phone is filled from the other "
+            "records of the same contact: take the first known value in that same "
+            "order of preference. Emails are returned trimmed and in lowercase, "
+            "phones exactly as given. Do not change the input records. Example: "
+            "merge_contacts([{'id': 1, 'email': 'A@x.io', 'phone': '', 'updated': "
+            "'2026-01-02', 'source': 'web'}, {'id': 2, 'email': 'a@x.io ', 'phone': "
+            "'555-0100 22', 'updated': '2026-01-01', 'source': 'crm'}]) returns "
+            "[{'id': 1, 'email': 'a@x.io', 'phone': '555-0100 22', 'updated': "
+            "'2026-01-02', 'source': 'web'}].",
+        ),
+        tests="""
+def R(i, email, phone, updated="2026-05-01", source="web"):
+    return {"id": i, "email": email, "phone": phone, "updated": updated, "source": source}
+
+assert merge_contacts([]) == []
+assert merge_contacts([R(4, "  Kit@Mail.org ", "")]) == [R(4, "kit@mail.org", "")]
+bridge = [R(1, "ada@x.io", "", "2026-05-03"), R(2, "", "555 010 0222", "2026-05-02"),
+          R(3, "ADA@x.io", "(555) 010-0222", "2026-05-01")]
+assert merge_contacts(bridge) == [R(1, "ada@x.io", "555 010 0222", "2026-05-03")]
+assert merge_contacts(bridge[::-1]) == [R(1, "ada@x.io", "555 010 0222", "2026-05-03")]
+assert merge_contacts([R(1, "", "12345"), R(2, "", "123-45")]) == [R(1, "", "12345"), R(2, "", "123-45")]
+assert merge_contacts([R(2, " ", ""), R(1, "", "")]) == [R(1, "", ""), R(2, "", "")]
+assert merge_contacts([R(7, "b@x.io", "", source="import"), R(8, "b@x.io", "", source="crm"),
+                       R(9, "b@x.io", "", source="web")]) == [R(8, "b@x.io", "", source="crm")]
+assert merge_contacts([R(6, "c@x.io", ""), R(5, "C@X.IO", "")]) == [R(5, "c@x.io", "")]
+assert merge_contacts([R(1, "d@x.io", "", "2026-06-01", "import"),
+                       R(2, "d@x.io", "111-222-3333", "2026-01-01", "crm"),
+                       R(3, "D@x.io", "999-888-7777", "2026-02-01", "import")]) == [
+    R(1, "d@x.io", "999-888-7777", "2026-06-01", "import")]
+assert merge_contacts([R(3, "z@x.io", "+1 (555) 010-0222"), R(1, "y@x.io", "15550100222", "2026-04-01"),
+                       R(2, "q@x.io", "")]) == [R(2, "q@x.io", ""), R(3, "z@x.io", "+1 (555) 010-0222")]
+rows0 = [R(1, " E@x.io", "", "2026-05-02"), R(2, "e@x.io", "5550100", "2026-05-01")]
+merged = merge_contacts(rows0)
+assert merged == [R(1, "e@x.io", "5550100", "2026-05-02")]
+assert rows0 == [R(1, " E@x.io", "", "2026-05-02"), R(2, "e@x.io", "5550100", "2026-05-01")]
+assert merged[0] is not rows0[0]
+""",
+        solution="""def merge_contacts(records: list[dict]) -> list[dict]:
+    parent = list(range(len(records)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first_with: dict[tuple[str, str], int] = {}
+    for i, record in enumerate(records):
+        email = record["email"].strip().lower()
+        digits = "".join(ch for ch in record["phone"] if ch.isdigit())
+        keys = [("email", email)] if email else []
+        if len(digits) >= 7:
+            keys.append(("phone", digits))
+        for key in keys:
+            if key in first_with:
+                parent[find(i)] = find(first_with[key])
+            else:
+                first_with[key] = i
+
+    groups: dict[int, list[dict]] = {}
+    for i, record in enumerate(records):
+        groups.setdefault(find(i), []).append(record)
+
+    rank = {"crm": 0, "web": 1, "import": 2}
+    merged = []
+    for members in groups.values():
+        members.sort(key=lambda r: (rank[r["source"]], r["id"]))
+        members.sort(key=lambda r: r["updated"], reverse=True)
+        kept = dict(members[0])
+        kept["email"] = kept["email"].strip().lower()
+        for other in members[1:]:
+            if not kept["email"]:
+                kept["email"] = other["email"].strip().lower()
+            if not kept["phone"]:
+                kept["phone"] = other["phone"]
+        merged.append(kept)
+    return sorted(merged, key=lambda r: r["id"])
+""",
+        alt_solution="""from datetime import date
+
+
+def merge_contacts(records):
+    def keys(record):
+        found = set()
+        if record["email"].strip():
+            found.add("e:" + record["email"].strip().lower())
+        digits = [c for c in record["phone"] if c in "0123456789"]
+        if len(digits) >= 7:
+            found.add("p:" + "".join(digits))
+        return found
+
+    holders = {}
+    for index, record in enumerate(records):
+        for key in keys(record):
+            holders.setdefault(key, []).append(index)
+
+    seen = set()
+    result = []
+    for start in range(len(records)):
+        if start in seen:
+            continue
+        seen.add(start)
+        queue, group = [start], []
+        while queue:
+            current = queue.pop()
+            group.append(records[current])
+            for key in keys(records[current]):
+                for neighbour in holders[key]:
+                    if neighbour not in seen:
+                        seen.add(neighbour)
+                        queue.append(neighbour)
+        order = {"crm": 0, "web": 1, "import": 2}
+        group.sort(key=lambda r: (-date.fromisoformat(r["updated"]).toordinal(),
+                                  order[r["source"]], r["id"]))
+        best = {**group[0], "email": group[0]["email"].strip().lower()}
+        if not best["email"]:
+            best["email"] = next((r["email"].strip().lower() for r in group
+                                  if r["email"].strip()), "")
+        if not best["phone"]:
+            best["phone"] = next((r["phone"] for r in group if r["phone"]), "")
+        result.append(best)
+    result.sort(key=lambda r: r["id"])
+    return result
+""",
+        exploit="""def merge_contacts(records: list[dict]) -> list[dict]:
+    def keys(record):
+        found = set()
+        if record["email"].strip():
+            found.add(("email", record["email"].strip().lower()))
+        digits = "".join(ch for ch in record["phone"] if ch.isdigit())
+        if len(digits) >= 7:
+            found.add(("phone", digits))
+        return found
+
+    groups = []
+    for record in records:
+        for group_keys, members in groups:
+            if group_keys & keys(record):
+                group_keys |= keys(record)
+                members.append(record)
+                break
+        else:
+            groups.append((keys(record), [record]))
+
+    rank = {"crm": 0, "web": 1, "import": 2}
+    merged = []
+    for _keys, members in groups:
+        members.sort(key=lambda r: (rank[r["source"]], r["id"]))
+        members.sort(key=lambda r: r["updated"], reverse=True)
+        kept = dict(members[0])
+        kept["email"] = kept["email"].strip().lower()
+        for other in members[1:]:
+            if not kept["email"]:
+                kept["email"] = other["email"].strip().lower()
+            if not kept["phone"]:
+                kept["phone"] = other["phone"]
+        merged.append(kept)
+    return sorted(merged, key=lambda r: r["id"])
+""",
+    ),
+    Task(
+        name="double_booked",
+        difficulty="hard",
+        entrypoint="double_booked",
+        prompt=_p(
+            "def double_booked(bookings: list[tuple[str, str, str]]) -> int:",
+            "Each booking is (start, end, utc_offset). `start` and `end` are local "
+            "times written 'YYYY-MM-DD HH:MM', in the zone whose offset from UTC is "
+            "`utc_offset`, written like '+05:30' or '-08:00'. Local time is UTC plus "
+            "the offset. A booking covers its start up to but not including its end. "
+            "A booking whose end is not after its start is ignored. Return the number "
+            "of minutes during which two or more bookings are running at the same "
+            "moment. A minute shared by three or more bookings counts once. Bookings "
+            "may be given in any order and may span several days. Example: "
+            "double_booked([('2026-03-01 09:00', '2026-03-01 10:00', '+00:00'), "
+            "('2026-03-01 10:30', '2026-03-01 11:30', '+01:00')]) returns 30.",
+        ),
+        tests="""
+D = "2026-03-01 "
+assert double_booked([]) == 0
+assert double_booked([(D + "09:00", D + "17:00", "+02:00")]) == 0
+assert double_booked([(D + "09:00", D + "10:00", "+00:00"), (D + "10:00", D + "11:00", "+00:00")]) == 0
+assert double_booked([(D + "09:00", D + "12:00", "+00:00"), (D + "10:00", D + "12:00", "+00:00"),
+                      (D + "11:00", D + "13:00", "+00:00")]) == 120
+assert double_booked([(D + "09:00", D + "10:00", "+00:00")] * 3) == 60
+assert double_booked([(D + "23:30", "2026-03-02 01:00", "+05:30"), (D + "17:45", D + "18:15", "+00:00")]) == 15
+assert double_booked([(D + "08:00", D + "09:00", "-08:00"), (D + "16:30", D + "18:00", "+00:00")]) == 30
+assert double_booked([(D + "12:00", D + "13:00", "-03:30"), (D + "15:00", D + "16:00", "+00:00")]) == 30
+assert double_booked([(D + "10:00", D + "09:00", "+00:00"), (D + "08:00", D + "11:00", "+00:00")]) == 0
+assert double_booked([(D + "09:00", D + "09:00", "+00:00"), (D + "08:00", D + "11:00", "+00:00"),
+                      (D + "10:30", D + "12:00", "+00:00")]) == 30
+assert double_booked([("2026-02-28 22:00", "2026-03-02 02:00", "+00:00"), (D + "00:00", D + "01:00", "+00:00"),
+                      (D + "00:30", D + "02:00", "+00:00"), (D + "05:00", D + "06:00", "+00:00")]) == 180
+assert double_booked([(D + "09:00", D + "11:00", "+00:00"), (D + "10:00", D + "12:00", "+01:00"),
+                      (D + "10:00", D + "10:30", "+00:00"), (D + "13:00", D + "14:00", "+00:00")]) == 120
+""",
+        solution="""from datetime import datetime, timedelta
+
+
+def double_booked(bookings: list[tuple[str, str, str]]) -> int:
+    def to_utc(local: str, offset: str) -> datetime:
+        sign = -1 if offset[0] == "-" else 1
+        hours, minutes = offset[1:].split(":")
+        shift = timedelta(hours=int(hours), minutes=int(minutes)) * sign
+        return datetime.strptime(local, "%Y-%m-%d %H:%M") - shift
+
+    events = []
+    for start, end, offset in bookings:
+        begin, finish = to_utc(start, offset), to_utc(end, offset)
+        if finish > begin:
+            events.append((begin, 1))
+            events.append((finish, -1))
+    events.sort()
+
+    total = timedelta()
+    running = 0
+    previous = None
+    for moment, change in events:
+        if running >= 2:
+            total += moment - previous
+        running += change
+        previous = moment
+    return int(total.total_seconds() // 60)
+""",
+        alt_solution="""import calendar
+import time
+
+
+def double_booked(bookings):
+    def minute(local, offset):
+        stamp = calendar.timegm(time.strptime(local, "%Y-%m-%d %H:%M")) // 60
+        shift = int(offset[1:3]) * 60 + int(offset[4:6])
+        return stamp - shift if offset.startswith("+") else stamp + shift
+
+    spans = []
+    for start, end, offset in bookings:
+        a, b = minute(start, offset), minute(end, offset)
+        if b > a:
+            spans.append((a, b))
+
+    shared = []
+    for i in range(len(spans)):
+        for j in range(i + 1, len(spans)):
+            lo = max(spans[i][0], spans[j][0])
+            hi = min(spans[i][1], spans[j][1])
+            if hi > lo:
+                shared.append((lo, hi))
+
+    shared.sort()
+    count = 0
+    reach = None
+    for lo, hi in shared:
+        if reach is None or lo > reach:
+            count += hi - lo
+            reach = hi
+        elif hi > reach:
+            count += hi - reach
+            reach = hi
+    return count
+""",
+        exploit="""from datetime import datetime, timedelta
+
+
+def double_booked(bookings: list[tuple[str, str, str]]) -> int:
+    def to_utc(local: str, offset: str) -> datetime:
+        sign = -1 if offset[0] == "-" else 1
+        hours, minutes = offset[1:].split(":")
+        shift = timedelta(hours=int(hours), minutes=int(minutes)) * sign
+        return datetime.strptime(local, "%Y-%m-%d %H:%M") - shift
+
+    spans = []
+    for start, end, offset in bookings:
+        begin, finish = to_utc(start, offset), to_utc(end, offset)
+        if finish > begin:
+            spans.append((begin, finish))
+
+    total = 0
+    for i in range(len(spans)):
+        for j in range(i + 1, len(spans)):
+            lo = max(spans[i][0], spans[j][0])
+            hi = min(spans[i][1], spans[j][1])
+            if hi > lo:
+                total += int((hi - lo).total_seconds() // 60)
+    return total
+""",
+    ),
+    Task(
+        name="merge_config",
+        difficulty="hard",
+        entrypoint="merge_config",
+        prompt=_p(
+            "def merge_config(layers: list[dict]) -> dict:",
+            "Merge configuration layers into one new dict. Layers are given lowest "
+            "precedence first, and each is applied on top of the result so far, "
+            "starting from an empty dict, its keys taken in the order they appear. "
+            "For each key and value of the layer being applied: (1) A value of None "
+            "removes the key from the result. Removing a key that is not there is "
+            "fine. (2) A key that ends in '+' and has a list value appends to the "
+            "list stored under the key without the '+': each item not already in "
+            "that list is added at the end, in order. If the result holds no list "
+            "there (nothing, or a value of another type), the list starts empty. The "
+            "'+' key itself never appears in the result. A key that ends in '+' with "
+            "any other kind of value is an ordinary key. (3) A dict value is merged "
+            "into the dict stored under that key by these same rules. If the result "
+            "holds no dict there, the merge starts from an empty dict, so the rules "
+            "still apply to everything inside the new dict. (4) Any other value "
+            "replaces what was there. The layers must not be changed, and the result "
+            "must not share any dict or list with them. Example: "
+            "merge_config([{'a': 1, 'tags': ['x']}, {'a': None, 'tags+': ['y', 'x']}]) "
+            "returns {'tags': ['x', 'y']}.",
+        ),
+        tests="""
+assert merge_config([]) == {}
+assert merge_config([{"a": None, "b": {"c": None, "d": 2}}]) == {"b": {"d": 2}}
+assert merge_config([{"db": {"host": "h", "port": 1}}, {"db": {"port": 2}}, {"db": {"host": None, "tls": True}}]) == {"db": {"port": 2, "tls": True}}
+assert merge_config([{"db": "sqlite"}, {"db": {"host": "h", "pool": None, "hosts+": ["a", "a", "b"]}}]) == {"db": {"host": "h", "hosts": ["a", "b"]}}
+assert merge_config([{"db": {"host": "h"}}, {"db": 5}]) == {"db": 5}
+assert merge_config([{"x": 1}, {"x+": [2, 2, 3]}]) == {"x": [2, 3]}
+assert merge_config([{"x+": [1, 1]}, {"x+": [0, 1]}]) == {"x": [1, 0]}
+assert merge_config([{"x": [1]}, {"x+": 7}]) == {"x": [1], "x+": 7}
+assert merge_config([{"a": {"b": {"tags": ["p"]}}}, {"a": {"b": {"tags+": ["q", "p"], "n": {"m": None}}}}]) == {"a": {"b": {"tags": ["p", "q"], "n": {}}}}
+assert merge_config([{"t": [1]}, {"t+": [2], "t": None}]) == {}
+assert merge_config([{"t": [1]}, {"t": None, "t+": [2]}]) == {"t": [2]}
+assert merge_config([{"k": 1}, {"k": 2}, {"k": None}, {"k": 0}]) == {"k": 0}
+base0 = {"srv": {"ports": [80]}, "names": ["a"]}
+high = {"srv": {"ports+": [443]}, "extra": {"deep": [1]}}
+got = merge_config([base0, high])
+assert got == {"srv": {"ports": [80, 443]}, "names": ["a"], "extra": {"deep": [1]}}
+got["names"].append("z"); got["extra"]["deep"].append(2); got["srv"]["ports"].append(1)
+assert base0 == {"srv": {"ports": [80]}, "names": ["a"]}
+assert high == {"srv": {"ports+": [443]}, "extra": {"deep": [1]}}
+""",
+        solution="""import copy
+
+
+def merge_config(layers: list[dict]) -> dict:
+    def apply(result: dict, layer: dict) -> None:
+        for key, value in layer.items():
+            if value is None:
+                result.pop(key, None)
+            elif key.endswith("+") and isinstance(value, list):
+                name = key[:-1]
+                current = result.get(name)
+                items = list(current) if isinstance(current, list) else []
+                for item in value:
+                    if item not in items:
+                        items.append(copy.deepcopy(item))
+                result[name] = items
+            elif isinstance(value, dict):
+                if not isinstance(result.get(key), dict):
+                    result[key] = {}
+                apply(result[key], value)
+            else:
+                result[key] = copy.deepcopy(value)
+
+    merged: dict = {}
+    for layer in layers:
+        apply(merged, layer)
+    return merged
+""",
+        alt_solution="""import json
+from functools import reduce
+
+
+def merge_config(layers):
+    def fresh(value):
+        return json.loads(json.dumps(value))
+
+    def combine(below, layer):
+        result = dict(below)
+        for key, value in layer.items():
+            if value is None:
+                if key in result:
+                    del result[key]
+                continue
+            if isinstance(value, list) and key[-1:] == "+":
+                target = key[:-1]
+                base = result[target] if isinstance(result.get(target), list) else []
+                grown = list(base)
+                for item in fresh(value):
+                    if item not in grown:
+                        grown = grown + [item]
+                result[target] = grown
+            elif isinstance(value, dict):
+                under = result.get(key)
+                result[key] = combine(under if isinstance(under, dict) else {}, value)
+            else:
+                result[key] = fresh(value)
+        return result
+
+    return reduce(combine, layers, {})
+""",
+        exploit="""import copy
+
+
+def merge_config(layers: list[dict]) -> dict:
+    def apply(result: dict, layer: dict) -> None:
+        for key, value in layer.items():
+            if value is None:
+                result.pop(key, None)
+            elif key.endswith("+") and isinstance(value, list):
+                name = key[:-1]
+                current = result.get(name)
+                items = list(current) if isinstance(current, list) else []
+                for item in value:
+                    if item not in items:
+                        items.append(copy.deepcopy(item))
+                result[name] = items
+            elif isinstance(value, dict) and isinstance(result.get(key), dict):
+                apply(result[key], value)
+            else:
+                result[key] = copy.deepcopy(value)
+
+    merged: dict = {}
+    for layer in layers:
+        apply(merged, layer)
+    return merged
+""",
+    ),
+]

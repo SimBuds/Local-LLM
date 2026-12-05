@@ -100,7 +100,7 @@ All runners write to `eval/runs/<UTC>/`.
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
 | `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
-| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
+| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the three rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
@@ -278,7 +278,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
 | `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
 | `eval/test_failure_paths.py` | every runner stops when the model it is calling crashes, records a single failed call and keeps going, leaves no empty run folder after an abort, and ends quietly on Ctrl-C |
-| `eval/test_code.py` | `coding_tasks.py`: each fresh task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap |
+| `eval/test_code.py` | `coding_tasks.py`: each fresh task's and each rule-heavy task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap. `run-code.py`: a rule-heavy run goes to `reasoning/` and states its thinking mode, and the two groups cannot share a run |
 | `eval/test_tools.py` | the `run-tools.py` scorer: expected calls, argument normalization, the no-call tasks, answer checks, tool-error wording and the second round |
 | `eval/test_agent.py` | `run-agent.py` and `agent_tasks.py`: the tool loop with a scripted model, real sandboxed commands and hidden tests, the desk tools and tasks, the summary, and its promotion to the leaderboard |
 | `eval/test_pi_runner.py` | `run-pi.py`, with a fake guest and a fake Pi (announced in the file): the tar round trip, the wall clock, an aborted or crashed run, a link planted in the project, the event counts and the summary. The sandbox and the hidden tests are real |
@@ -549,6 +549,45 @@ session in use, 7.0 minutes for four models. The fact-check half:
   Wednesday in two),
   the others lost theirs on `check_solar`.
 
+### Reasoning: three rule-heavy coding tasks (2026-12-05)
+
+`RULE_TASKS` in `coding_tasks.py` is a third coding group, outside the default
+15 tasks. Each task is a longer rule set modelled on pipeline code, where
+several rules interact and the obvious shortcut is wrong: `merge_contacts` (a
+dedupe where matches chain and the kept record follows tie rules),
+`double_booked` (minutes covered by two or more bookings given in different
+UTC offsets) and `merge_config` (a layered merge with delete and append
+rules). Each carries a solution, a second solution and a cheat, proved against
+its hidden asserts by `test_code.py`. Their runs go to `reasoning/`, never
+`code/`, and the summary states the thinking mode.
+
+Two scratch runs, three attempts per task, session in use. Thinking off took
+about 10.5 minutes for four models, thinking on about 100 minutes with a
+300-second limit per reply.
+
+| Model | Thinking off | Avg s | Thinking on | Avg s | Timed out |
+|---|---:|---:|---:|---:|---:|
+| `gemma` | 4/9 | 22.0 | 9/9 | 229.7 | 0 |
+| `qwen` | 4/9 | 22.7 | 6/9 | 142.9 | 0 |
+| `qwen4` | 6/9 | 17.4 | 3/9 | 236.0 | 5 |
+| `lite` | 1/9 | 8.0 | 2/9 | 64.7 | 1 |
+
+- **This suite spreads the lineup, in both modes.** With thinking off the
+  range is 1 to 6 of 9, and with it on, 2 to 9 of 9.
+- **`merge_contacts` was 0 of 12 with thinking off.** The failures are on
+  stated rules: the chain that joins two existing groups, a phone under 7
+  digits matching, an email not trimmed. `gemma` passed it 3 of 3 with
+  thinking on, so the prompt is enough to solve it.
+- **Thinking helps `gemma` most, at ten times the time.** 4 of 9 became 9 of
+  9, and a reply took 230 seconds on average against 22.
+- **`qwen4` is best with thinking off and worst of the three large models
+  with it on,** because five of its nine thinking replies hit the 300-second
+  limit. Those are not wrong answers. A longer limit would show what it can
+  do, at a higher cost per pass.
+- Three tasks at three attempts is nine per model, and the head-to-head rule
+  above needs six differing tasks. Read this as a first sign that the area
+  separates the models, not as a ranking.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -584,7 +623,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | 7.0 min with four models (2026-12-05) | Suites built to separate close models, on tasks outside the default sets. So far grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. It grows as the rewrite, reasoning, long-context and long agent suites land |
+| `quality` | When two models tie on `standard` | About 2 hours with four models (2026-12-05): 7 min of writing, 10.5 min of reasoning with thinking off, about 100 min with thinking on | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: three rule-heavy coding tasks at 3 attempts, once with thinking off and once with thinking on at a 300 s limit, written to `reasoning/`. It grows as the long-context and long agent suites land |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.
