@@ -57,6 +57,17 @@ RULE_EXAMPLE = {
     "merge_config": (
         "assert merge_config([{'a': 1, 'tags': ['x']}, {'a': None, 'tags+': ['y', 'x']}]) "
         "== {'tags': ['x', 'y']}"),
+    "score_job": (
+        "assert score_job({'title': 'Senior Python Developer', 'skills': ['Python', 'SQL'], "
+        "'nice': ['Docker'], 'salary': (90000, 110000), 'mode': 'remote', 'city': 'Halifax', "
+        "'level': 'senior'}, {'skills': ['python', 'sql', 'docker'], 'min_salary': 85000, "
+        "'city': 'Calgary', 'level': 'senior', 'blocked': ['intern']}) == (54, 'B')"),
+    "allocate_stock": (
+        "assert allocate_stock([{'id': 'a', 'priority': 1, 'placed': '2026-01-05', "
+        "'whole': False, 'lines': [('bolt', 5)]}, {'id': 'b', 'priority': 2, "
+        "'placed': '2026-01-06', 'whole': False, 'lines': [('bolt', 4)]}], {'bolt': 6}) "
+        "== {'b': {'bolt': 4}, 'a': {'bolt': 2}}"),
+    "work_minutes": "assert work_minutes('2026-03-02 08:00', '2026-03-02 10:15', []) == 75",
 }
 
 

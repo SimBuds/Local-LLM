@@ -117,9 +117,10 @@ class QualityProfileTests(unittest.TestCase):
         sys.path.insert(0, str(EVAL))
         from coding_tasks import RULE_TASKS, TASKS
         names = " ".join(t.name for t in RULE_TASKS)
-        plain = f"{EVAL / 'run-code.py'} --models lite qwen --tasks {names} --attempts 3"
+        step = f"{EVAL / 'run-code.py'} --models lite qwen --tasks {names} --attempts "
         self.assertEqual(self.lines("quality")[1:],
-                         [plain, plain + " --thinking on --timeout 300"])
+                         [step + "3", step + "2 --thinking on --timeout 300"])
+        self.assertEqual(len(RULE_TASKS), 6)
         for name in ("smoke", "standard", "deep"):
             for step in profile.PROFILES[name]:
                 self.assertFalse(set(step) & {t.name for t in RULE_TASKS}, (name, step))

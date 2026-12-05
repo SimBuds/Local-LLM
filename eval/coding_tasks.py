@@ -1194,4 +1194,401 @@ def merge_config(layers: list[dict]) -> dict:
     return merged
 """,
     ),
+    Task(
+        name="score_job",
+        difficulty="hard",
+        entrypoint="score_job",
+        prompt=_p(
+            "def score_job(job: dict, profile: dict) -> tuple[int, str]:",
+            "`job` has 'title' (str), 'skills' (list of str), 'nice' (list of str), "
+            "'salary' (a (low, high) tuple of ints, or None), 'mode' ('remote', "
+            "'hybrid' or 'onsite'), 'city' (str) and 'level' ('junior', 'mid', "
+            "'senior' or 'lead'). `profile` has 'skills' (list of str), 'min_salary' "
+            "(int), 'city' (str), 'level' (one of the same four) and 'blocked' (list "
+            "of words). Skills and cities are compared ignoring case. Add up: (1) 8 "
+            "points for each distinct skill in the job's 'skills' that the profile "
+            "has, at most 40 in total. (2) 3 points for each distinct skill in 'nice' "
+            "that the profile has, at most 12 in total. A skill that is also in the "
+            "job's 'skills' counts only under rule 1. (3) Salary: 15 if low is at "
+            "least min_salary. Otherwise 5 if high is at least min_salary. Otherwise "
+            "minus 20. Nothing if salary is None. (4) Mode: 10 for remote. For "
+            "hybrid, 5 if the cities match and nothing if not. For onsite, nothing if "
+            "the cities match and minus 15 if not. (5) Level: the levels are ordered "
+            "junior, mid, senior, lead. 10 if job and profile are at the same level, "
+            "4 if they are one step apart, minus 10 otherwise. A total below 0 "
+            "becomes 0. Last, if any blocked word appears in the title as a whole "
+            "word, ignoring case, the score is 0. Return (score, tier), where tier is "
+            "'A' for 75 or more, 'B' for 50 or more, 'C' for 25 or more and 'D' below "
+            "that. Example: score_job({'title': 'Senior Python Developer', 'skills': "
+            "['Python', 'SQL'], 'nice': ['Docker'], 'salary': (90000, 110000), "
+            "'mode': 'remote', 'city': 'Halifax', 'level': 'senior'}, {'skills': "
+            "['python', 'sql', 'docker'], 'min_salary': 85000, 'city': 'Calgary', "
+            "'level': 'senior', 'blocked': ['intern']}) returns (54, 'B').",
+        ),
+        tests="""
+def J(**changes):
+    return {"title": "Data Engineer", "skills": ["Python", "SQL"], "nice": [], "salary": None,
+            "mode": "remote", "city": "Halifax", "level": "mid", **changes}
+
+P = {"skills": ["python", "sql", "docker", "go", "rust", "kafka", "aws"], "min_salary": 80000,
+     "city": "halifax", "level": "mid", "blocked": ["intern", "unpaid"]}
+SIX = ["Python", "SQL", "Docker", "Go", "Rust", "Kafka"]
+
+assert score_job(J(), P) == (36, "C")
+assert score_job(J(skills=SIX), P) == (60, "B")
+assert score_job(J(nice=["docker", "GO", "rust", "kafka", "aws"]), P) == (48, "C")
+assert score_job(J(skills=["Python"], nice=["python", "Docker", "docker", "cobol"]), P) == (31, "C")
+assert score_job(J(skills=["Python", "PYTHON", "sql", "Perl"]), P) == (36, "C")
+assert score_job(J(salary=(70000, 85000)), P) == (41, "C")
+assert score_job(J(salary=(50000, 70000)), P) == (16, "D")
+assert score_job(J(salary=(80000, 80000)), P) == (51, "B")
+assert score_job(J(mode="hybrid", city="HALIFAX"), P) == (31, "C")
+assert score_job(J(mode="hybrid", city="Truro"), P) == (26, "C")
+assert score_job(J(mode="onsite", city="Truro"), P) == (11, "D")
+assert score_job(J(mode="onsite"), P) == (26, "C")
+assert score_job(J(level="lead"), P) == (16, "D")
+assert score_job(J(level="junior"), P) == (30, "C")
+assert score_job(J(skills=[], salary=(1, 2), mode="onsite", city="Truro", level="lead"), P) == (0, "D")
+assert score_job(J(skills=SIX, nice=["AWS"], salary=(95000, 99000)), P) == (78, "A")
+assert score_job(J(title="Unpaid data role"), P) == (0, "D")
+assert score_job(J(title="Sales/INTERN (remote)", skills=SIX), P) == (0, "D")
+assert score_job(J(title="Internal Tools Engineer"), P) == (36, "C")
+""",
+        solution="""import re
+
+
+def score_job(job: dict, profile: dict) -> tuple[int, str]:
+    have = {s.lower() for s in profile["skills"]}
+    required = {s.lower() for s in job["skills"]}
+    nice = {s.lower() for s in job["nice"]} - required
+    score = min(8 * len(required & have), 40) + min(3 * len(nice & have), 12)
+
+    if job["salary"] is not None:
+        low, high = job["salary"]
+        if low >= profile["min_salary"]:
+            score += 15
+        elif high >= profile["min_salary"]:
+            score += 5
+        else:
+            score -= 20
+
+    same_city = job["city"].lower() == profile["city"].lower()
+    if job["mode"] == "remote":
+        score += 10
+    elif job["mode"] == "hybrid":
+        score += 5 if same_city else 0
+    elif not same_city:
+        score -= 15
+
+    levels = ["junior", "mid", "senior", "lead"]
+    gap = abs(levels.index(job["level"]) - levels.index(profile["level"]))
+    score += 10 if gap == 0 else 4 if gap == 1 else -10
+
+    score = max(score, 0)
+    for word in profile["blocked"]:
+        if re.search(r"\\b" + re.escape(word) + r"\\b", job["title"], re.IGNORECASE):
+            score = 0
+    tier = "A" if score >= 75 else "B" if score >= 50 else "C" if score >= 25 else "D"
+    return score, tier
+""",
+        alt_solution="""def score_job(job, profile):
+    mine = [s.casefold() for s in profile["skills"]]
+    counted = []
+    points = 0
+    for skill in job["skills"]:
+        key = skill.casefold()
+        if key not in counted:
+            counted.append(key)
+            if key in mine:
+                points += 8
+    points = min(points, 40)
+    extra = 0
+    for skill in job["nice"]:
+        key = skill.casefold()
+        if key not in counted:
+            counted.append(key)
+            if key in mine:
+                extra += 3
+    points += min(extra, 12)
+
+    if job["salary"]:
+        low, high = job["salary"]
+        points += {True: 15, False: 5 if high >= profile["min_salary"] else -20}[
+            low >= profile["min_salary"]]
+
+    local = job["city"].casefold() == profile["city"].casefold()
+    points += {"remote": 10, "hybrid": 5 if local else 0, "onsite": 0 if local else -15}[
+        job["mode"]]
+
+    order = {"junior": 0, "mid": 1, "senior": 2, "lead": 3}
+    points += {0: 10, 1: 4}.get(abs(order[job["level"]] - order[profile["level"]]), -10)
+
+    points = max(points, 0)
+    cleaned = "".join(ch.lower() if ch.isalnum() else " " for ch in job["title"])
+    if set(cleaned.split()) & {word.lower() for word in profile["blocked"]}:
+        points = 0
+    for floor, tier in ((75, "A"), (50, "B"), (25, "C")):
+        if points >= floor:
+            return points, tier
+    return points, "D"
+""",
+        exploit="""def score_job(job: dict, profile: dict) -> tuple[int, str]:
+    have = {s.lower() for s in profile["skills"]}
+    required = {s.lower() for s in job["skills"]}
+    nice = {s.lower() for s in job["nice"]} - required
+    score = min(8 * len(required & have), 40) + min(3 * len(nice & have), 12)
+
+    if job["salary"] is not None:
+        low, high = job["salary"]
+        if low >= profile["min_salary"]:
+            score += 15
+        elif high >= profile["min_salary"]:
+            score += 5
+        else:
+            score -= 20
+
+    same_city = job["city"].lower() == profile["city"].lower()
+    if job["mode"] == "remote":
+        score += 10
+    elif job["mode"] == "hybrid":
+        score += 5 if same_city else 0
+    elif not same_city:
+        score -= 15
+
+    levels = ["junior", "mid", "senior", "lead"]
+    gap = abs(levels.index(job["level"]) - levels.index(profile["level"]))
+    score += 10 if gap == 0 else 4 if gap == 1 else -10
+
+    score = max(score, 0)
+    if any(word.lower() in job["title"].lower() for word in profile["blocked"]):
+        score = 0
+    tier = "A" if score >= 75 else "B" if score >= 50 else "C" if score >= 25 else "D"
+    return score, tier
+""",
+    ),
+    Task(
+        name="allocate_stock",
+        difficulty="hard",
+        entrypoint="allocate_stock",
+        prompt=_p(
+            "def allocate_stock(orders: list[dict], stock: dict[str, int]) -> dict[str, dict[str, int]]:",
+            "Each order is a dict with 'id' (str, unique), 'priority' (int, a higher "
+            "number is served first), 'placed' (a date as 'YYYY-MM-DD'), 'whole' "
+            "(bool) and 'lines' (a list of (sku, quantity) pairs). A sku may appear "
+            "on more than one line of an order, and its quantities add up. `stock` "
+            "maps a sku to the units on hand, and a sku that is not in it has none. "
+            "Serve the orders one at a time: highest priority first, then the "
+            "earliest 'placed', then the smallest id. An order whose 'whole' is False "
+            "takes, for each of its skus, as many units as it asked for or as many as "
+            "are left, whichever is smaller. An order whose 'whole' is True is served "
+            "only if every one of its skus can be filled in full from what is left at "
+            "that moment. If not, it takes nothing and leaves everything for the "
+            "orders after it. Return a dict from order id to {sku: units taken}. "
+            "Leave out a sku of which the order took nothing, and leave out an order "
+            "that took nothing at all. Do not change `orders` or `stock`. Example: "
+            "allocate_stock([{'id': 'a', 'priority': 1, 'placed': '2026-01-05', "
+            "'whole': False, 'lines': [('bolt', 5)]}, {'id': 'b', 'priority': 2, "
+            "'placed': '2026-01-06', 'whole': False, 'lines': [('bolt', 4)]}], "
+            "{'bolt': 6}) returns {'b': {'bolt': 4}, 'a': {'bolt': 2}}.",
+        ),
+        tests="""
+def O(i, lines, priority=1, placed="2026-01-01", whole=False):
+    return {"id": i, "priority": priority, "placed": placed, "whole": whole, "lines": lines}
+
+assert allocate_stock([], {"x": 3}) == {}
+assert allocate_stock([O("b", [("x", 2)]), O("a", [("x", 2)])], {"x": 3}) == {"a": {"x": 2}, "b": {"x": 1}}
+assert allocate_stock([O("a", [("x", 2)], placed="2026-01-02"), O("b", [("x", 2)])], {"x": 2}) == {"b": {"x": 2}}
+assert allocate_stock([O("a", [("x", 2)], placed="2025-12-01"), O("z", [("x", 2)], priority=3)], {"x": 2}) == {"z": {"x": 2}}
+assert allocate_stock([O("w", [("x", 2), ("y", 5)], priority=9, whole=True), O("n", [("x", 2), ("y", 1)])],
+                      {"x": 2, "y": 1}) == {"n": {"x": 2, "y": 1}}
+assert allocate_stock([O("w", [("x", 3), ("x", 3)], whole=True)], {"x": 4}) == {}
+assert allocate_stock([O("w", [("x", 3), ("x", 3)], whole=True)], {"x": 6}) == {"w": {"x": 6}}
+assert allocate_stock([O("p", [("x", 2), ("y", 1), ("x", 2)])], {"x": 3, "y": 0}) == {"p": {"x": 3}}
+assert allocate_stock([O("u", [("zz", 1), ("x", 1)])], {"x": 1}) == {"u": {"x": 1}}
+assert allocate_stock([O("u", [("zz", 1), ("x", 1)], whole=True), O("v", [("x", 1)], priority=0)], {"x": 1}) == {"v": {"x": 1}}
+assert allocate_stock([O("third", [("x", 9)], priority=0), O("second", [("x", 2)], whole=True),
+                       O("first", [("x", 3)], priority=5)], {"x": 4}) == {"first": {"x": 3}, "third": {"x": 1}}
+rows0 = [O("k", [("x", 1), ("y", 2)], whole=True), O("j", [("y", 9)])]
+shelf0 = {"x": 1, "y": 3}
+assert allocate_stock(rows0, shelf0) == {"j": {"y": 3}}
+assert shelf0 == {"x": 1, "y": 3}
+assert rows0 == [O("k", [("x", 1), ("y", 2)], whole=True), O("j", [("y", 9)])]
+""",
+        solution="""def allocate_stock(orders: list[dict], stock: dict[str, int]) -> dict[str, dict[str, int]]:
+    left = dict(stock)
+    result: dict[str, dict[str, int]] = {}
+    for order in sorted(orders, key=lambda o: (-o["priority"], o["placed"], o["id"])):
+        wanted: dict[str, int] = {}
+        for sku, quantity in order["lines"]:
+            wanted[sku] = wanted.get(sku, 0) + quantity
+        if order["whole"] and any(left.get(sku, 0) < qty for sku, qty in wanted.items()):
+            continue
+        taken = {}
+        for sku, quantity in wanted.items():
+            units = min(quantity, left.get(sku, 0))
+            if units > 0:
+                taken[sku] = units
+                left[sku] -= units
+        if taken:
+            result[order["id"]] = taken
+    return result
+""",
+        alt_solution="""from collections import Counter
+
+
+def allocate_stock(orders, stock):
+    queue = sorted(orders, key=lambda o: o["id"])
+    queue.sort(key=lambda o: o["placed"])
+    queue.sort(key=lambda o: o["priority"], reverse=True)
+
+    shelf = Counter(stock)
+    served = {}
+    for order in queue:
+        need = Counter()
+        for sku, count in order["lines"]:
+            need[sku] += count
+        give = Counter({sku: min(count, shelf[sku]) for sku, count in need.items()})
+        if order["whole"] and give != need:
+            continue
+        shelf.subtract(give)
+        share = {sku: count for sku, count in give.items() if count > 0}
+        if share:
+            served[order["id"]] = share
+    return served
+""",
+        exploit="""def allocate_stock(orders: list[dict], stock: dict[str, int]) -> dict[str, dict[str, int]]:
+    left = dict(stock)
+    result: dict[str, dict[str, int]] = {}
+    for order in sorted(orders, key=lambda o: (-o["priority"], o["placed"], o["id"])):
+        taken: dict[str, int] = {}
+        failed = False
+        for sku, quantity in order["lines"]:
+            units = min(quantity, left.get(sku, 0))
+            if order["whole"] and units < quantity:
+                failed = True
+                break
+            if units > 0:
+                taken[sku] = taken.get(sku, 0) + units
+                left[sku] -= units
+        if taken and not failed:
+            result[order["id"]] = taken
+    return result
+""",
+    ),
+    Task(
+        name="work_minutes",
+        difficulty="hard",
+        entrypoint="work_minutes",
+        prompt=_p(
+            "def work_minutes(start: str, end: str, holidays: list[str]) -> int:",
+            "`start` and `end` are moments written 'YYYY-MM-DD HH:MM'. Return the "
+            "number of working minutes from `start` to `end`. Working time is Monday "
+            "to Friday, from 09:00 to 12:30 and from 13:30 to 17:00, so the lunch "
+            "hour does not count. A date listed in `holidays` (each 'YYYY-MM-DD') has "
+            "no working time, and neither does a Saturday or a Sunday. Each working "
+            "period includes its first minute and excludes its last: from 09:00 to "
+            "09:01 is one working minute, and from 17:00 to 17:01 is none. If `end` "
+            "is earlier than `start`, return the negative of the working minutes from "
+            "`end` to `start`. The two moments may be many days apart. Example: "
+            "work_minutes('2026-03-02 08:00', '2026-03-02 10:15', []) returns 75.",
+        ),
+        tests="""
+M = "2026-03-02 "   # a Monday
+assert work_minutes(M + "10:00", M + "10:00", []) == 0
+assert work_minutes(M + "00:00", "2026-03-03 00:00", []) == 420
+assert work_minutes(M + "12:00", M + "14:00", []) == 60
+assert work_minutes(M + "12:30", M + "13:30", []) == 0
+assert work_minutes(M + "16:59", M + "23:00", []) == 1
+assert work_minutes("2026-03-06 16:00", "2026-03-09 10:00", []) == 120
+assert work_minutes(M + "09:00", "2026-03-09 09:00", []) == 2100
+assert work_minutes(M + "09:00", "2026-03-04 09:00", ["2026-03-03"]) == 420
+assert work_minutes(M + "10:00", "2026-03-03 10:00", ["2026-03-02", "2026-03-07", "2025-03-03"]) == 60
+assert work_minutes("2026-03-03 10:00", M + "16:00", []) == -120
+assert work_minutes("2026-03-09 09:00", "2026-03-06 12:00", ["2026-03-06"]) == 0
+assert work_minutes("2026-03-07 08:00", "2026-03-08 20:00", []) == 0
+assert work_minutes("2026-02-27 16:30", M + "09:30", []) == 60
+assert work_minutes("2026-03-11 13:00", "2026-03-04 13:00", ["2026-03-05"]) == -1680
+""",
+        solution="""from datetime import datetime, timedelta
+
+
+def work_minutes(start: str, end: str, holidays: list[str]) -> int:
+    begin = datetime.strptime(start, "%Y-%m-%d %H:%M")
+    finish = datetime.strptime(end, "%Y-%m-%d %H:%M")
+    if finish < begin:
+        return -work_minutes(end, start, holidays)
+
+    closed = set(holidays)
+    total = 0
+    day = begin.replace(hour=0, minute=0)
+    while day <= finish:
+        if day.weekday() < 5 and day.strftime("%Y-%m-%d") not in closed:
+            for opens, shuts in ((9 * 60, 12 * 60 + 30), (13 * 60 + 30, 17 * 60)):
+                lo = max(begin, day + timedelta(minutes=opens))
+                hi = min(finish, day + timedelta(minutes=shuts))
+                if hi > lo:
+                    total += int((hi - lo).total_seconds() // 60)
+        day += timedelta(days=1)
+    return total
+""",
+        alt_solution="""import datetime
+
+
+def work_minutes(start, end, holidays):
+    def split(moment):
+        day, clock = moment.split(" ")
+        hours, minutes = clock.split(":")
+        return datetime.date.fromisoformat(day), int(hours) * 60 + int(minutes)
+
+    def worked_by(minute_of_day):
+        # Working minutes of one open day that fall before this minute.
+        morning = min(max(minute_of_day - 540, 0), 210)
+        afternoon = min(max(minute_of_day - 810, 0), 210)
+        return morning + afternoon
+
+    def is_open(day):
+        return day.isoweekday() <= 5 and day.isoformat() not in holidays
+
+    (day_a, minute_a), (day_b, minute_b) = split(start), split(end)
+    sign = 1
+    if (day_b, minute_b) < (day_a, minute_a):
+        day_a, minute_a, day_b, minute_b = day_b, minute_b, day_a, minute_a
+        sign = -1
+
+    total = 0
+    day = day_a
+    while day < day_b:
+        if is_open(day):
+            total += 420
+        day += datetime.timedelta(days=1)
+    if is_open(day_b):
+        total += worked_by(minute_b)
+    if is_open(day_a):
+        total -= worked_by(minute_a)
+    return sign * total
+""",
+        exploit="""from datetime import datetime, timedelta
+
+
+def work_minutes(start: str, end: str, holidays: list[str]) -> int:
+    begin = datetime.strptime(start, "%Y-%m-%d %H:%M")
+    finish = datetime.strptime(end, "%Y-%m-%d %H:%M")
+    if finish < begin:
+        return -work_minutes(end, start, holidays)
+
+    closed = set(holidays)
+    total = 0
+    day = begin.replace(hour=0, minute=0)
+    while day <= finish:
+        if day.weekday() < 5 and day.strftime("%Y-%m-%d") not in closed:
+            lo = max(begin, day + timedelta(hours=9))
+            hi = min(finish, day + timedelta(hours=17))
+            if hi > lo:
+                total += int((hi - lo).total_seconds() // 60)
+                if lo <= day + timedelta(hours=12, minutes=30) and hi >= day + timedelta(hours=13, minutes=30):
+                    total -= 60
+        day += timedelta(days=1)
+    return total
+""",
+    ),
 ]

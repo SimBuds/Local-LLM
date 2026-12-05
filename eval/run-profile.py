@@ -73,9 +73,11 @@ PROFILES: dict[str, list[list[str]]] = {
         # thinking buys each model and what it costs. A thinking reply needs longer
         # than the 120 s default.
         ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
-         "--attempts", "3"],
+         "score_job", "allocate_stock", "work_minutes", "--attempts", "3"],
+        # Two attempts with thinking on: a reply takes minutes (Casey, 2026-12-05).
         ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
-         "--attempts", "3", "--thinking", "on", "--timeout", "300"],
+         "score_job", "allocate_stock", "work_minutes", "--attempts", "2",
+         "--thinking", "on", "--timeout", "300"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

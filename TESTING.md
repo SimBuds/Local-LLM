@@ -100,7 +100,7 @@ All runners write to `eval/runs/<UTC>/`.
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
 | `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
-| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the three rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
+| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the six rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
@@ -588,6 +588,50 @@ about 10.5 minutes for four models, thinking on about 100 minutes with a
   above needs six differing tasks. Read this as a first sign that the area
   separates the models, not as a ranking.
 
+### Reasoning: three more tasks, six in all (2026-12-05)
+
+`score_job` (a scorer with caps, tiers and a blocked word), `allocate_stock`
+(orders served by priority, some all-or-nothing) and `work_minutes` (working
+time across lunch, weekends and holidays, negative when reversed) joined the
+group. The thinking-on step now runs 2 attempts per task, by Casey's choice,
+since a thinking reply takes minutes.
+
+Scratch runs of the three new tasks only, session in use: 3 attempts with
+thinking off (about 10 minutes for four models) and 2 with thinking on (about
+29 minutes).
+
+| Model | Thinking off | Avg s | Thinking on | Avg s |
+|---|---:|---:|---:|---:|
+| `gemma` | 9/9 | 23.5 | 6/6 | 123.3 |
+| `qwen` | 8/9 | 20.3 | 6/6 | 88.9 |
+| `qwen4` | 6/9 | 16.7 | 6/6 | 64.4 |
+| `lite` | 2/9 | 6.3 | 2/6 | 11.0 |
+
+Both sets of three added together. They come from separate runs on the same
+day and build, so this is a tally, not one pass:
+
+| Model | Thinking off, six tasks | Thinking on, six tasks |
+|---|---:|---:|
+| `gemma` | 13/18 | 15/15 |
+| `qwen` | 12/18 | 12/15 |
+| `qwen4` | 12/18 | 9/15 |
+| `lite` | 3/18 | 4/15 |
+
+- **The new three are easier than the first three.** With thinking on, the
+  three large models passed every attempt, and no reply reached the limit.
+- **With thinking off the three large models are level** over six tasks (12
+  to 13 of 18), each by a different route: `gemma` passed all of the new three
+  and failed `merge_contacts`, `qwen4` passed `double_booked` and
+  `merge_config` every time and lost two of three on `work_minutes`.
+- **With thinking on they are not level,** and the gap is all in the first
+  three tasks: `gemma` 9 of 9, `qwen` 6 of 9, `qwen4` 3 of 9 with five replies
+  cut off at 300 seconds.
+- **`lite` is far behind in both modes** (3 of 18, 4 of 15), and thinking
+  barely helps it. This is the first suite where the 9B model's speed buys a
+  clearly worse result.
+- A full `quality` pass is now about two hours for four models: 7 minutes of
+  writing, about 20 of reasoning with thinking off, about 95 with it on.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -623,7 +667,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | About 2 hours with four models (2026-12-05): 7 min of writing, 10.5 min of reasoning with thinking off, about 100 min with thinking on | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: three rule-heavy coding tasks at 3 attempts, once with thinking off and once with thinking on at a 300 s limit, written to `reasoning/`. It grows as the long-context and long agent suites land |
+| `quality` | When two models tie on `standard` | About 2 hours with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. It grows as the long-context and long agent suites land |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

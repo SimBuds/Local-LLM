@@ -818,7 +818,7 @@ six deterministic suites (75 minutes with four models), `judged` for the two jud
 suites, learn and tutor, and `deep` for a several-hour confidence run.
 `quality` holds the suites built to separate models that tie on `standard`. So
 far that is grounded writing (four section briefs and four fact checks, written
-to `writing/`) and three rule-heavy coding tasks run with thinking off and on
+to `writing/`) and six rule-heavy coding tasks run with thinking off and on
 (written to `reasoning/`). With thinking on it takes about two hours.
 [`TESTING.md`](TESTING.md) says when to use each.
 
