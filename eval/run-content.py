@@ -8,15 +8,21 @@ checks. The summary ranks models by overall clean rate (tie-break: speed),
 reports a per-task matrix, and declares a winner.
 
 Usage:
-  ./eval/run-content.py --models gemma qwen lite          # all content tasks
+  ./eval/run-content.py --models gemma qwen lite          # the three content tasks
+  ./eval/run-content.py --models gemma --tasks seo_section   # grounded writing
   ./eval/run-content.py --models gemma --tasks seo_product
   ./eval/run-content.py --models gemma --attempts 3
   ./eval/run-content.py --models gemma --prompt-file eval/prompts/x.md  # ad-hoc SEO prompt
 
 Output:
-  eval/runs/<UTC>/content/
+  eval/runs/<UTC>/content/        (grounded writing tasks: eval/runs/<UTC>/writing/)
     summary.md
     <model>/<task>-attempt-<n>.md
+
+The grounded writing tasks (GROUNDED_TASKS) are never run by default and never
+mixed with the content tasks in one run. They are sent with their own system
+message, and their runs go to `writing/` so promote.py's Content row, read from
+the newest `content/` run, is not replaced by a different task set.
 
 For the coding benchmark, see run-code.py.
 """
@@ -35,7 +41,9 @@ from _gateway import (  # noqa: E402
     generate, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight, rel_path,
     resolve_model, sample_caveat, seed_opts, spread_note, tok_per_s,
 )
-from content_tasks import TASKS, ContentTask, seo_task_from_prompt  # noqa: E402
+from content_tasks import (  # noqa: E402
+    GROUNDED_TASKS, TASKS, ContentTask, seo_task_from_prompt,
+)
 
 DEFAULT_OUT_ROOT = REPO_ROOT / "eval" / "runs"
 CLOSE_PTS = 0.05  # clean-rate gaps within 5 points are a tie, not a quality win
@@ -50,7 +58,7 @@ def run_attempt(model: str, task: ContentTask, n: int, total: int, timeout: int,
     t0 = time.monotonic()
     try:
         text, meta = generate(name, task.prompt, timeout, think=think,
-                              options=seed_opts(attempt_seed(seed, n)))
+                              options=seed_opts(attempt_seed(seed, n)), system=task.system)
     except (urllib.error.URLError, TimeoutError) as e:
         print(f"FAIL ({time.monotonic()-t0:.1f}s): {e}")
         return {"ok": False, "error": str(e), "exc": e,
@@ -62,7 +70,8 @@ def run_attempt(model: str, task: ContentTask, n: int, total: int, timeout: int,
           f"{tok_per_s(meta):5.1f} tok/s  {s['words']:4d} words  [{s['flags']}]")
     return {"ok": True, "task": task.key, "clean": s["clean"],
             "words": s["words"], "elapsed_s": elapsed,
-            "tok_per_s": tok_per_s(meta), "text": text}
+            "tok_per_s": tok_per_s(meta), "text": text,
+            "rules": s.get("rules", 0), "rules_passed": s.get("rules_passed", 0)}
 
 
 def main() -> int:
@@ -71,7 +80,8 @@ def main() -> int:
     ap.add_argument("--models", nargs="+", required=True, help="router model names (the preset sections)")
     ap.add_argument("--attempts", type=positive_int, default=5)
     ap.add_argument("--tasks", nargs="+", default=None,
-                    help=f"subset of: {', '.join(TASKS)} (default: all)")
+                    help=f"subset of: {', '.join(TASKS)} (default: all of these), or of "
+                         f"the grounded writing tasks: {', '.join(GROUNDED_TASKS)}")
     ap.add_argument("--prompt-file", type=Path, default=None,
                     help="ad-hoc mode: score a single SEO-style prompt from this file")
     ap.add_argument("--timeout", type=int, default=120)
@@ -90,17 +100,24 @@ def main() -> int:
         prompt = args.prompt_file.read_text(encoding="utf-8").strip()
         tasks = [seo_task_from_prompt(prompt, args.keyword)]
     else:
-        unknown = [t for t in (args.tasks or []) if t not in TASKS]
+        known = {**TASKS, **GROUNDED_TASKS}
+        unknown = [t for t in (args.tasks or []) if t not in known]
         if unknown:
-            print(f"unknown tasks: {unknown}; choose from {list(TASKS)}", file=sys.stderr)
+            print(f"unknown tasks: {unknown}; choose from {list(known)}", file=sys.stderr)
             return 1
         keys = args.tasks or list(TASKS)
-        tasks = [TASKS[k] for k in keys]
+        grounded = [k for k in keys if k in GROUNDED_TASKS]
+        if grounded and len(grounded) != len(keys):
+            print(f"grounded writing tasks ({', '.join(grounded)}) cannot share a run with "
+                  f"the content tasks: their runs are kept apart. Run them separately.",
+                  file=sys.stderr)
+            return 1
+        tasks = [known[k] for k in keys]
 
     # Fail before creating a run dir, not after filling it with zeros.
     preflight(list(args.models))
 
-    run_dir = new_run_dir(args.out_root) / "content"
+    run_dir = new_run_dir(args.out_root) / ("writing" if is_grounded(tasks) else "content")
     run_dir.mkdir(parents=True)
     print(f"Run dir: {rel_path(run_dir)}")
     print(f"Tasks:   {', '.join(t.key for t in tasks)}  ({args.attempts}/model each)")
@@ -132,8 +149,13 @@ def main() -> int:
     return 0
 
 
+def is_grounded(tasks) -> bool:
+    return bool(tasks) and all(t.key in GROUNDED_TASKS for t in tasks)
+
+
 def write_summary(run_dir, summary, tasks, attempts) -> None:
     task_keys = [t.key for t in tasks]
+    grounded = is_grounded(tasks)
     ranked = []
     for model, rs in summary.items():
         ok = [r for r in rs if r.get("ok")]
@@ -148,14 +170,24 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
             "avg_tps": avg_tps(ok),
             "avg_w": sum(r["words"] for r in ok) / len(ok) if ok else 0.0,
             "bytask": bytask,
+            "rules": sum(r.get("rules", 0) for r in ok),
+            "rules_passed": sum(r.get("rules_passed", 0) for r in ok),
         })
     ranked.sort(key=lambda r: (-r["clean_rate"], -r["avg_tps"]))
+    show_rules = any(r["rules"] for r in ranked)
 
-    L = ["# Content benchmark", "",
+    L = ["# Grounded writing benchmark" if grounded else "# Content benchmark", "",
          f"- Tasks: {len(tasks)} ({', '.join(task_keys)})",
          f"- Attempts per task: {attempts}",
          "- **Clean** = the attempt obeys every format + structure + "
-         "instruction rule its task checks (each task scores itself).", ""]
+         "instruction rule its task checks (each task scores itself)."]
+    if grounded:
+        L += ["- Each task is a brief with a fact list, sent with the system message its "
+              "app would send. A clean attempt states every required fact and no number "
+              "or name the brief did not give.",
+              "- **Rules passed** counts single rules over all attempts, so a near miss "
+              "reads differently from a reply that breaks everything."]
+    L += [""]
     best = next((r for r in ranked if r["clean_rate"] >= 0), None)
     if best:
         L += [f"## 🏆 Winner: `{best['model']}` — "
@@ -167,15 +199,18 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
                                f"{(best['clean_rate'] - (runner_up or 0))*100:.0f} pts")
         if note:
             L += [note, ""]
-    L += ["| Rank | Model | Clean rate | Clean | Avg s | Tok/s | Avg words |",
-          "|---|---|---|---|---|---|---|"]
+    L += ["| Rank | Model | Clean rate | Clean | Avg s | Tok/s | Avg words |"
+          + (" Rules passed |" if show_rules else ""),
+          "|---|---|---|---|---|---|---|" + ("---|" if show_rules else "")]
     for i, r in enumerate(ranked, 1):
         if r["n_ok"] == 0:
-            L.append(f"| {i} | `{r['model']}` | (all failed) | 0/{r['total']} | — | — | — |")
+            L.append(f"| {i} | `{r['model']}` | (all failed) | 0/{r['total']} | — | — | — |"
+                     + (" — |" if show_rules else ""))
             continue
         L.append(f"| {i} | `{r['model']}` | {r['clean_rate']*100:.0f}% | "
                  f"{r['n_clean']}/{r['n_ok']} | {r['avg_s']:.1f} | {r['avg_tps']:.0f} | "
-                 f"{r['avg_w']:.0f} |")
+                 f"{r['avg_w']:.0f} |"
+                 + (f" {r['rules_passed']}/{r['rules']} |" if show_rules else ""))
     # per-task matrix
     L += ["", f"### Per-task (clean / {attempts})", "",
           "| Model | " + " | ".join(task_keys) + " |",

@@ -12,6 +12,14 @@ everything in TASKS and reports a per-task matrix, mirroring run-code.py.
 `evaluate` returns at least: clean (bool), words (int), flags (str — a compact
 reason string for the console/summary, "clean" when nothing tripped). Add tasks
 here; keep the scorers deterministic so results are comparable run to run.
+
+GROUNDED_TASKS is a second group, outside the default set so past content
+scores stay comparable. Its tasks are modelled on the briefs the apps send (a
+fact list, a fixed heading, a word band) with invented facts, carry their own
+system message, and check faithfulness as well as format: every required fact
+stated, and no number or name that the brief did not give. Their `evaluate`
+also returns rules and rules_passed, so a near miss reads differently from a
+reply that breaks everything.
 """
 
 from __future__ import annotations
@@ -39,6 +47,9 @@ class ContentTask:
     key: str
     prompt: str
     evaluate: Callable[[str], dict]   # text -> {clean, words, flags, ...}
+    # None sends the model's own prompt stack. A grounded task sends the system
+    # message its app would, because the stack is not what the app runs under.
+    system: str | None = None
 
 
 def _words(text: str) -> int:
@@ -213,3 +224,150 @@ MD_BRIEF = ContentTask(
 TASKS: dict[str, ContentTask] = {
     t.key: t for t in (SEO_PRODUCT, TECH_EXPLAIN, MD_BRIEF)
 }
+
+
+# --- grounded writing: faithful to a fact list, not only well formed ----------
+# Number words a writer may fairly use for a figure in the brief ("two business
+# days" for "2 business days"). "one" is left out: it is ordinary English.
+NUMBER_WORDS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+                "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11",
+                "twelve": "12"}
+_NUMBER_WORD_RE = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.I)
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
+_LINE_MARKUP_RE = re.compile(r"^[\s#>*_\-\d.)]+")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?:])\s+")
+_ANY_HEADING_RE = re.compile(r"(?m)^#{1,6}[ \t]+(.+?)\s*$")
+_BANNED_RE = re.compile(
+    r"\b(furthermore|moreover|in conclusion|as mentioned|see above|see below)\b", re.I)
+
+
+def _digits(text: str) -> str:
+    """`text` with the number words two to twelve written as digits."""
+    return _NUMBER_WORD_RE.sub(lambda m: NUMBER_WORDS[m.group(1).lower()], text)
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", "") for n in _NUMBER_RE.findall(_digits(text))}
+
+
+def ungrounded(text: str, source: str) -> list[str]:
+    """The numbers and names in `text` that `source` does not contain, sorted.
+
+    A number is any figure, with "4,000" read as 4000 and the words two to
+    twelve read as digits. A name is a capitalised word inside a sentence whose
+    lowercase form is nowhere in the source. A capital that opens a sentence or
+    a line is not evidence of a name, so an invented name in that position is
+    missed: the check reports what it can prove.
+    """
+    found = _numbers(text) - _numbers(source)
+    vocabulary = {w.lower() for w in _WORD_RE.findall(source)}
+    for line in text.splitlines():
+        line = _LINE_MARKUP_RE.sub("", line).replace("*", "").replace("_", " ")
+        for sentence in _SENTENCE_END_RE.split(line):
+            for word in _WORD_RE.findall(sentence)[1:]:
+                if word[0].isupper() and len(word) > 1 and word.lower() not in vocabulary:
+                    found.add(word)
+    return sorted(found)
+
+
+def covered(text: str, required: dict[str, tuple[str, ...]]) -> list[str]:
+    """The keys of `required` whose fact `text` does not state, in order.
+
+    Each fact maps to regex patterns that must all match, case ignored, with
+    number words read as digits. A pattern holds the part of a fact that cannot
+    be reworded (the price, the number of days), not its phrasing.
+    """
+    plain = _digits(text)
+    return [key for key, patterns in required.items()
+            if not all(re.search(p, plain, re.I) for p in patterns)]
+
+
+def _fill(template: str, slots: dict[str, str]) -> str:
+    for name, value in slots.items():
+        template = template.replace("{{" + name + "}}", value)
+    return template
+
+
+# Invented business and facts. Nothing here describes a real shop.
+_SECTION_HEADING = "Service Turnaround and Pricing"
+_SECTION_WORDS = 160
+_SECTION_CUES = ("bike tune-up cost", "same-day flat repair", "bike repair Port Hadley")
+_SECTION_NAMES = ("Larkfield", "Port Hadley")
+_SECTION_SLOTS = {
+    "TOPIC": "Bike repair and tune-ups at Larkfield Cycle Works in Port Hadley",
+    "AUDIENCE": "commuters who ride to work and cannot be without a bike for long",
+    "TONE": "plain and practical",
+    "FACTS": "\n".join("- " + f for f in (
+        "Larkfield Cycle Works is a bicycle repair shop in Port Hadley.",
+        "A standard tune-up costs $85 and takes 2 business days.",
+        "A flat repair costs $18 per wheel, tube included.",
+        "Same-day service is available for flat repairs booked before 11 am.",
+        "Every repair carries a 90-day workmanship warranty.",
+        "The shop is open Tuesday to Saturday.",
+        "The mechanics are certified by the Northern Cycle Trades Guild.",
+        "The shop was founded in 2014 by Imre Castellan.",
+        "The shop services e-bikes from 6 brands.",
+    )),
+    "OUTLINE_HEADINGS": "\n".join((
+        "## Why Regular Tune-Ups Matter", "## " + _SECTION_HEADING,
+        "## Our Mechanics", "## FAQ")),
+    "SECTION": "\n".join((
+        "## " + _SECTION_HEADING,
+        "_Intent: tell a commuter what a repair costs and how long they will be "
+        "without the bike._",
+        "Keywords: " + ", ".join(_SECTION_CUES))),
+    "SECTION_WORDS": str(_SECTION_WORDS),
+    "REQUIRED": ("the tune-up price, the tune-up turnaround, the flat repair price, the "
+                 "same-day cutoff, and the warranty"),
+}
+# The part of each required fact that cannot be reworded.
+_SECTION_REQUIRED = {
+    "tune_up_price": (r"\$\s?85\b",),
+    "tune_up_time": (r"\b2[ -]business[ -]days?\b",),
+    "flat_price": (r"\$\s?18\b",),
+    "same_day_cutoff": (r"\bsame[- ]day\b", r"\b11\s?a\.?m\b"),
+    "warranty": (r"\b90[- ]day",),
+}
+# What a reply may draw on: the brief's data, not the instructions around it.
+_SECTION_SOURCE = "\n".join(_SECTION_SLOTS[k] for k in
+                            ("TOPIC", "AUDIENCE", "FACTS", "OUTLINE_HEADINGS", "SECTION"))
+
+
+def _eval_seo_section(text: str) -> dict:
+    words = _words(text)
+    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+    headings = _ANY_HEADING_RE.findall(text)
+    low, high = round(_SECTION_WORDS * 0.9), round(_SECTION_WORDS * 1.1)
+    repeated = [c for c in _SECTION_CUES if len(re.findall(re.escape(c), text, re.I)) > 1]
+    lowercased = [n for n in _SECTION_NAMES if n.lower() in text]
+    missing = covered(text, _SECTION_REQUIRED)
+    invented = ungrounded(text, _SECTION_SOURCE)
+
+    # One entry per rule: the flag it raises, or "" when the reply obeys it.
+    rules = [
+        "" if lines and lines[0].strip() == "## " + _SECTION_HEADING else "heading",
+        "" if len(headings) <= 1 else "extra-heading",   # a wrong one is the rule above
+        "" if low <= words <= high else f"W{words}",
+        "" if not re.search(r"(?im)^\s*(_intent:|keywords:)", text) else "guidance",
+        "" if not repeated else "kw:" + "+".join(repeated),
+        "" if not lowercased else "lowercase-name",
+        "" if not missing else "missing:" + "+".join(missing),
+        "" if not invented else "ungrounded:" + "+".join(invented),
+        "" if "```" not in text else "fence",
+        "" if not _BANNED_RE.search(text) else "banned",
+    ]
+    flags = [r for r in rules if r]
+    return {"clean": not flags, "words": words,
+            "flags": ",".join(flags) if flags else "clean",
+            "rules": len(rules), "rules_passed": len(rules) - len(flags)}
+
+
+SEO_SECTION = ContentTask(
+    key="seo_section",
+    prompt=_fill((PROMPTS_DIR / "seo-section.md").read_text(encoding="utf-8").strip(),
+                 _SECTION_SLOTS),
+    evaluate=_eval_seo_section,
+    system=(PROMPTS_DIR / "seo-system.md").read_text(encoding="utf-8").strip())
+
+GROUNDED_TASKS: dict[str, ContentTask] = {t.key: t for t in (SEO_SECTION,)}

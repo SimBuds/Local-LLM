@@ -9,6 +9,8 @@ Profiles:
   standard  the routine comparison on the six deterministic suites; trims
             code/content/persona to 3 attempts to keep the task set tractable
   judged    the two judge-scored suites, learn and tutor, at one judge repeat
+  quality   suites built to separate models that tie on `standard`: so far the
+            grounded writing task, written to <UTC>/writing/
   deep      several-hour confidence run: full attempts everywhere, the judged
             suites at three repeats, plus medium and high context-pressure sweeps
 
@@ -60,6 +62,11 @@ PROFILES: dict[str, list[list[str]]] = {
         ["run-persona.py", "--attempts", "3"],
         ["run-json.py"],
         ["run-tools.py", "--attempts", "3"],
+    ],
+    # Suites built to separate models that tie on `standard`. One step so far;
+    # later phases add reasoning, long-context and long agent work.
+    "quality": [
+        ["run-content.py", "--tasks", "seo_section", "--attempts", "3"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

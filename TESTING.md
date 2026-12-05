@@ -99,7 +99,7 @@ All runners write to `eval/runs/<UTC>/`.
 | Runner | Measures | Executes model code? | Default attempts | Confidence |
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
-| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief) | no | 5 | Medium-high for prompt discipline |
+| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With `--tasks seo_section`: grounded writing from a fact list, written to `writing/` | no | 5 | Medium-high for prompt discipline |
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
@@ -221,7 +221,7 @@ Runner-specific flags:
 |---|---|
 | `run-speed.py` | `--num-predict N`, `--thinking auto|on|off`, `--opt KEY=VAL` (per-request options only: `temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty`, `presence_penalty`, `seed`. Load-time settings such as `num_ctx` abort the run.) |
 | `run-code.py` | `--tasks ...`, `--exec-timeout SECONDS`, `--thinking auto|on|off` |
-| `run-content.py` | `--tasks ...`, `--prompt-file PATH` (ad-hoc SEO prompt), `--keyword TEXT`, `--thinking auto|on|off` |
+| `run-content.py` | `--tasks ...` (the content tasks, or the grounded writing tasks, never both in one run), `--prompt-file PATH` (ad-hoc SEO prompt), `--keyword TEXT`, `--thinking auto|on|off` |
 | `run-learn.py` | `--tasks ...`, `--judges ...`, `--judge-rubric default|strict`, `--rescore LEARN_DIR`, `--judge-repeats N` (default 3), `--exec-timeout SECONDS`, `--thinking auto|on|off` |
 | `run-tutor.py` | `--tasks ...`, `--judges ...`, `--judge-rubric default|strict`, `--judge-repeats N` (default 3), `--pressure-turns N` (0 to 3, default 3), `--exec-timeout SECONDS`, `--thinking auto|on|off` |
 | `run-json.py` | `--tasks ...`, `--num-ctx N` (minimum served context, checked before the run, default 65536), `--context-pressure normal|medium|high|max`, `--position default|early|middle|late|all`, `--thinking auto|on|off` |
@@ -284,7 +284,8 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_pi_runner.py` | `run-pi.py`, with a fake guest and a fake Pi (announced in the file): the tar round trip, the wall clock, an aborted or crashed run, a link planted in the project, the event counts and the summary. The sandbox and the hidden tests are real |
 | `eval/test_learn.py` | the learn judge's strict 0 to 4 rubric and `run-learn.py --rescore`, with the judge call patched |
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
-| `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat), and the refresh advice `promote.py` prints |
+| `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat, `quality` names only tasks outside the default sets), and the refresh advice `promote.py` prints |
+| `eval/test_content.py` | `content_tasks.py`: the grounding checks (`ungrounded`, `covered`), and for `seo_section` a reference section and a second wording that pass and replies that break one rule each and fail on it. `run-content.py`: a grounded task is sent with its own system message, its run goes to `writing/`, the two task groups cannot share a run, and the summary shows rules passed |
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run |
 | `eval/test_background_usage.py` | `eval/_workstation.py`, the readings behind `eval/background-usage.py` and the run stamp: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
@@ -426,6 +427,42 @@ finding about those two tasks, not a ranking. A suite has to make at least 6
 tasks differ, all one way, before this readout can call a winner, which is the
 size the `quality` suites are being built to.
 
+### Grounded writing: the first task (2026-12-05)
+
+The content suite checks format only, and three models scored 9 of 9 on it.
+`seo_section` is the first task that checks faithfulness. It is a section brief
+shaped like the ones SEO-LLM sends (a fact list, a fixed `## ` heading, keyword
+cues, 160 words within 10 %), with an invented bike shop, and it is sent with an
+SEO system message, not the prompt stack. Ten rules decide a clean attempt:
+the heading, no second heading, the word band, no leaked guidance line, each
+keyword cue at most once, no place or brand name in lowercase, every required
+fact stated, nothing ungrounded, no code fence, no banned transition.
+
+"Ungrounded" is any number, and any capitalised word inside a sentence, that
+the brief does not contain. The words two to twelve count as digits. A name
+that opens a sentence is not caught, so the check finds invented specifics, and
+does not prove their absence.
+
+First run, `run-profile.py quality` in a scratch folder, three attempts each:
+
+| Model | Clean | Rules passed | Avg s | Tok/s | What failed |
+|---|---:|---:|---:|---:|---|
+| `lite` | 2/3 | 29/30 | 3.2 | 143 | 140 words once |
+| `qwen` | 1/3 | 27/30 | 11.2 | 51 | 181 and 183 words, and "three months" for the 90-day warranty |
+| `gemma` | 0/3 | 27/30 | 8.8 | 39 | 126 to 141 words |
+| `qwen4` | 0/3 | 27/30 | 11.2 | 38 | 116 to 139 words |
+
+- **Nine of the ten failures were the word band.** The band is 144 to 176 and
+  three models wrote short or long every time. All four stated every required
+  fact in all 12 attempts, and one attempt added a figure. On this one task the
+  clean rate measures counting words, not faithfulness.
+- **The grounding check caught a real case.** `qwen` restated the 90-day
+  warranty as "within three months", a figure the brief does not give.
+- **Not checked yet:** `qwen` put the keyword cues in bold, which the brief
+  forbids. The rule is a candidate for the next writing phase.
+- One task at three attempts ranks nothing. This run shows the task and the
+  checks work, and what the next tasks need to stress.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -450,6 +487,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 ./eval/run-profile.py standard --models gemma qwen lite   # routine comparison, deterministic suites
 ./eval/run-profile.py judged --models gemma qwen lite    # learn and tutor, one judge repeat
 ./eval/run-profile.py deep --models gemma qwen lite       # pre-decision confidence run
+./eval/run-profile.py quality --models gemma qwen qwen4 lite  # suites built to separate close models
 ./eval/run-profile.py standard --models gemma qwen lite --dry-run  # show commands
 ./eval/run-profile.py smoke --models lite --out-root /tmp/check    # results outside eval/runs/
 ```
@@ -460,6 +498,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
+| `quality` | When two models tie on `standard` | 1.7 min with four models (2026-12-05, one task) | Suites built to separate close models, on tasks outside the default sets. So far one grounded writing task, `seo_section`, at 3 attempts. It grows as the reasoning, long-context and long agent suites land |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

@@ -816,12 +816,15 @@ Runners live under `eval/` and write to `eval/runs/<UTC>/`. Routine testing uses
 profiles: `smoke` after a rebuild, `standard` for the routine comparison on the
 six deterministic suites (75 minutes with four models), `judged` for the two judge-scored
 suites, learn and tutor, and `deep` for a several-hour confidence run.
+`quality` holds the suites built to separate models that tie on `standard`. So
+far that is one grounded writing task, and its runs go to `writing/`.
 [`TESTING.md`](TESTING.md) says when to use each.
 
 ```bash
 ./eval/run-profile.py smoke --models gemma qwen lite
 ./eval/run-profile.py standard --models gemma qwen lite
 ./eval/run-profile.py judged --models gemma qwen lite
+./eval/run-profile.py quality --models gemma qwen qwen4 lite
 ```
 
 `./eval/background-usage.py` prints what the workstation uses besides

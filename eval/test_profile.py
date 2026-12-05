@@ -97,6 +97,35 @@ class AgentSuiteTests(unittest.TestCase):
             self.assertIn(key, TASKS)
 
 
+class QualityProfileTests(unittest.TestCase):
+    """`quality` holds the suites built to separate models that tie on `standard`.
+    It names tasks outside the default sets, so `standard` scores stay comparable."""
+
+    def lines(self, name: str, *extra: str) -> list[str]:
+        _, text = run_main([name, "--models", "lite", "qwen", *extra, "--dry-run"])
+        return text.splitlines()
+
+    def test_quality_runs_the_grounded_writing_task_at_three_attempts(self):
+        self.assertEqual(self.lines("quality"),
+                         [f"{EVAL / 'run-content.py'} --models lite qwen --tasks seo_section "
+                          f"--attempts 3"])
+
+    def test_quality_passes_out_root_through(self):
+        with tempfile.TemporaryDirectory() as d:
+            for line in self.lines("quality", "--out-root", d):
+                self.assertTrue(line.endswith(f"--out-root {d}"), line)
+
+    def test_quality_content_tasks_are_grounded_ones_and_standard_names_none(self):
+        sys.path.insert(0, str(EVAL))
+        from content_tasks import GROUNDED_TASKS
+        step = next(s for s in profile.PROFILES["quality"] if s[0] == "run-content.py")
+        for key in step[step.index("--tasks") + 1:step.index("--attempts")]:
+            self.assertIn(key, GROUNDED_TASKS)
+        for name in ("smoke", "standard", "deep"):
+            for step in profile.PROFILES[name]:
+                self.assertFalse(set(step) & set(GROUNDED_TASKS), (name, step))
+
+
 class JudgedSuiteTests(unittest.TestCase):
     """Learn and tutor left `standard` on 2026-11-20: they were about 70% of its
     runtime. `judged` runs them at one judge repeat, and `deep` keeps three."""
