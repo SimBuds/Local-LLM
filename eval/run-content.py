@@ -71,7 +71,8 @@ def run_attempt(model: str, task: ContentTask, n: int, total: int, timeout: int,
     return {"ok": True, "task": task.key, "clean": s["clean"],
             "words": s["words"], "elapsed_s": elapsed,
             "tok_per_s": tok_per_s(meta), "text": text,
-            "rules": s.get("rules", 0), "rules_passed": s.get("rules_passed", 0)}
+            "rules": s.get("rules", 0), "rules_passed": s.get("rules_passed", 0),
+            "faithful": bool(s.get("faithful"))}
 
 
 def main() -> int:
@@ -172,8 +173,16 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
             "bytask": bytask,
             "rules": sum(r.get("rules", 0) for r in ok),
             "rules_passed": sum(r.get("rules_passed", 0) for r in ok),
+            "n_faithful": sum(1 for r in ok if r.get("faithful")),
+            "faithful_bytask": {tk: sum(1 for r in ok if r["task"] == tk and r.get("faithful"))
+                                for tk in task_keys},
         })
-    ranked.sort(key=lambda r: (-r["clean_rate"], -r["avg_tps"]))
+    for r in ranked:
+        r["faithful_rate"] = r["n_faithful"] / r["n_ok"] if r["n_ok"] else -1.0
+    # A grounded run is ranked on the facts first: length and format decide
+    # most clean attempts and say little about faithfulness.
+    headline = "faithful_rate" if grounded else "clean_rate"
+    ranked.sort(key=lambda r: (-r[headline], -r["clean_rate"], -r["avg_tps"]))
     show_rules = any(r["rules"] for r in ranked)
 
     L = ["# Grounded writing benchmark" if grounded else "# Content benchmark", "",
@@ -185,29 +194,38 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
         L += ["- Each task is a brief with a fact list, sent with the system message its "
               "app would send. A clean attempt states every required fact and no number "
               "or name the brief did not give.",
+              "- **Faithful** = the attempt states every required fact and nothing "
+              "ungrounded, whatever its length or format. Models are ranked on it, then "
+              "on clean rate, then on speed.",
               "- **Rules passed** counts single rules over all attempts, so a near miss "
               "reads differently from a reply that breaks everything."]
     L += [""]
     best = next((r for r in ranked if r["clean_rate"] >= 0), None)
     if best:
-        L += [f"## 🏆 Winner: `{best['model']}` — "
+        faithful = f"{best['n_faithful']}/{best['n_ok']} faithful, " if grounded else ""
+        L += [f"## 🏆 Winner: `{best['model']}` — {faithful}"
               f"{best['n_clean']}/{best['n_ok']} clean "
               f"({best['clean_rate']*100:.0f}%) @ {best['avg_tps']:.0f} tok/s", ""]
         valid = [r for r in ranked if r["clean_rate"] >= 0]
-        runner_up = valid[1]["clean_rate"] if len(valid) > 1 else None
-        note = close_call_note(best["clean_rate"], runner_up, CLOSE_PTS,
-                               f"{(best['clean_rate'] - (runner_up or 0))*100:.0f} pts")
+        runner_up = valid[1][headline] if len(valid) > 1 else None
+        note = close_call_note(best[headline], runner_up, CLOSE_PTS,
+                               f"{(best[headline] - (runner_up or 0))*100:.0f} pts")
         if note:
             L += [note, ""]
-    L += ["| Rank | Model | Clean rate | Clean | Avg s | Tok/s | Avg words |"
+    L += ["| Rank | Model |" + (" Faithful |" if grounded else "")
+          + " Clean rate | Clean | Avg s | Tok/s | Avg words |"
           + (" Rules passed |" if show_rules else ""),
-          "|---|---|---|---|---|---|---|" + ("---|" if show_rules else "")]
+          "|---|---|---|---|---|---|---|" + ("---|" if grounded else "")
+          + ("---|" if show_rules else "")]
     for i, r in enumerate(ranked, 1):
         if r["n_ok"] == 0:
-            L.append(f"| {i} | `{r['model']}` | (all failed) | 0/{r['total']} | — | — | — |"
+            L.append(f"| {i} | `{r['model']}` |" + (" — |" if grounded else "")
+                     + f" (all failed) | 0/{r['total']} | — | — | — |"
                      + (" — |" if show_rules else ""))
             continue
-        L.append(f"| {i} | `{r['model']}` | {r['clean_rate']*100:.0f}% | "
+        L.append(f"| {i} | `{r['model']}` | "
+                 + (f"{r['n_faithful']}/{r['n_ok']} | " if grounded else "")
+                 + f"{r['clean_rate']*100:.0f}% | "
                  f"{r['n_clean']}/{r['n_ok']} | {r['avg_s']:.1f} | {r['avg_tps']:.0f} | "
                  f"{r['avg_w']:.0f} |"
                  + (f" {r['rules_passed']}/{r['rules']} |" if show_rules else ""))
@@ -218,8 +236,23 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
     for r in ranked:
         cells = " | ".join(f"{r['bytask'][tk]}/{attempts}" for tk in task_keys)
         L.append(f"| `{r['model']}` | {cells} |")
-    L += head_to_head_section([(r["model"], {tk: (r["bytask"][tk], attempts) for tk in task_keys})
-                               for r in ranked if r["n_ok"]][:2])
+    def counts(field: str) -> list[tuple[str, dict]]:
+        return [(r["model"], {tk: (r[field][tk], attempts) for tk in task_keys})
+                for r in ranked if r["n_ok"]][:2]
+
+    if grounded:
+        L += ["", f"### Per-task (faithful / {attempts})", "",
+              "| Model | " + " | ".join(task_keys) + " |",
+              "|---|" + "---|" * len(task_keys)]
+        for r in ranked:
+            cells = " | ".join(f"{r['faithful_bytask'][tk]}/{attempts}" for tk in task_keys)
+            L.append(f"| `{r['model']}` | {cells} |")
+        faithful = head_to_head_section(counts("faithful_bytask"))
+        clean = head_to_head_section(counts("bytask"))
+        if faithful and clean:   # heading lines, then one note per measure
+            L += faithful[:3] + [f"Faithful: {faithful[3]}", "", f"Clean: {clean[3]}"]
+    else:
+        L += head_to_head_section(counts("bytask"))
     # uncertainty: CI on the headline clean rate + the task each model is worst at
     L += ["", "### Uncertainty", "",
           "Clean rate with a 95% Wilson CI, the weakest task, and a small-sample "

@@ -817,7 +817,8 @@ profiles: `smoke` after a rebuild, `standard` for the routine comparison on the
 six deterministic suites (75 minutes with four models), `judged` for the two judge-scored
 suites, learn and tutor, and `deep` for a several-hour confidence run.
 `quality` holds the suites built to separate models that tie on `standard`. So
-far that is one grounded writing task, and its runs go to `writing/`.
+far that is grounded writing from four section briefs, and its runs go to
+`writing/`.
 [`TESTING.md`](TESTING.md) says when to use each.
 
 ```bash

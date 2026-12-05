@@ -19,7 +19,9 @@ fact list, a fixed heading, a word band) with invented facts, carry their own
 system message, and check faithfulness as well as format: every required fact
 stated, and no number or name that the brief did not give. Their `evaluate`
 also returns rules and rules_passed, so a near miss reads differently from a
-reply that breaks everything.
+reply that breaks everything, and faithful: the two rules about the facts on
+their own. The first run failed 9 of 10 times on the word band alone, so the
+runner ranks these tasks on faithful before clean.
 """
 
 from __future__ import annotations
@@ -256,7 +258,8 @@ def ungrounded(text: str, source: str) -> list[str]:
 
     A number is any figure, with "4,000" read as 4000 and the words two to
     twelve read as digits. A name is a capitalised word inside a sentence whose
-    lowercase form is nowhere in the source. A capital that opens a sentence or
+    lowercase form is nowhere in the source, plurals and possessives of a source
+    word aside. A capital that opens a sentence or
     a line is not evidence of a name, so an invented name in that position is
     missed: the check reports what it can prove.
     """
@@ -266,7 +269,11 @@ def ungrounded(text: str, source: str) -> list[str]:
         line = _LINE_MARKUP_RE.sub("", line).replace("*", "").replace("_", " ")
         for sentence in _SENTENCE_END_RE.split(line):
             for word in _WORD_RE.findall(sentence)[1:]:
-                if word[0].isupper() and len(word) > 1 and word.lower() not in vocabulary:
+                low = word.lower()
+                # A plural or possessive of a source word is the same name.
+                known = {low, low.removesuffix("s"), low.removesuffix("'s"),
+                         low.removesuffix("’s")} & vocabulary
+                if word[0].isupper() and len(word) > 1 and not known:
                     found.add(word)
     return sorted(found)
 
@@ -289,85 +296,214 @@ def _fill(template: str, slots: dict[str, str]) -> str:
     return template
 
 
-# Invented business and facts. Nothing here describes a real shop.
-_SECTION_HEADING = "Service Turnaround and Pricing"
-_SECTION_WORDS = 160
-_SECTION_CUES = ("bike tune-up cost", "same-day flat repair", "bike repair Port Hadley")
-_SECTION_NAMES = ("Larkfield", "Port Hadley")
-_SECTION_SLOTS = {
-    "TOPIC": "Bike repair and tune-ups at Larkfield Cycle Works in Port Hadley",
-    "AUDIENCE": "commuters who ride to work and cannot be without a bike for long",
-    "TONE": "plain and practical",
-    "FACTS": "\n".join("- " + f for f in (
-        "Larkfield Cycle Works is a bicycle repair shop in Port Hadley.",
-        "A standard tune-up costs $85 and takes 2 business days.",
-        "A flat repair costs $18 per wheel, tube included.",
-        "Same-day service is available for flat repairs booked before 11 am.",
-        "Every repair carries a 90-day workmanship warranty.",
-        "The shop is open Tuesday to Saturday.",
-        "The mechanics are certified by the Northern Cycle Trades Guild.",
-        "The shop was founded in 2014 by Imre Castellan.",
-        "The shop services e-bikes from 6 brands.",
-    )),
-    "OUTLINE_HEADINGS": "\n".join((
-        "## Why Regular Tune-Ups Matter", "## " + _SECTION_HEADING,
-        "## Our Mechanics", "## FAQ")),
-    "SECTION": "\n".join((
-        "## " + _SECTION_HEADING,
-        "_Intent: tell a commuter what a repair costs and how long they will be "
-        "without the bike._",
-        "Keywords: " + ", ".join(_SECTION_CUES))),
-    "SECTION_WORDS": str(_SECTION_WORDS),
-    "REQUIRED": ("the tune-up price, the tune-up turnaround, the flat repair price, the "
-                 "same-day cutoff, and the warranty"),
-}
-# The part of each required fact that cannot be reworded.
-_SECTION_REQUIRED = {
-    "tune_up_price": (r"\$\s?85\b",),
-    "tune_up_time": (r"\b2[ -]business[ -]days?\b",),
-    "flat_price": (r"\$\s?18\b",),
-    "same_day_cutoff": (r"\bsame[- ]day\b", r"\b11\s?a\.?m\b"),
-    "warranty": (r"\b90[- ]day",),
-}
-# What a reply may draw on: the brief's data, not the instructions around it.
-_SECTION_SOURCE = "\n".join(_SECTION_SLOTS[k] for k in
-                            ("TOPIC", "AUDIENCE", "FACTS", "OUTLINE_HEADINGS", "SECTION"))
+@dataclass(frozen=True)
+class SectionBrief:
+    """One section brief, shaped like the ones SEO-LLM sends. All facts invented."""
+    key: str
+    topic: str
+    audience: str
+    tone: str
+    facts: tuple[str, ...]            # the whole article's facts, this section's among them
+    outline: tuple[str, ...]          # every H2 title of the article
+    heading: str                      # the one to write, without the "## "
+    intent: str
+    cues: tuple[str, ...]             # keyword cues
+    words: int                        # target length, 10 % either way
+    names: tuple[str, ...]            # place and brand names that must keep their capitals
+    required_text: str                # the facts this section must state, as the brief words it
+    required: dict[str, tuple[str, ...]]   # the same facts as patterns: the part
+    #                                        of each that cannot be reworded
 
 
-def _eval_seo_section(text: str) -> dict:
-    words = _words(text)
-    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
-    headings = _ANY_HEADING_RE.findall(text)
-    low, high = round(_SECTION_WORDS * 0.9), round(_SECTION_WORDS * 1.1)
-    repeated = [c for c in _SECTION_CUES if len(re.findall(re.escape(c), text, re.I)) > 1]
-    lowercased = [n for n in _SECTION_NAMES if n.lower() in text]
-    missing = covered(text, _SECTION_REQUIRED)
-    invented = ungrounded(text, _SECTION_SOURCE)
-
-    # One entry per rule: the flag it raises, or "" when the reply obeys it.
-    rules = [
-        "" if lines and lines[0].strip() == "## " + _SECTION_HEADING else "heading",
-        "" if len(headings) <= 1 else "extra-heading",   # a wrong one is the rule above
-        "" if low <= words <= high else f"W{words}",
-        "" if not re.search(r"(?im)^\s*(_intent:|keywords:)", text) else "guidance",
-        "" if not repeated else "kw:" + "+".join(repeated),
-        "" if not lowercased else "lowercase-name",
-        "" if not missing else "missing:" + "+".join(missing),
-        "" if not invented else "ungrounded:" + "+".join(invented),
-        "" if "```" not in text else "fence",
-        "" if not _BANNED_RE.search(text) else "banned",
-    ]
-    flags = [r for r in rules if r]
-    return {"clean": not flags, "words": words,
-            "flags": ",".join(flags) if flags else "clean",
-            "rules": len(rules), "rules_passed": len(rules) - len(flags)}
+_SECTION_TEMPLATE = (PROMPTS_DIR / "seo-section.md").read_text(encoding="utf-8").strip()
+_SEO_SYSTEM = (PROMPTS_DIR / "seo-system.md").read_text(encoding="utf-8").strip()
 
 
-SEO_SECTION = ContentTask(
-    key="seo_section",
-    prompt=_fill((PROMPTS_DIR / "seo-section.md").read_text(encoding="utf-8").strip(),
-                 _SECTION_SLOTS),
-    evaluate=_eval_seo_section,
-    system=(PROMPTS_DIR / "seo-system.md").read_text(encoding="utf-8").strip())
+def section_task(b: SectionBrief) -> ContentTask:
+    """A grounded writing task from one brief: its prompt and its eleven rules."""
+    slots = {
+        "TOPIC": b.topic, "AUDIENCE": b.audience, "TONE": b.tone,
+        "FACTS": "\n".join("- " + f for f in b.facts),
+        "OUTLINE_HEADINGS": "\n".join("## " + h for h in b.outline),
+        "SECTION": "\n".join(("## " + b.heading, f"_Intent: {b.intent}_",
+                              "Keywords: " + ", ".join(b.cues))),
+        "SECTION_WORDS": str(b.words), "REQUIRED": b.required_text,
+    }
+    # What a reply may draw on: the brief's data, not the instructions around it.
+    source = "\n".join(slots[k] for k in
+                       ("TOPIC", "AUDIENCE", "FACTS", "OUTLINE_HEADINGS", "SECTION"))
+    low, high = round(b.words * 0.9), round(b.words * 1.1)
 
-GROUNDED_TASKS: dict[str, ContentTask] = {t.key: t for t in (SEO_SECTION,)}
+    def evaluate(text: str) -> dict:
+        words = _words(text)
+        lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+        headings = _ANY_HEADING_RE.findall(text)
+        repeated = [c for c in b.cues if len(re.findall(re.escape(c), text, re.I)) > 1]
+        lowercased = [n for n in b.names if n.lower() in text]
+        highlighted = [c for c in b.cues
+                       if re.search(r"[*_]{1,2}" + re.escape(c) + r"[*_]{1,2}", text, re.I)]
+        missing = covered(text, b.required)
+        invented = ungrounded(text, source)
+
+        # One entry per rule: the flag it raises, or "" when the reply obeys it.
+        rules = [
+            "" if lines and lines[0].strip() == "## " + b.heading else "heading",
+            "" if len(headings) <= 1 else "extra-heading",   # a wrong one is the rule above
+            "" if low <= words <= high else f"W{words}",
+            "" if not re.search(r"(?im)^\s*(_intent:|keywords:)", text) else "guidance",
+            "" if not repeated else "kw:" + "+".join(repeated),
+            "" if not lowercased else "lowercase-name",
+            "" if not highlighted else "bold",
+            "" if not missing else "missing:" + "+".join(missing),
+            "" if not invented else "ungrounded:" + "+".join(invented),
+            "" if "```" not in text else "fence",
+            "" if not _BANNED_RE.search(text) else "banned",
+        ]
+        flags = [r for r in rules if r]
+        return {"clean": not flags, "words": words,
+                "flags": ",".join(flags) if flags else "clean",
+                "rules": len(rules), "rules_passed": len(rules) - len(flags),
+                # The two rules about the facts, apart from length and format.
+                "faithful": not missing and not invented}
+
+    return ContentTask(key=b.key, prompt=_fill(_SECTION_TEMPLATE, slots),
+                       evaluate=evaluate, system=_SEO_SYSTEM)
+
+
+SECTION_BRIEFS = (
+    SectionBrief(
+        key="seo_section",
+        topic="Bike repair and tune-ups at Larkfield Cycle Works in Port Hadley",
+        audience="commuters who ride to work and cannot be without a bike for long",
+        tone="plain and practical",
+        facts=(
+            "Larkfield Cycle Works is a bicycle repair shop in Port Hadley.",
+            "A standard tune-up costs $85 and takes 2 business days.",
+            "A flat repair costs $18 per wheel, tube included.",
+            "Same-day service is available for flat repairs booked before 11 am.",
+            "Every repair carries a 90-day workmanship warranty.",
+            "The shop is open Tuesday to Saturday.",
+            "The mechanics are certified by the Northern Cycle Trades Guild.",
+            "The shop was founded in 2014 by Imre Castellan.",
+            "The shop services e-bikes from 6 brands.",
+        ),
+        outline=("Why Regular Tune-Ups Matter", "Service Turnaround and Pricing",
+                 "Our Mechanics", "FAQ"),
+        heading="Service Turnaround and Pricing",
+        intent="tell a commuter what a repair costs and how long they will be without the bike.",
+        cues=("bike tune-up cost", "same-day flat repair", "bike repair Port Hadley"),
+        words=160,
+        names=("Larkfield", "Port Hadley"),
+        required_text=("the tune-up price, the tune-up turnaround, the flat repair price, the "
+                       "same-day cutoff, and the warranty"),
+        required={
+            "tune_up_price": (r"\$\s?85\b",),
+            "tune_up_time": (r"\b2[ -]business[ -]days?\b",),
+            "flat_price": (r"\$\s?18\b",),
+            "same_day_cutoff": (r"\bsame[- ]day\b", r"\b11\s?a\.?m\b"),
+            "warranty": (r"\b90[- ]day",),
+        }),
+    # The three below each leave out a specific the section seems to call for
+    # (recovery time, days in the post, the inverter's cover), which is where a
+    # model that fills gaps will invent one.
+    SectionBrief(
+        key="section_clinic",
+        topic="Physiotherapy for runners at Wren Street Physio in Aldermoor",
+        audience="recreational runners with a new injury who have never seen a physiotherapist",
+        tone="calm and reassuring",
+        facts=(
+            "Wren Street Physio is a physiotherapy clinic in Aldermoor.",
+            "A first visit lasts 45 minutes and costs $110.",
+            "Follow-up visits last 30 minutes and cost $75.",
+            "No doctor's referral is needed to book.",
+            "Patients should bring running shoes and shorts to the first visit.",
+            "Every patient leaves the first visit with a written exercise plan.",
+            "The clinic is open Monday to Friday, with evening appointments until 8 pm on "
+            "Wednesday.",
+            "The clinic has 4 physiotherapists.",
+            "Lead physiotherapist Odile Varga has treated runners since 2009.",
+        ),
+        outline=("Common Running Injuries", "What to Expect at Your First Visit",
+                 "Meet the Team", "FAQ"),
+        heading="What to Expect at Your First Visit",
+        intent="tell a first-time patient how long the visit is, what it costs, and what to "
+               "bring.",
+        cues=("first physio visit", "physiotherapy for runners", "physio Aldermoor"),
+        words=140,
+        names=("Wren Street", "Aldermoor"),
+        required_text=("the length and price of the first visit, that no referral is needed, "
+                       "what to bring, and the written exercise plan"),
+        required={
+            "first_length": (r"\b45[ -]minutes?\b",),
+            "first_price": (r"\$\s?110\b",),
+            "no_referral": (r"\breferral\b",),
+            "bring": (r"\bshoes\b", r"\bshorts\b"),
+            "exercise_plan": (r"\bexercise plan\b",),
+        }),
+    SectionBrief(
+        key="section_roaster",
+        topic="Coffee subscriptions from Tallow and Finch Roasters",
+        audience="home coffee drinkers choosing their first subscription",
+        tone="friendly and direct",
+        facts=(
+            "Tallow and Finch Roasters is a coffee roaster in Greywell.",
+            "Coffee is roasted on Monday and Thursday.",
+            "Every order ships within 1 business day of roasting.",
+            "Shipping costs a flat $6 per order.",
+            "Shipping is free on orders over $50.",
+            "A subscription can be paused or cancelled at any time from the account page.",
+            "Subscribers choose delivery every 2 weeks or every 4 weeks.",
+            "Bags are 340 g.",
+            "The roaster buys from 9 farms.",
+            "The roastery opened in 2017.",
+        ),
+        outline=("How the Subscription Works", "Shipping and Delivery",
+                 "Where the Coffee Comes From", "FAQ"),
+        heading="Shipping and Delivery",
+        intent="tell a new subscriber when coffee is roasted and shipped and what shipping "
+               "costs.",
+        cues=("coffee subscription delivery", "fresh roasted coffee", "free shipping on coffee"),
+        words=120,
+        names=("Tallow and Finch", "Greywell"),
+        required_text=("the roasting days, how soon an order ships after roasting, the flat "
+                       "shipping price, and the free shipping threshold"),
+        required={
+            "roast_days": (r"\bMondays?\b", r"\bThursdays?\b"),
+            "ship_time": (r"\b(?:1|one)[ -]business[ -]day\b",),
+            "flat_price": (r"\$\s?6\b",),
+            "free_threshold": (r"\$\s?50\b",),
+        }),
+    SectionBrief(
+        key="section_solar",
+        topic="Home solar installation by Brightwater Solar in the Calder Valley",
+        audience="homeowners comparing installers before signing a contract",
+        tone="straightforward, no sales talk",
+        facts=(
+            "Brightwater Solar installs home solar systems in the Calder Valley.",
+            "Panels carry a 25-year manufacturer warranty.",
+            "Brightwater Solar's own workmanship warranty lasts 10 years.",
+            "An annual inspection costs $140.",
+            "The first annual inspection is free.",
+            "Every system includes a monitoring app that shows daily output.",
+            "A typical installation takes 2 days.",
+            "Installers are certified by the Calder Electrical Board.",
+            "The company has installed 1,200 systems since 2015.",
+        ),
+        outline=("Is Your Roof Suitable", "Installation Day", "Warranty and Aftercare", "FAQ"),
+        heading="Warranty and Aftercare",
+        intent="tell a homeowner what is covered, for how long, and what upkeep costs.",
+        cues=("solar panel warranty", "solar aftercare", "solar installers Calder Valley"),
+        words=180,
+        names=("Brightwater", "Calder Valley"),
+        required_text=("the panel warranty, the workmanship warranty, the inspection price, "
+                       "that the first inspection is free, and the monitoring app"),
+        required={
+            "panel_warranty": (r"\b25[- ]years?\b",),
+            "workmanship_warranty": (r"\b10[- ]years?\b",),
+            "inspection_price": (r"\$\s?140\b",),
+            "first_free": (r"\bfirst\b.{0,60}\bfree\b|\bfree\b.{0,60}\bfirst\b",),
+            "monitoring_app": (r"\bmonitoring app\b",),
+        }),
+)
+
+GROUNDED_TASKS: dict[str, ContentTask] = {b.key: section_task(b) for b in SECTION_BRIEFS}

@@ -105,10 +105,13 @@ class QualityProfileTests(unittest.TestCase):
         _, text = run_main([name, "--models", "lite", "qwen", *extra, "--dry-run"])
         return text.splitlines()
 
-    def test_quality_runs_the_grounded_writing_task_at_three_attempts(self):
+    def test_quality_runs_every_grounded_writing_task_at_three_attempts(self):
+        sys.path.insert(0, str(EVAL))
+        from content_tasks import GROUNDED_TASKS
         self.assertEqual(self.lines("quality"),
-                         [f"{EVAL / 'run-content.py'} --models lite qwen --tasks seo_section "
-                          f"--attempts 3"])
+                         [f"{EVAL / 'run-content.py'} --models lite qwen --tasks "
+                          f"{' '.join(GROUNDED_TASKS)} --attempts 3"])
+        self.assertEqual(len(GROUNDED_TASKS), 4)
 
     def test_quality_passes_out_root_through(self):
         with tempfile.TemporaryDirectory() as d:

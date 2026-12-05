@@ -99,7 +99,7 @@ All runners write to `eval/runs/<UTC>/`.
 | Runner | Measures | Executes model code? | Default attempts | Confidence |
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
-| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With `--tasks seo_section`: grounded writing from a fact list, written to `writing/` | no | 5 | Medium-high for prompt discipline |
+| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (`seo_section`, `section_clinic`, `section_roaster`, `section_solar`): writing from a fact list, written to `writing/` | no | 5 | Medium-high for prompt discipline |
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
@@ -285,7 +285,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_learn.py` | the learn judge's strict 0 to 4 rubric and `run-learn.py --rescore`, with the judge call patched |
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
 | `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat, `quality` names only tasks outside the default sets), and the refresh advice `promote.py` prints |
-| `eval/test_content.py` | `content_tasks.py`: the grounding checks (`ungrounded`, `covered`), and for `seo_section` a reference section and a second wording that pass and replies that break one rule each and fail on it. `run-content.py`: a grounded task is sent with its own system message, its run goes to `writing/`, the two task groups cannot share a run, and the summary shows rules passed |
+| `eval/test_content.py` | `content_tasks.py`: the grounding checks (`ungrounded`, `covered`), for `seo_section` a reference section and a second wording that pass and replies that break one rule each and fail on it, and for each further brief two answers that pass, an invented figure and a dropped fact. `run-content.py`: a grounded task is sent with its own system message, its run goes to `writing/`, the two task groups cannot share a run, and the summary shows rules passed and ranks a grounded run on faithful before clean |
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run |
 | `eval/test_background_usage.py` | `eval/_workstation.py`, the readings behind `eval/background-usage.py` and the run stamp: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
@@ -433,35 +433,81 @@ The content suite checks format only, and three models scored 9 of 9 on it.
 `seo_section` is the first task that checks faithfulness. It is a section brief
 shaped like the ones SEO-LLM sends (a fact list, a fixed `## ` heading, keyword
 cues, 160 words within 10 %), with an invented bike shop, and it is sent with an
-SEO system message, not the prompt stack. Ten rules decide a clean attempt:
+SEO system message, not the prompt stack. Eleven rules decide a clean attempt:
 the heading, no second heading, the word band, no leaked guidance line, each
-keyword cue at most once, no place or brand name in lowercase, every required
-fact stated, nothing ungrounded, no code fence, no banned transition.
+keyword cue at most once, no place or brand name in lowercase, no keyword cue
+in bold or italics, every required fact stated, nothing ungrounded, no code
+fence, no banned transition.
 
 "Ungrounded" is any number, and any capitalised word inside a sentence, that
 the brief does not contain. The words two to twelve count as digits. A name
 that opens a sentence is not caught, so the check finds invented specifics, and
 does not prove their absence.
 
-First run, `run-profile.py quality` in a scratch folder, three attempts each:
+**Faithful** is the two rules about the facts on their own: every required fact
+stated and nothing ungrounded, whatever the length or format. A grounded run
+is ranked on faithful, then clean, then speed (Casey, 2026-12-05). The reason is
+the first run, with ten rules and no faithful score: 9 of its 10 rule failures
+were the word band, so the clean rate measured counting words.
 
-| Model | Clean | Rules passed | Avg s | Tok/s | What failed |
-|---|---:|---:|---:|---:|---|
-| `lite` | 2/3 | 29/30 | 3.2 | 143 | 140 words once |
-| `qwen` | 1/3 | 27/30 | 11.2 | 51 | 181 and 183 words, and "three months" for the 90-day warranty |
-| `gemma` | 0/3 | 27/30 | 8.8 | 39 | 126 to 141 words |
-| `qwen4` | 0/3 | 27/30 | 11.2 | 38 | 116 to 139 words |
+Second run, `run-profile.py quality` in a scratch folder, three attempts each,
+session in use:
 
-- **Nine of the ten failures were the word band.** The band is 144 to 176 and
-  three models wrote short or long every time. All four stated every required
-  fact in all 12 attempts, and one attempt added a figure. On this one task the
-  clean rate measures counting words, not faithfulness.
-- **The grounding check caught a real case.** `qwen` restated the 90-day
-  warranty as "within three months", a figure the brief does not give.
-- **Not checked yet:** `qwen` put the keyword cues in bold, which the brief
-  forbids. The rule is a candidate for the next writing phase.
-- One task at three attempts ranks nothing. This run shows the task and the
-  checks work, and what the next tasks need to stress.
+| Model | Faithful | Clean | Rules passed | Avg s | Tok/s | What failed |
+|---|---:|---:|---:|---:|---:|---|
+| `lite` | 3/3 | 1/3 | 31/33 | 3.5 | 126 | 134 and 140 words |
+| `qwen` | 3/3 | 0/3 | 28/33 | 13.0 | 40 | keyword cues in bold all three times, 179 and 183 words |
+| `gemma` | 3/3 | 0/3 | 30/33 | 10.9 | 33 | 128 to 133 words |
+| `qwen4` | 2/3 | 1/3 | 30/33 | 12.8 | 34 | 130 and 134 words, and "Monday" and "Wednesday" once |
+
+- **The word band still decides clean.** The band is 144 to 176 words. Nine
+  of 12 attempts missed it, and each model misses in its own direction
+  (`gemma`, `qwen4` and `lite` short, `qwen` long).
+- **The grounding check caught two real cases across the two runs.** `qwen`
+  restated the 90-day warranty as "within three months", and `qwen4` named
+  Monday and Wednesday, days the brief does not give (the shop is open Tuesday
+  to Saturday).
+- **The bold rule separates `qwen`.** It put the cues in bold in all three
+  attempts of this run, and in the one reply read from the first run.
+- One task at three attempts ranks nothing: 11 of 12 attempts were faithful.
+  This shows the task and the checks work. More briefs come next.
+
+### Grounded writing: four section briefs (2026-12-05)
+
+Three more briefs joined `seo_section`, all built by one `section_task()` from
+a `SectionBrief`, so they share its eleven rules: `section_clinic` (a
+physiotherapy first visit, 140 words), `section_roaster` (coffee shipping, 120
+words) and `section_solar` (warranty and aftercare, 180 words). Each leaves out
+a specific its section seems to call for (recovery time, days in the post, the
+inverter's cover), to tempt a model into inventing one.
+
+`run-profile.py quality` in a scratch folder, four briefs at three attempts,
+session in use, 4.7 minutes for four models:
+
+| Model | Faithful | Clean | Rules passed | Avg s | Tok/s | Avg words |
+|---|---:|---:|---:|---:|---:|---:|
+| `lite` | 12/12 | 4/12 | 122/132 | 2.1 | 122 | 135 |
+| `gemma` | 12/12 | 4/12 | 124/132 | 6.4 | 35 | 123 |
+| `qwen` | 12/12 | 3/12 | 120/132 | 7.4 | 45 | 172 |
+| `qwen4` | 10/12 | 2/12 | 120/132 | 7.3 | 36 | 119 |
+
+- **Faithfulness does not separate the lineup on section briefs.** 46 of 48
+  attempts were faithful. No model invented the missing specific in any of the
+  three tempting briefs, and none dropped a required fact.
+- **`qwen4` has one repeatable fault.** On `seo_section` it named Monday and
+  Wednesday in five of nine attempts over three runs today, days the brief does
+  not give. The other three models never did.
+- **Length is where the models differ, each in its own direction.** 32 of 48
+  attempts missed the 10 % band. `qwen` writes long (172 words on average
+  against targets that average 150), `gemma` and `qwen4` write short (123 and
+  119), and `lite` is nearest (135).
+- **`qwen` and `lite` put keyword cues in bold on `seo_section`,** and nowhere
+  else to speak of (one `qwen` attempt on `section_roaster`).
+- **A scorer bug was found and pinned.** The run before this one reported
+  "Mondays and Thursdays" as two invented names and a missing fact. A plural
+  or possessive of a word in the brief now counts as that word.
+- Read with the head-to-head rule above: four tasks cannot rank two models.
+  What this suite shows so far is a shared strength, not a difference.
 
 Confidence by signal:
 
@@ -498,7 +544,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | 1.7 min with four models (2026-12-05, one task) | Suites built to separate close models, on tasks outside the default sets. So far one grounded writing task, `seo_section`, at 3 attempts. It grows as the reasoning, long-context and long agent suites land |
+| `quality` | When two models tie on `standard` | 4.7 min with four models (2026-12-05) | Suites built to separate close models, on tasks outside the default sets. So far grounded writing: four section briefs at 3 attempts, written to `writing/`. It grows as the rewrite, reasoning, long-context and long agent suites land |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

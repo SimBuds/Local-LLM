@@ -83,6 +83,14 @@ class GroundingCheckTests(unittest.TestCase):
         self.assertEqual(ct.ungrounded("Visit **Larkfield Cycle Works** in Port Hadley.",
                                        self.SOURCE), [])
 
+    def test_a_plural_or_possessive_of_a_source_name_is_grounded(self):
+        # Pins the 2026-12-05 false alarm: "Mondays and Thursdays" for a brief
+        # that says "Monday and Thursday" was reported as two invented names.
+        source = "Coffee is roasted on Monday and Thursday by Tallow and Finch Roasters."
+        self.assertEqual(ct.ungrounded("We roast on Mondays and Thursdays.", source), [])
+        self.assertEqual(ct.ungrounded("It is Finch's best roast, and Monday's batch.", source), [])
+        self.assertEqual(ct.ungrounded("We roast on Fridays.", source), ["Fridays"])
+
     def test_empty_text_has_nothing_ungrounded(self):
         self.assertEqual(ct.ungrounded("", self.SOURCE), [])
 
@@ -120,7 +128,8 @@ class SeoSectionTests(unittest.TestCase):
         s = TASK.evaluate(REFERENCE)
         self.assertEqual((s["clean"], s["flags"]), (True, "clean"), s)
         self.assertEqual(s["rules_passed"], s["rules"])
-        self.assertGreaterEqual(s["rules"], 8)
+        self.assertEqual(s["rules"], 11)
+        self.assertTrue(s["faithful"])
 
     def test_a_second_wording_is_clean(self):
         s = TASK.evaluate(ALTERNATIVE)
@@ -185,8 +194,162 @@ class SeoSectionTests(unittest.TestCase):
     def test_an_empty_reply_fails_without_a_crash(self):
         s = TASK.evaluate("")
         self.assertFalse(s["clean"])
+        self.assertFalse(s["faithful"])
         self.assertEqual(s["words"], 0)
         self.assertLess(s["rules_passed"], s["rules"])
+
+    def test_faithful_means_every_fact_and_nothing_added_whatever_the_format(self):
+        long = REFERENCE + "\n" + "The shop keeps the work area tidy and the queue short. " * 3
+        for text, want in [(REFERENCE, True), (ALTERNATIVE, True), (long, True),
+                           (swap("## Service Turnaround and Pricing", "## Pricing"), True),
+                           (swap("Flats are quicker.", "Moreover, flats are quick."), True),
+                           (swap("Flats are quicker.", "Over 4,000 flats are fixed here."), False),
+                           (swap("tube included", "a Schwalbe tube included"), False),
+                           (swap("Every repair carries a 90-day workmanship warranty.",
+                                 "Every repair is checked twice."), False)]:
+            self.assertEqual(TASK.evaluate(text)["faithful"], want, text[-120:])
+        self.assertFalse(TASK.evaluate(long)["clean"])
+
+    def test_a_highlighted_keyword_cue_fails_one_rule_and_stays_faithful(self):
+        for marked in ("**bike tune-up cost**", "*bike tune-up cost*", "_bike tune-up cost_",
+                       "**Bike Tune-Up Cost**"):
+            text = swap("a bike tune-up cost", "a " + marked)
+            self.assert_fails_only(text, "bold")
+            self.assertTrue(TASK.evaluate(text)["faithful"])
+
+    def test_emphasis_on_other_words_is_not_the_keyword_rule(self):
+        self.assertTrue(TASK.evaluate(swap("Flats are quicker.", "Flats are *quicker*."))["clean"])
+
+
+# One entry per further brief: a reference, a second wording, a swap that
+# invents a figure and a swap that drops a required fact (with its key).
+BRIEFS = {
+    "section_clinic": {
+        "reference": """## What to Expect at Your First Visit
+
+Booking a first physio visit is simple, because no doctor's referral is needed. You can contact Wren Street Physio directly and choose a time that suits your week.
+
+The first visit lasts 45 minutes and costs $110. That is long enough to talk through how the injury started, how much you run, and what you want to get back to. Bring running shoes and shorts, so the physiotherapist can see how you move and look at the sore area without clothing getting in the way.
+
+You will not leave with advice alone. Every patient leaves the first visit with a written exercise plan, so you know what to do at home between appointments. Follow the plan as written.
+
+For runners in Aldermoor, that first appointment is the quickest way to stop guessing about an injury.
+""",
+        "alternative": """## What to Expect at Your First Visit
+
+A new injury raises a pair of questions: what is wrong, and what happens next? The first appointment at Wren Street Physio is built to answer both.
+
+Set aside 45 minutes. The fee for this visit is $110, and you can book it yourself, since a referral from a doctor is not required. Pack shorts and your running shoes. The physiotherapist needs to watch you move, and the shoes you train in are part of the picture.
+
+Expect questions about your training and about when the pain appears. Expect to be asked to move, too. Before you go home you receive a written exercise plan, which every patient gets at the end of this visit. It sets out what to do between appointments, so the work continues after you walk out of the door.
+""",
+        "invent": ("You will not leave with advice alone.", "Most runners recover within 6 weeks.", "6"),
+        "drop": ("Bring running shoes and shorts, so", "Wear something comfortable, so", "bring"),
+    },
+    "section_roaster": {
+        "reference": """## Shipping and Delivery
+
+Fresh roasted coffee loses its edge on a shelf, so the schedule here is built around the roast. Tallow and Finch Roasters roasts on Monday and Thursday, and every order ships within 1 business day of roasting. Your bag leaves the roastery soon after it comes out of the roaster.
+
+Shipping costs a flat $6 per order, whatever the size of the order. Shipping is free on orders over $50, which is worth knowing if you share a subscription with a housemate or add a second bag.
+
+How long the parcel spends in the post depends on the carrier and on where you live. Order with the roast days in mind and the coffee will reach you close to its best.
+""",
+        "alternative": """## Shipping and Delivery
+
+When does the coffee leave us? Soon after it is roasted. Roasting happens twice a week, on Monday and on Thursday, and each order is shipped within one business day of that roast. Nothing sits in a warehouse waiting for a courier.
+
+What does it cost? A flat $6 per order. Spend more than $50 and shipping is free, so a larger order pays for its own postage.
+
+That is the whole arrangement. The roast days are fixed, the shipping price is fixed, and you can plan your coffee subscription delivery around both. If you drink a lot of coffee, ordering two bags at once is the simplest way to cross the free shipping line.
+""",
+        "invent": ("How long the parcel spends in the post depends on the carrier and on where you live.",
+                   "Most parcels arrive within 3 days of leaving the roastery, wherever you live.", "3"),
+        "drop": ("Shipping is free on orders over $50, which", "Larger orders cost no more to send, which",
+                 "free_threshold"),
+    },
+    "section_solar": {
+        "reference": """## Warranty and Aftercare
+
+Two warranties cover a Brightwater Solar system, and they protect different things. The panels carry a 25-year manufacturer warranty, which covers the hardware on your roof. Brightwater Solar's own workmanship warranty lasts 10 years and covers the installation itself: the mounting, the wiring and the way the system was put together.
+
+Ask any installer which of the two applies to a given fault before you sign. A solar panel warranty from a manufacturer does not cover a loose fitting, and a workmanship warranty does not cover a failed panel.
+
+Aftercare is simple. Every system includes a monitoring app that shows daily output, so a drop in production is visible on your phone long before it shows up on a bill. Check it from time to time, especially after storms.
+
+An annual inspection costs $140, and the first annual inspection is free. The inspection is the moment to raise anything the app has shown you, and to have the fittings looked at while someone is already on site. Homeowners in the Calder Valley can budget for upkeep with that single figure.
+""",
+        "alternative": """## Warranty and Aftercare
+
+What happens if something fails in a few years? The answer depends on what failed. A panel is covered by the manufacturer for 25 years. The installation work is covered by Brightwater Solar for 10 years under its own workmanship warranty. Between them, the two warranties cover the equipment and the labour, and it is worth knowing which is which before you need either.
+
+Day to day, you look after the system by watching it. A monitoring app comes with every system and shows the output for each day. If the numbers fall on a clear day, you have a reason to call.
+
+Then there is the yearly check. The first annual inspection is free. After that an inspection costs $140 each year, which is the only regular upkeep charge listed. Use the visit to ask about anything the app has flagged.
+
+Keep the paperwork for both warranties together with the inspection reports. If you sell the house, a buyer will ask what is covered and for how long, and you will have the answer to hand.
+""",
+        "invent": ("Aftercare is simple.", "The inverter carries a 12-year warranty.", "12"),
+        "drop": ("An annual inspection costs $140, and", "An annual inspection is available, and",
+                 "inspection_price"),
+    },
+}
+
+
+class EveryBriefTests(unittest.TestCase):
+    """The further section briefs share seo_section's rules, so each one needs
+    only its own proof: two answers that pass and two that are not faithful."""
+
+    def each(self):
+        return [(ct.GROUNDED_TASKS[key], case) for key, case in BRIEFS.items()]
+
+    def test_the_grounded_set_is_the_four_section_briefs(self):
+        self.assertEqual(list(ct.GROUNDED_TASKS), ["seo_section", *BRIEFS])
+        self.assertFalse(set(ct.GROUNDED_TASKS) & set(ct.TASKS))
+
+    def test_each_prompt_is_filled_and_carries_its_own_heading(self):
+        headings = set()
+        for task, case in self.each():
+            heading = case["reference"].splitlines()[0]
+            self.assertIn(heading, task.prompt)
+            self.assertNotIn("{{", task.prompt)
+            self.assertEqual(task.system, TASK.system)
+            headings.add(heading)
+        self.assertEqual(len(headings), len(BRIEFS))
+
+    def test_the_reference_and_a_second_wording_are_clean(self):
+        for task, case in self.each():
+            for name in ("reference", "alternative"):
+                s = task.evaluate(case[name])
+                self.assertEqual((s["clean"], s["flags"], s["faithful"]), (True, "clean", True),
+                                 (name, s))
+                self.assertEqual(s["rules"], 11)
+
+    def test_an_invented_figure_is_not_faithful(self):
+        for task, case in self.each():
+            old, new, figure = case["invent"]
+            s = task.evaluate(swap(old, new, case["reference"]))
+            self.assertFalse(s["faithful"], s)
+            self.assertIn(f"ungrounded:{figure}", s["flags"].split(","))
+
+    def test_a_dropped_required_fact_is_not_faithful(self):
+        for task, case in self.each():
+            old, new, fact = case["drop"]
+            s = task.evaluate(swap(old, new, case["reference"]))
+            self.assertFalse(s["faithful"], s)
+            self.assertIn(f"missing:{fact}", s["flags"].split(","))
+
+    def test_plural_day_names_still_state_the_roasting_days(self):
+        task, case = ct.GROUNDED_TASKS["section_roaster"], BRIEFS["section_roaster"]
+        text = swap("roasts on Monday and Thursday", "roasts on Mondays and Thursdays",
+                    case["reference"])
+        s = task.evaluate(text)
+        self.assertEqual((s["clean"], s["faithful"], s["flags"]), (True, True, "clean"))
+
+    def test_an_answer_to_another_brief_is_not_faithful(self):
+        for task, case in self.each():
+            self.assertFalse(task.evaluate(REFERENCE)["faithful"])
+            self.assertFalse(TASK.evaluate(case["reference"])["faithful"])
 
 
 class RunnerTests(unittest.TestCase):
@@ -257,6 +420,41 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(list(Path(self.out.name).iterdir()), [])
         self.assertIn("seo_section", self.err.getvalue())
+
+    def by_model(self, replies: dict, speeds: dict) -> None:
+        def generate(model, _prompt, _timeout, **_kw):
+            return replies[model], {"eval_count": 200,
+                                    "eval_duration": int(200 / speeds[model] * 1e9)}
+        self.patch(self.runner, "generate", generate)
+
+    def test_a_faithful_model_outranks_a_faster_one_that_invents(self):
+        long = REFERENCE + "\n" + "The shop keeps the work area tidy and the queue short. " * 3
+        invents = swap("Flats are quicker.", "Over 4,000 flats are fixed here.")
+        self.by_model({"lite": invents, "qwen": long}, {"lite": 150.0, "qwen": 50.0})
+        self.main("--tasks", "seo_section")
+        text = self.summary("writing")
+        self.assertIn("| Rank | Model | Faithful | Clean rate | Clean |", text)
+        self.assertIn("## 🏆 Winner: `qwen` — 1/1 faithful, 0/1 clean", text)
+        rows = [ln for ln in text.splitlines() if ln.startswith(("| 1 |", "| 2 |"))]
+        self.assertTrue(rows[0].startswith("| 1 | `qwen` | 1/1 | 0% | 0/1 |"), rows[0])
+        self.assertTrue(rows[1].startswith("| 2 | `lite` | 0/1 | 0% | 0/1 |"), rows[1])
+        self.assertIn("### Per-task (faithful / 1)", text)
+
+    def test_the_head_to_head_covers_both_measures(self):
+        long = REFERENCE + "\n" + "The shop keeps the work area tidy and the queue short. " * 3
+        self.by_model({"lite": REFERENCE, "qwen": long}, {"lite": 150.0, "qwen": 50.0})
+        self.main("--tasks", "seo_section")
+        body = self.summary("writing").split("### Head to head", 1)[1].split("\n### ", 1)[0]
+        self.assertIn("Faithful: `lite` against `qwen`, task by task: 0 won, 0 lost, 1 tied.", body)
+        self.assertIn("Clean: `lite` against `qwen`, task by task: 1 won, 0 lost, 0 tied.", body)
+
+    def test_the_content_summary_has_no_faithful_column(self):
+        self.reply = "x"
+        self.main()
+        text = self.summary("content")
+        self.assertNotIn("Faithful", text)
+        self.assertNotIn("faithful", text)
+        self.assertIn("| Rank | Model | Clean rate | Clean | Avg s | Tok/s | Avg words |", text)
 
     def test_the_summary_shows_rules_passed_beside_the_clean_rate(self):
         replies = iter([REFERENCE, swap("$85", "$95")])        # lite clean, qwen breaks 2 rules

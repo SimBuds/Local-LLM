@@ -63,10 +63,11 @@ PROFILES: dict[str, list[list[str]]] = {
         ["run-json.py"],
         ["run-tools.py", "--attempts", "3"],
     ],
-    # Suites built to separate models that tie on `standard`. One step so far;
+    # Suites built to separate models that tie on `standard`. One suite so far;
     # later phases add reasoning, long-context and long agent work.
     "quality": [
-        ["run-content.py", "--tasks", "seo_section", "--attempts", "3"],
+        ["run-content.py", "--tasks", "seo_section", "section_clinic", "section_roaster",
+         "section_solar", "--attempts", "3"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],
