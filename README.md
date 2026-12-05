@@ -816,10 +816,11 @@ Runners live under `eval/` and write to `eval/runs/<UTC>/`. Routine testing uses
 profiles: `smoke` after a rebuild, `standard` for the routine comparison on the
 six deterministic suites (75 minutes with four models), `judged` for the two judge-scored
 suites, learn and tutor, and `deep` for a several-hour confidence run.
-`quality` holds the suites built to separate models that tie on `standard`. So
-far that is grounded writing (four section briefs and four fact checks, written
-to `writing/`) and six rule-heavy coding tasks run with thinking off and on
-(written to `reasoning/`). With thinking on it takes about two hours.
+`quality` holds the suites built to separate models that tie on `standard`:
+grounded writing (four section briefs and four fact checks, written
+to `writing/`), six rule-heavy coding tasks run with thinking off and on
+(written to `reasoning/`), then the three multi-hop JSON tasks in a document of
+about 109,000 tokens. A pass takes about two hours 20 minutes.
 [`TESTING.md`](TESTING.md) says when to use each.
 
 ```bash

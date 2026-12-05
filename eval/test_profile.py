@@ -118,13 +118,27 @@ class QualityProfileTests(unittest.TestCase):
         from coding_tasks import RULE_TASKS, TASKS
         names = " ".join(t.name for t in RULE_TASKS)
         step = f"{EVAL / 'run-code.py'} --models lite qwen --tasks {names} --attempts "
-        self.assertEqual(self.lines("quality")[1:],
+        self.assertEqual(self.lines("quality")[1:3],
                          [step + "3", step + "2 --thinking on --timeout 300"])
         self.assertEqual(len(RULE_TASKS), 6)
         for name in ("smoke", "standard", "deep"):
             for step in profile.PROFILES[name]:
                 self.assertFalse(set(step) & {t.name for t in RULE_TASKS}, (name, step))
         self.assertFalse({t.name for t in RULE_TASKS} & {t.name for t in TASKS})
+
+    def test_quality_ends_with_the_multi_hop_json_tasks_at_max_pressure(self):
+        sys.path.insert(0, str(EVAL))
+        from json_tasks import TASKS as JSON_TASKS
+        names = ["chain_trace_2x3", "chain_trace_3x3", "ledger_match_12x24"]
+        # One attempt: the JSON suite runs at temperature 0, so repeats barely differ.
+        self.assertEqual(self.lines("quality")[3:],
+                         [f"{EVAL / 'run-json.py'} --models lite qwen --tasks {' '.join(names)} "
+                          "--attempts 1 --context-pressure max --timeout 600"])
+        for name in names:
+            self.assertIn(name, JSON_TASKS)
+        for name in ("smoke", "standard"):
+            for step in profile.PROFILES[name]:
+                self.assertNotIn("max", step, (name, step))
 
     def test_quality_passes_out_root_through(self):
         with tempfile.TemporaryDirectory() as d:

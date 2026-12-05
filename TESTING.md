@@ -632,6 +632,43 @@ day and build, so this is a tally, not one pass:
 - A full `quality` pass is now about two hours for four models: 7 minutes of
   writing, about 20 of reasoning with thinking off, about 95 with it on.
 
+### Long context: the multi-hop tasks at max pressure (2026-12-05)
+
+`quality` now ends with the three multi-hop JSON tasks
+(`chain_trace_2x3`, `chain_trace_3x3`, `ledger_match_12x24`) at
+`--context-pressure max`, a document of about 109,000 tokens in the 131072
+window. No new task: the plan's count-and-sum task was dropped, because it
+repeats the `ledger_sum` design rejected on 2026-11-19 as arithmetic, not
+recall. The step runs one attempt, since the JSON suite is at temperature 0
+and repeats barely differ, and a 600 s limit.
+
+At `high` (about 48,300 tokens) `qwen4` got all three right in 44 to 45 s
+each, so `high` is not in the profile.
+
+Scratch run at `max`, four models, session in use, 17.5 minutes in all. Every
+reply was valid JSON that matched its schema, so every miss is a wrong fact.
+
+| Model | Tasks right | Facts right | chain_trace_2x3 | chain_trace_3x3 | ledger_match_12x24 | Avg s |
+|---|---:|---:|---|---|---|---:|
+| `qwen4` | 2/3 | 7/8 | 3/3 | 2/3 | 2/2 | 104.3 |
+| `qwen` | 1/3 | 5/8 | 3/3 | 1/3 | 1/2 | 111.9 |
+| `lite` | 0/3 | 4/8 | 1/3 | 2/3 | 1/2 | 46.3 |
+| `gemma` | 0/3 | 3/8 | 2/3 | 0/3 | 1/2 | 88.1 |
+
+- **This is the first suite where `qwen4` leads `qwen`,** by one task
+  (`ledger_match_12x24`) and by 7 facts to 5. One differing task is a count,
+  not a verdict.
+- **`gemma` is last here,** after leading the reasoning tasks with thinking
+  on. It got no task fully right and none of the three-hop chains.
+- **No model got `chain_trace_3x3` fully right,** so the tasks are not too
+  easy at this size.
+- **The result repeats.** `qwen4` scored the same on each task in a separate
+  one-model run an hour earlier.
+- Three tasks at one attempt is too few to rank on. Phase 17b adds more
+  sizes and a restated-value task.
+
+The step adds about 18 minutes to a `quality` pass.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -667,7 +704,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | About 2 hours with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. It grows as the long-context and long agent suites land |
+| `quality` | When two models tie on `standard` | About 2 hours 20 minutes with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 18 min of long context (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: the three multi-hop JSON tasks at `max` pressure, 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. It grows as the long agent suite lands |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.
