@@ -111,7 +111,7 @@ class QualityProfileTests(unittest.TestCase):
         self.assertEqual(self.lines("quality"),
                          [f"{EVAL / 'run-content.py'} --models lite qwen --tasks "
                           f"{' '.join(GROUNDED_TASKS)} --attempts 3"])
-        self.assertEqual(len(GROUNDED_TASKS), 4)
+        self.assertEqual(len(GROUNDED_TASKS), 8)
 
     def test_quality_passes_out_root_through(self):
         with tempfile.TemporaryDirectory() as d:

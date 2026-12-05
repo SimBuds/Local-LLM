@@ -99,7 +99,7 @@ All runners write to `eval/runs/<UTC>/`.
 | Runner | Measures | Executes model code? | Default attempts | Confidence |
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
-| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (`seo_section`, `section_clinic`, `section_roaster`, `section_solar`): writing from a fact list, written to `writing/` | no | 5 | Medium-high for prompt discipline |
+| `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
@@ -285,7 +285,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_learn.py` | the learn judge's strict 0 to 4 rubric and `run-learn.py --rescore`, with the judge call patched |
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
 | `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat, `quality` names only tasks outside the default sets), and the refresh advice `promote.py` prints |
-| `eval/test_content.py` | `content_tasks.py`: the grounding checks (`ungrounded`, `covered`), for `seo_section` a reference section and a second wording that pass and replies that break one rule each and fail on it, and for each further brief two answers that pass, an invented figure and a dropped fact. `run-content.py`: a grounded task is sent with its own system message, its run goes to `writing/`, the two task groups cannot share a run, and the summary shows rules passed and ranks a grounded run on faithful before clean |
+| `eval/test_content.py` | `content_tasks.py`: the grounding checks (`ungrounded`, `covered`), for `seo_section` a reference section and a second wording that pass and replies that break one rule each and fail on it, and for each further brief two answers that pass, an invented figure and a dropped fact. For each fact check: the planted set passes in any order, and a missed claim, a false alarm, every sentence reported, a loose copy and a reply that is not the schema each fail as they should. `run-content.py`: a grounded task is sent with its own system message, a fact check is sent with its schema and saved as `.json`, its run goes to `writing/`, the two task groups cannot share a run, and the summary shows rules passed and ranks a grounded run on faithful before clean |
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run |
 | `eval/test_background_usage.py` | `eval/_workstation.py`, the readings behind `eval/background-usage.py` and the run stamp: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
@@ -509,6 +509,46 @@ session in use, 4.7 minutes for four models:
 - Read with the head-to-head rule above: four tasks cannot rank two models.
   What this suite shows so far is a shared strength, not a difference.
 
+### Grounded writing: the fact check (2026-12-05)
+
+Four fact-check tasks joined the section briefs in the same run, modelled on
+SEO-LLM's verify step. Each is a draft of nine or ten sentences on one brief's
+facts, and the reply is schema JSON: the sentences the facts do not support,
+each copied from the draft. `check_cycle`, `check_clinic` and `check_roaster`
+hold three planted claims each (one invented, one strengthened, one that
+contradicts a fact) beside reworded facts and a general remark. `check_solar`
+holds none, so its right answer is no issues.
+
+For these tasks **Faithful** is the right verdict on every sentence: every
+planted claim reported and no supported sentence reported. A model that
+reports every sentence fails it. **Clean** adds that each reported sentence is
+an exact copy. The `kind` and the `problem` text are not scored.
+
+`run-profile.py quality` in a scratch folder, eight tasks at three attempts,
+session in use, 7.0 minutes for four models. The fact-check half:
+
+| Model | Planted drafts, faithful | Planted claims caught | `check_solar`, faithful | Avg s per check |
+|---|---:|---:|---:|---:|
+| `qwen4` | 9/9 | 27/27 | 3/3 | 3.6 |
+| `qwen` | 9/9 | 27/27 | 0/3 | 3.3 |
+| `gemma` | 9/9 | 27/27 | 0/3 | 4.4 |
+| `lite` | 9/9 | 27/27 | 0/3 | 0.7 |
+
+- **Planted claims do not separate the lineup.** All 108 were caught, with no
+  false alarm on those three drafts and every sentence copied exactly.
+- **The draft with nothing wrong does.** `gemma`, `qwen` and `lite` reported
+  "A warranty is only useful if you know what it covers." in all nine attempts,
+  a general remark the prompt says to leave alone. `lite` also reported
+  "A typical installation takes 2 days.", which is a source fact, in two of
+  three. `qwen4` returned no issues three times.
+- This is one draft and one bait, repeated. It shows a direction (three models
+  over-report on clean copy), not a rate. More clean drafts would turn it into
+  a measurement.
+- Over all eight tasks every model was faithful on 21 of 24: `qwen4` lost its
+  three on `seo_section` (an invented Monday in all three attempts, with
+  Wednesday in two),
+  the others lost theirs on `check_solar`.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -544,7 +584,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | 4.7 min with four models (2026-12-05) | Suites built to separate close models, on tasks outside the default sets. So far grounded writing: four section briefs at 3 attempts, written to `writing/`. It grows as the rewrite, reasoning, long-context and long agent suites land |
+| `quality` | When two models tie on `standard` | 7.0 min with four models (2026-12-05) | Suites built to separate close models, on tasks outside the default sets. So far grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. It grows as the rewrite, reasoning, long-context and long agent suites land |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

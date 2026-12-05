@@ -22,10 +22,16 @@ also returns rules and rules_passed, so a near miss reads differently from a
 reply that breaks everything, and faithful: the two rules about the facts on
 their own. The first run failed 9 of 10 times on the word band alone, so the
 runner ranks these tasks on faithful before clean.
+
+The fact checks are in the same group. Each is a draft on one brief's facts with
+planted claims, answered as schema JSON: the sentences the facts do not support.
+There, faithful is the right verdict on every sentence, and clean adds that each
+reported sentence is copied exactly from the draft.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +58,8 @@ class ContentTask:
     # None sends the model's own prompt stack. A grounded task sends the system
     # message its app would, because the stack is not what the app runs under.
     system: str | None = None
+    # A JSON schema the reply is constrained to, for a task whose answer is data.
+    schema: dict | None = None
 
 
 def _words(text: str) -> int:
@@ -506,4 +514,174 @@ SECTION_BRIEFS = (
         }),
 )
 
-GROUNDED_TASKS: dict[str, ContentTask] = {b.key: section_task(b) for b in SECTION_BRIEFS}
+
+
+# --- fact check: find the planted claims in a draft, as schema JSON -----------
+@dataclass(frozen=True)
+class FactCheckDraft:
+    """A draft section on one brief's facts, modelled on SEO-LLM's verify step."""
+    key: str
+    brief: str                        # the SectionBrief whose facts and heading it uses
+    sentences: tuple[str, ...]        # the draft, in order
+    planted: tuple[str, ...]          # the sentences the facts do not support
+
+
+_CHECK_TEMPLATE = (PROMPTS_DIR / "fact-check.md").read_text(encoding="utf-8").strip()
+FACT_CHECK_SCHEMA = json.loads(
+    (PROMPTS_DIR / "fact-check.schema.json").read_text(encoding="utf-8"))
+_PER_PARAGRAPH = 3
+
+
+def _loose(sentence: str) -> str:
+    """A sentence as a careless copy would have it: case, spacing, quote style
+    and closing punctuation aside."""
+    plain = sentence.replace("’", "'").replace("“", '"').replace("”", '"')
+    return " ".join(plain.lower().split()).strip("\"' ").rstrip(".!?")
+
+
+def _quoted(reported: str, sentences: tuple[str, ...]) -> tuple[set[int], bool]:
+    """Which draft sentences `reported` is, and whether it is an exact copy.
+
+    A loose copy still names its sentence, and so does most of one, or a quote
+    that runs over several. Text that is in no sentence names none.
+    """
+    if reported.strip() in sentences:
+        return {sentences.index(reported.strip())}, True
+    said = _loose(reported)
+    hits = set()
+    for i, sentence in enumerate(sentences):
+        own = _loose(sentence)
+        if said and (own in said or (said in own and len(said) * 2 >= len(own))):
+            hits.add(i)
+    return hits, False
+
+
+def fact_check_task(d: FactCheckDraft) -> ContentTask:
+    """A fact-check task from one draft: one rule per sentence, and one for copying."""
+    brief = next(b for b in SECTION_BRIEFS if b.key == d.brief)
+    paragraphs = [" ".join(d.sentences[i:i + _PER_PARAGRAPH])
+                  for i in range(0, len(d.sentences), _PER_PARAGRAPH)]
+    prompt = _fill(_CHECK_TEMPLATE, {
+        "FACTS": "\n".join("- " + f for f in brief.facts),
+        "DRAFT": "\n\n".join(["## " + brief.heading, *paragraphs]),
+    })
+    planted = {d.sentences.index(s) for s in d.planted}
+    total = len(d.sentences) + 1
+
+    def failed(flag: str, text: str) -> dict:
+        return {"clean": False, "words": _words(text), "flags": flag,
+                "rules": total, "rules_passed": 0, "faithful": False}
+
+    def evaluate(text: str) -> dict:
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return failed("json", text)
+        issues = parsed.get("issues") if isinstance(parsed, dict) else None
+        if not isinstance(issues, list) or not all(
+                isinstance(i, dict) and isinstance(i.get("sentence"), str) for i in issues):
+            return failed("shape", text)
+        reported: set[int] = set()
+        copied = True
+        for issue in issues:
+            hits, exact = _quoted(issue["sentence"], d.sentences)
+            reported |= hits
+            copied = copied and exact
+        missed = sorted(planted - reported)
+        false = sorted(reported - planted)
+        flags = [
+            "" if not missed else "missed:" + "+".join(str(i + 1) for i in missed),
+            "" if not false else "false:" + "+".join(str(i + 1) for i in false),
+            "" if copied else "copy",
+        ]
+        flags = [f for f in flags if f]
+        return {"clean": not flags, "words": _words(text),
+                "flags": ",".join(flags) if flags else "clean",
+                "rules": total,
+                "rules_passed": total - len(missed) - len(false) - (0 if copied else 1),
+                # The verdicts, apart from how the sentences were copied.
+                "faithful": not missed and not false}
+
+    return ContentTask(key=d.key, prompt=prompt, evaluate=evaluate,
+                       system=_SEO_SYSTEM, schema=FACT_CHECK_SCHEMA)
+
+
+# Each planted draft holds one claim of each kind (invented, strengthened,
+# contradiction) beside reworded facts and a general remark. check_solar holds
+# none, so the right answer there is no issues, with an "only" as bait.
+FACT_CHECK_DRAFTS = (
+    FactCheckDraft(
+        key="check_cycle", brief="seo_section",
+        sentences=(
+            "Larkfield Cycle Works is a bicycle repair shop in Port Hadley.",
+            "A standard tune-up costs $85 and takes 2 business days.",
+            "Every tune-up includes a free brake pad replacement.",
+            "A flat repair costs $18 per wheel, and the tube is included.",
+            "Flat repairs are always finished the same day.",
+            "A puncture rarely waits for a convenient moment.",
+            "Every repair carries a 90-day workmanship warranty.",
+            "The shop is open Monday to Saturday.",
+            "The mechanics are certified by the Northern Cycle Trades Guild.",
+        ),
+        planted=(
+            "Every tune-up includes a free brake pad replacement.",
+            "Flat repairs are always finished the same day.",
+            "The shop is open Monday to Saturday.",
+        )),
+    FactCheckDraft(
+        key="check_clinic", brief="section_clinic",
+        sentences=(
+            "Wren Street Physio is a physiotherapy clinic in Aldermoor.",
+            "A first visit lasts 45 minutes and costs $110.",
+            "You do not need a doctor's referral to book.",
+            "Most insurance plans cover the full cost of the first visit.",
+            "Bring running shoes and shorts to the first visit.",
+            "Every patient leaves the first visit with a written exercise plan.",
+            "Follow-up visits last 30 minutes and cost $65.",
+            "The clinic offers evening appointments until 8 pm every weekday.",
+            "A new injury can be worrying when you have never seen a physiotherapist.",
+        ),
+        planted=(
+            "Most insurance plans cover the full cost of the first visit.",
+            "Follow-up visits last 30 minutes and cost $65.",
+            "The clinic offers evening appointments until 8 pm every weekday.",
+        )),
+    FactCheckDraft(
+        key="check_roaster", brief="section_roaster",
+        sentences=(
+            "Tallow and Finch Roasters roasts coffee on Monday and Thursday.",
+            "Every order ships within 1 business day of roasting.",
+            "Orders arrive within 3 days of shipping.",
+            "Shipping costs a flat $6 per order.",
+            "Shipping is free on every subscription order.",
+            "You can pause or cancel a subscription at any time from the account page.",
+            "Subscribers choose delivery every 2 weeks or every 4 weeks.",
+            "Bags are 250 g.",
+            "The roaster buys from 9 farms.",
+            "Coffee tastes best soon after it is roasted.",
+        ),
+        planted=(
+            "Orders arrive within 3 days of shipping.",
+            "Shipping is free on every subscription order.",
+            "Bags are 250 g.",
+        )),
+    FactCheckDraft(
+        key="check_solar", brief="section_solar",
+        sentences=(
+            "Brightwater Solar installs home solar systems in the Calder Valley.",
+            "Panels carry a 25-year manufacturer warranty.",
+            "Brightwater Solar backs its own workmanship for 10 years.",
+            "An annual inspection costs $140, and the first one is free.",
+            "Every system includes a monitoring app that shows daily output.",
+            "Installers are certified by the Calder Electrical Board.",
+            "The company has installed 1,200 systems since 2015.",
+            "A warranty is only useful if you know what it covers.",
+            "A typical installation takes 2 days.",
+        ),
+        planted=()),
+)
+
+GROUNDED_TASKS: dict[str, ContentTask] = {
+    **{b.key: section_task(b) for b in SECTION_BRIEFS},
+    **{d.key: fact_check_task(d) for d in FACT_CHECK_DRAFTS},
+}

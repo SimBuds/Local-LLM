@@ -67,7 +67,8 @@ PROFILES: dict[str, list[list[str]]] = {
     # later phases add reasoning, long-context and long agent work.
     "quality": [
         ["run-content.py", "--tasks", "seo_section", "section_clinic", "section_roaster",
-         "section_solar", "--attempts", "3"],
+         "section_solar", "check_cycle", "check_clinic", "check_roaster", "check_solar",
+         "--attempts", "3"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

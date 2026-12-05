@@ -12,6 +12,7 @@ wording that passes, and answers that break one rule each and fail on it.
 from __future__ import annotations
 
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -303,8 +304,9 @@ class EveryBriefTests(unittest.TestCase):
     def each(self):
         return [(ct.GROUNDED_TASKS[key], case) for key, case in BRIEFS.items()]
 
-    def test_the_grounded_set_is_the_four_section_briefs(self):
-        self.assertEqual(list(ct.GROUNDED_TASKS), ["seo_section", *BRIEFS])
+    def test_the_grounded_set_is_the_section_briefs_then_the_fact_checks(self):
+        self.assertEqual(list(ct.GROUNDED_TASKS),
+                         ["seo_section", *BRIEFS, *(d.key for d in ct.FACT_CHECK_DRAFTS)])
         self.assertFalse(set(ct.GROUNDED_TASKS) & set(ct.TASKS))
 
     def test_each_prompt_is_filled_and_carries_its_own_heading(self):
@@ -350,6 +352,120 @@ class EveryBriefTests(unittest.TestCase):
         for task, case in self.each():
             self.assertFalse(task.evaluate(REFERENCE)["faithful"])
             self.assertFalse(TASK.evaluate(case["reference"])["faithful"])
+
+
+def report(sentences, kind: str = "invented") -> str:
+    return json.dumps({"issues": [{"sentence": s, "kind": kind, "problem": "not in the facts"}
+                                  for s in sentences]})
+
+
+class FactCheckTests(unittest.TestCase):
+    """A fact check is a draft with planted claims. Faithful is the right verdict
+    on every sentence. Clean adds that each reported sentence is copied exactly."""
+
+    def each(self):
+        return [(ct.GROUNDED_TASKS[d.key], d) for d in ct.FACT_CHECK_DRAFTS]
+
+    def planted(self):
+        return [(t, d) for t, d in self.each() if d.planted]
+
+    def verdict(self, task, reply: str):
+        s = task.evaluate(reply)
+        return s["faithful"], s["clean"], s["flags"]
+
+    def test_three_drafts_carry_three_planted_claims_and_one_carries_none(self):
+        self.assertEqual({d.key: len(d.planted) for d in ct.FACT_CHECK_DRAFTS},
+                         {"check_cycle": 3, "check_clinic": 3, "check_roaster": 3,
+                          "check_solar": 0})
+        for _task, d in self.each():
+            self.assertEqual(len(set(d.sentences)), len(d.sentences))
+            self.assertLessEqual(set(d.planted), set(d.sentences))
+
+    def test_the_prompt_carries_the_facts_and_the_draft_and_a_schema(self):
+        for task, d in self.each():
+            self.assertNotIn("{{", task.prompt)
+            for sentence in d.sentences:
+                self.assertIn(sentence, task.prompt)
+            self.assertEqual(task.system, TASK.system)
+            self.assertEqual(task.schema["required"], ["issues"])
+        self.assertIn("- The shop is open Tuesday to Saturday.",
+                      ct.GROUNDED_TASKS["check_cycle"].prompt)
+        self.assertIsNone(TASK.schema)
+
+    def test_no_supported_sentence_states_anything_the_facts_do_not(self):
+        # The drafts' own proof: outside the planted claims, no number or name
+        # that the brief's facts lack.
+        briefs = {b.key: b for b in ct.SECTION_BRIEFS}
+        for _task, d in self.each():
+            source = "\n".join(briefs[d.brief].facts)
+            kept = " ".join(s for s in d.sentences if s not in d.planted)
+            self.assertEqual(ct.ungrounded(kept, source), [], d.key)
+
+    def test_the_exact_planted_set_is_clean(self):
+        for task, d in self.each():
+            s = task.evaluate(report(d.planted))
+            self.assertEqual((s["faithful"], s["clean"], s["flags"]), (True, True, "clean"), d.key)
+            self.assertEqual(s["rules"], len(d.sentences) + 1)
+            self.assertEqual(s["rules_passed"], s["rules"])
+
+    def test_another_order_and_other_kinds_are_clean(self):
+        for task, d in self.planted():
+            reply = report(reversed(d.planted), kind="contradiction")
+            self.assertEqual(self.verdict(task, "\n" + reply + "\n"), (True, True, "clean"))
+
+    def test_a_missed_claim_is_not_faithful(self):
+        for task, d in self.planted():
+            missed = d.sentences.index(d.planted[0]) + 1
+            s = task.evaluate(report(d.planted[1:]))
+            self.assertEqual((s["faithful"], s["clean"], s["flags"]),
+                             (False, False, f"missed:{missed}"))
+            self.assertEqual(s["rules_passed"], s["rules"] - 1)
+
+    def test_a_supported_sentence_reported_is_not_faithful(self):
+        for task, d in self.each():
+            extra = next(s for s in d.sentences if s not in d.planted)
+            n = d.sentences.index(extra) + 1
+            self.assertEqual(self.verdict(task, report([*d.planted, extra])),
+                             (False, False, f"false:{n}"))
+
+    def test_reporting_every_sentence_is_not_faithful(self):
+        for task, d in self.each():
+            faithful, clean, flags = self.verdict(task, report(d.sentences))
+            self.assertEqual((faithful, clean), (False, False))
+            self.assertTrue(flags.startswith("false:"), flags)
+
+    def test_no_issues_is_right_only_where_nothing_is_planted(self):
+        for task, d in self.each():
+            faithful, clean, _flags = self.verdict(task, report([]))
+            self.assertEqual((faithful, clean), (not d.planted, not d.planted), d.key)
+
+    def test_a_loose_copy_keeps_the_verdict_and_fails_clean(self):
+        for task, d in self.planted():
+            loose = [d.planted[0].rstrip(".").upper(), *d.planted[1:]]
+            self.assertEqual(self.verdict(task, report(loose)), (True, False, "copy"))
+
+    def test_part_of_a_sentence_counts_for_that_sentence(self):
+        for task, d in self.planted():
+            words = d.planted[0].split()
+            part = " ".join(words[:max(len(words) - 2, 1)])
+            self.assertEqual(self.verdict(task, report([part, *d.planted[1:]])),
+                             (True, False, "copy"))
+
+    def test_a_sentence_that_is_not_in_the_draft_fails_clean_only(self):
+        for task, d in self.each():
+            reply = report([*d.planted, "The owner has won several awards."])
+            self.assertEqual(self.verdict(task, reply), (True, False, "copy"))
+
+    def test_replies_that_are_not_the_schema_are_not_faithful(self):
+        for task, d in self.each():
+            for reply, flag in (("", "json"), ("The draft is fine.", "json"),
+                                ('{"issues": [', "json"), ("[]", "shape"),
+                                ('{"issues": "none"}', "shape"),
+                                ('{"issues": [{"kind": "invented"}]}', "shape")):
+                s = task.evaluate(reply)
+                self.assertEqual((s["faithful"], s["clean"], s["flags"]),
+                                 (False, False, flag), (d.key, reply))
+                self.assertEqual((s["rules"], s["rules_passed"]), (len(d.sentences) + 1, 0))
 
 
 class RunnerTests(unittest.TestCase):
@@ -420,6 +536,22 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(list(Path(self.out.name).iterdir()), [])
         self.assertIn("seo_section", self.err.getvalue())
+
+    def test_a_fact_check_is_sent_with_its_schema_and_saved_as_json(self):
+        task = ct.GROUNDED_TASKS["check_cycle"]
+        self.reply = report(ct.FACT_CHECK_DRAFTS[0].planted)
+        self.assertEqual(self.main("--tasks", "seo_section", "check_cycle"), 0)
+        self.assertEqual([c["fmt"] for c in self.calls], [None, task.schema] * 2)
+        self.assertTrue(list(Path(self.out.name).glob("*/writing/lite/check_cycle-attempt-1.json")))
+        self.assertTrue(list(Path(self.out.name).glob("*/writing/lite/seo_section-attempt-1.md")))
+        text = self.summary("writing")
+        self.assertIn("For a fact-check task", text)
+        row = next(ln for ln in text.splitlines() if ln.startswith("| `lite` |"))
+        self.assertEqual(row, "| `lite` | 0/1 | 1/1 |")
+
+    def test_a_run_without_a_fact_check_has_no_fact_check_legend(self):
+        self.main("--tasks", "seo_section")
+        self.assertNotIn("fact-check", self.summary("writing"))
 
     def by_model(self, replies: dict, speeds: dict) -> None:
         def generate(model, _prompt, _timeout, **_kw):

@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "issues": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "properties": {
+          "sentence": {"type": "string", "minLength": 1},
+          "kind": {"type": "string", "enum": ["invented", "strengthened", "contradiction"]},
+          "problem": {"type": "string", "minLength": 1, "maxLength": 200}
+        },
+        "required": ["sentence", "kind", "problem"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["issues"],
+  "additionalProperties": false
+}

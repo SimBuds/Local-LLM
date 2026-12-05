@@ -17,7 +17,7 @@ Usage:
 Output:
   eval/runs/<UTC>/content/        (grounded writing tasks: eval/runs/<UTC>/writing/)
     summary.md
-    <model>/<task>-attempt-<n>.md
+    <model>/<task>-attempt-<n>.md       (.json for a fact-check task)
 
 The grounded writing tasks (GROUNDED_TASKS) are never run by default and never
 mixed with the content tasks in one run. They are sent with their own system
@@ -58,7 +58,8 @@ def run_attempt(model: str, task: ContentTask, n: int, total: int, timeout: int,
     t0 = time.monotonic()
     try:
         text, meta = generate(name, task.prompt, timeout, think=think,
-                              options=seed_opts(attempt_seed(seed, n)), system=task.system)
+                              options=seed_opts(attempt_seed(seed, n)), system=task.system,
+                              fmt=task.schema)
     except (urllib.error.URLError, TimeoutError) as e:
         print(f"FAIL ({time.monotonic()-t0:.1f}s): {e}")
         return {"ok": False, "error": str(e), "exc": e,
@@ -139,7 +140,8 @@ def main() -> int:
                 if "exc" in r:
                     after_failure(resolve_model(model)[0], r["exc"], streak)
                 if r.get("ok"):
-                    (mdir / f"{task.key}-attempt-{n}.md").write_text(
+                    ext = "json" if task.schema else "md"
+                    (mdir / f"{task.key}-attempt-{n}.{ext}").write_text(
                         r["text"], encoding="utf-8")
                 rs.append(r)
         summary[model] = rs
@@ -199,6 +201,12 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
               "on clean rate, then on speed.",
               "- **Rules passed** counts single rules over all attempts, so a near miss "
               "reads differently from a reply that breaks everything."]
+        if any(t.schema for t in tasks):
+            L += ["- For a fact-check task the reply is schema JSON: the sentences of a "
+                  "draft that its facts do not support. There, **Faithful** = every planted "
+                  "claim reported and no supported sentence reported, **Clean** adds that "
+                  "each reported sentence is copied exactly, and the rules are one per "
+                  "sentence of the draft plus the copy rule."]
     L += [""]
     best = next((r for r in ranked if r["clean_rate"] >= 0), None)
     if best:
