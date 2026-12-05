@@ -886,6 +886,67 @@ def close_call_note(top: float, runner_up: float | None, threshold: float,
             f"not this metric.")
 
 
+# A two-sided sign test cannot reach p < 0.05 on fewer differing tasks than
+# this: 2 * 0.5**5 is 0.0625, 2 * 0.5**6 is 0.031.
+MIN_DIFFERING_TASKS = 6
+
+
+def paired_note(name_a: str, a: dict[str, tuple[int, int]],
+                name_b: str, b: dict[str, tuple[int, int]]) -> str:
+    """One line comparing two models task by task: won, lost, tied, sign test.
+
+    `a` and `b` map task -> (passed, attempts). Both models ran the same tasks,
+    so the comparison is paired: two separate Wilson intervals overlap at these
+    counts even when one model wins most tasks. A task counts as won on the
+    higher pass rate, so unequal attempts compare fairly, and a task either
+    model never attempted is left out. The p value is the exact two-sided sign
+    test over the tasks that differ. Returns '' when no task is shared.
+    """
+    won, lost, tied = [], [], 0
+    for task, (pass_a, n_a) in a.items():
+        pass_b, n_b = b.get(task, (0, 0))
+        if n_a <= 0 or n_b <= 0:
+            continue
+        diff = pass_a * n_b - pass_b * n_a   # the sign of rate_a - rate_b, in integers
+        if diff > 0:
+            won.append(task)
+        elif diff < 0:
+            lost.append(task)
+        else:
+            tied += 1
+    n = len(won) + len(lost)
+    if n + tied == 0:
+        return ""
+    note = (f"`{name_a}` against `{name_b}`, task by task: "
+            f"{len(won)} won, {len(lost)} lost, {tied} tied.")
+    if n == 0:
+        return note + " No task separates them."
+    tail = sum(math.comb(n, i) for i in range(min(len(won), len(lost)) + 1))
+    p = min(1.0, 2 * tail / 2 ** n)
+    note += f" Exact sign test over {n} differing task{'s' if n != 1 else ''}: p = {p:.3f}."
+    if won:
+        note += f" Won: {', '.join(won)}."
+    if lost:
+        note += f" Lost: {', '.join(lost)}."
+    if n < MIN_DIFFERING_TASKS:
+        note += (f" Fewer than {MIN_DIFFERING_TASKS} differing tasks cannot reach "
+                 f"p < 0.05, so read this as a count, not a verdict.")
+    return note
+
+
+def head_to_head_section(entries: list[tuple[str, dict[str, tuple[int, int]]]]) -> list[str]:
+    """Summary lines for the top two of `entries`, best first: (model, counts).
+
+    Empty when there is no second model or the two share no task, so a runner
+    can add the result to its summary unconditionally.
+    """
+    if len(entries) < 2:
+        return []
+    (name_a, a), (name_b, b) = entries[:2]
+    note = paired_note(name_a, a, name_b, b)
+    return ["", "### Head to head", "", note] if note else []
+
+
 def spread_note(rates: dict[str, float], scale: float = 100.0, suffix: str = "%") -> str:
     """One-line per-task reliability note: weakest task + min–max spread.
 

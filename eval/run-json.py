@@ -60,7 +60,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gateway import (  # noqa: E402
     REPO_ROOT, add_seed_arg, after_failure, attempt_seed, avg_tps, ci_str, close_call_note,
-    generate, get_effective_think, new_run_dir, positive_int, preflight, rel_path,
+    generate, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight, rel_path,
     resolve_model, sample_caveat, seed_opts, served_ctx, spread_note, tok_per_s,
 )
 from json_tasks import TASKS, JsonTask, build_context  # noqa: E402
@@ -395,6 +395,12 @@ def write_summary(run_dir, summary, args, tasks) -> None:
             passed = sum(1 for x in rs if x["facts_ok"])
             cells.append(f"{passed}/{len(rs)}" if rs else "—")
         L.append(f"| `{r['model']}` | " + " | ".join(cells) + " |")
+
+    def task_counts(r: dict) -> dict[str, tuple[int, int]]:
+        done = {t.key: [x for x in r["by_task"][t.key] if x.get("ok")] for t in tasks}
+        return {k: (sum(1 for x in rs if x["facts_ok"]), len(rs)) for k, rs in done.items()}
+
+    L += head_to_head_section([(r["model"], task_counts(r)) for r in ranked if r["n_ok"]][:2])
 
     # uncertainty: CI on the composite score + the task each model is worst at
     L += ["", "### Uncertainty", "",

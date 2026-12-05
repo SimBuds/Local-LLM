@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gateway import (  # noqa: E402
     REPO_ROOT, add_seed_arg, after_failure, attempt_seed, avg_tps, ci_str, close_call_note,
-    generate, get_effective_think, new_run_dir, positive_int, preflight, rel_path,
+    generate, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight, rel_path,
     resolve_model, sample_caveat, seed_opts, spread_note, tok_per_s,
 )
 from content_tasks import TASKS, ContentTask, seo_task_from_prompt  # noqa: E402
@@ -183,6 +183,8 @@ def write_summary(run_dir, summary, tasks, attempts) -> None:
     for r in ranked:
         cells = " | ".join(f"{r['bytask'][tk]}/{attempts}" for tk in task_keys)
         L.append(f"| `{r['model']}` | {cells} |")
+    L += head_to_head_section([(r["model"], {tk: (r["bytask"][tk], attempts) for tk in task_keys})
+                               for r in ranked if r["n_ok"]][:2])
     # uncertainty: CI on the headline clean rate + the task each model is worst at
     L += ["", "### Uncertainty", "",
           "Clean rate with a 95% Wilson CI, the weakest task, and a small-sample "

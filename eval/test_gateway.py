@@ -872,6 +872,136 @@ class RunStampTests(unittest.TestCase):
         self.assertTrue((run_dir / "code" / "summary.md").is_file())
 
 
+class PairedNoteTests(unittest.TestCase):
+    """Two models on the same tasks are a paired comparison: count the tasks one
+    wins, not two separate pass rates."""
+
+    def counts(self, **tasks) -> dict:
+        return dict(tasks)
+
+    def test_one_sided_result_reports_the_exact_sign_test(self):
+        a = {f"t{i}": (3, 3) for i in range(6)}
+        b = {f"t{i}": (0, 3) for i in range(6)}
+        note = gw.paired_note("qwen4", a, "qwen", b)
+        self.assertIn("`qwen4` against `qwen`", note)
+        self.assertIn("6 won, 0 lost, 0 tied", note)
+        self.assertIn("p = 0.031", note)          # 2 * 0.5**6
+        self.assertNotIn("cannot reach", note)
+
+    def test_mixed_result_names_the_tasks(self):
+        a = self.counts(a=(3, 3), b=(2, 3), c=(3, 3), d=(0, 3), e=(1, 3), f=(3, 3))
+        b = self.counts(a=(0, 3), b=(1, 3), c=(2, 3), d=(3, 3), e=(1, 3), f=(3, 3))
+        note = gw.paired_note("x", a, "y", b)
+        self.assertIn("3 won, 1 lost, 2 tied", note)
+        self.assertIn("p = 0.625", note)          # 2 * (1 + 4) / 16
+        self.assertIn("Won: a, b, c.", note)
+        self.assertIn("Lost: d.", note)
+        self.assertIn("cannot reach p < 0.05", note)
+
+    def test_all_ties_say_no_task_separates_them(self):
+        same = self.counts(a=(3, 3), b=(0, 3), c=(1, 3))
+        note = gw.paired_note("x", same, "y", dict(same))
+        self.assertIn("0 won, 0 lost, 3 tied", note)
+        self.assertIn("No task separates them", note)
+        self.assertNotIn("p =", note)
+
+    def test_one_task_is_a_count_not_a_verdict(self):
+        note = gw.paired_note("x", {"a": (1, 1)}, "y", {"a": (0, 1)})
+        self.assertIn("1 won, 0 lost, 0 tied", note)
+        self.assertIn("p = 1.000", note)
+        self.assertIn("cannot reach p < 0.05", note)
+
+    def test_no_shared_task_gives_no_note(self):
+        self.assertEqual(gw.paired_note("x", {}, "y", {}), "")
+        self.assertEqual(gw.paired_note("x", {"a": (1, 1)}, "y", {"b": (1, 1)}), "")
+
+    def test_a_task_one_model_never_attempted_is_left_out(self):
+        note = gw.paired_note("x", {"a": (1, 1), "b": (1, 1)}, "y", {"a": (0, 1), "b": (0, 0)})
+        self.assertIn("1 won, 0 lost, 0 tied", note)
+
+    def test_unequal_attempts_compare_pass_rates(self):
+        note = gw.paired_note("x", {"a": (2, 2), "b": (1, 2)}, "y", {"a": (2, 3), "b": (2, 4)})
+        self.assertIn("1 won, 0 lost, 1 tied", note)
+
+    def test_section_needs_two_models_and_uses_the_top_two(self):
+        one = ("x", {"a": (1, 1)})
+        self.assertEqual(gw.head_to_head_section([]), [])
+        self.assertEqual(gw.head_to_head_section([one]), [])
+        lines = gw.head_to_head_section([one, ("y", {"a": (0, 1)}), ("z", {"a": (1, 1)})])
+        self.assertEqual(lines[:3], ["", "### Head to head", ""])
+        self.assertIn("`x` against `y`", lines[3])
+        self.assertNotIn("`z`", "\n".join(lines))
+
+    def test_section_is_absent_when_the_top_two_share_no_task(self):
+        self.assertEqual(gw.head_to_head_section([("x", {}), ("y", {})]), [])
+
+
+class HeadToHeadInSummaries(unittest.TestCase):
+    """Each runner's summary carries the readout for its top two models. `win`
+    passes both tasks and `lose` passes only the first, one attempt each."""
+
+    EXPECT = ("`win` against `lose`", "1 won, 0 lost, 1 tied", "Won: t2.")
+
+    def load(self, filename: str):
+        from test_failure_paths import load_runner
+        return load_runner(filename)
+
+    def summary(self, write) -> str:
+        with tempfile.TemporaryDirectory() as td, mock.patch("builtins.print"):
+            write(Path(td))
+            return (Path(td) / "summary.md").read_text()
+
+    def check(self, text: str) -> None:
+        self.assertIn("### Head to head", text)
+        body = text.split("### Head to head", 1)[1].split("\n### ", 1)[0]
+        for want in self.EXPECT:
+            self.assertIn(want, body)
+
+    def rows(self, flag: str, **extra) -> dict:
+        """{model: [row for t1, row for t2]} with `flag` as the pass field."""
+        base = {"ok": True, "elapsed_s": 1.0, "tok_per_s": 50.0, **extra}
+        return {"lose": [{**base, "task": "t1", flag: True}, {**base, "task": "t2", flag: False}],
+                "win": [{**base, "task": "t1", flag: True}, {**base, "task": "t2", flag: True}]}
+
+    def by_task(self, rows: dict) -> dict:
+        return {m: {r["task"]: [r] for r in rs} for m, rs in rows.items()}
+
+    def test_code(self):
+        runner = self.load("run-code.py")
+        tasks = [argparse.Namespace(name="t1"), argparse.Namespace(name="t2")]
+        self.check(self.summary(lambda d: runner.write_summary(d, self.rows("passed"), tasks, 1)))
+
+    def test_content(self):
+        runner = self.load("run-content.py")
+        tasks = [argparse.Namespace(key="t1"), argparse.Namespace(key="t2")]
+        rows = self.rows("clean", words=200)
+        self.check(self.summary(lambda d: runner.write_summary(d, rows, tasks, 1)))
+
+    def test_json(self):
+        runner = self.load("run-json.py")
+        tasks = [argparse.Namespace(key="t1"), argparse.Namespace(key="t2")]
+        args = argparse.Namespace(attempts=1, context_pressure="normal", position="default",
+                                  num_ctx=65536)
+        rows = self.rows("facts_ok", valid_json=True, schema_ok=True, n_pass=1, n_checks=1,
+                         prompt_tokens=6000)
+        self.check(self.summary(
+            lambda d: runner.write_summary(d, self.by_task(rows), args, tasks)))
+
+    def test_tools(self):
+        runner = self.load("run-tools.py")
+        tasks = [argparse.Namespace(key=k, results=None, why="w") for k in ("t1", "t2")]
+        rows = self.rows("passed", reasons=[])
+        self.check(self.summary(lambda d: runner.write_summary(
+            d, self.by_task(rows), argparse.Namespace(attempts=1), tasks)))
+
+    def test_agent(self):
+        runner = self.load("run-agent.py")
+        tasks = [argparse.Namespace(key=k, why="w") for k in ("t1", "t2")]
+        rows = self.rows("passed", steps=3, bad_calls=0, prompt_tokens=2000, tests_ok=True,
+                         reason="pass")
+        self.check(self.summary(lambda d: runner.write_summary(d, rows, tasks, 1, 30)))
+
+
 class PositiveIntTests(unittest.TestCase):
     """--attempts 0 used to run nothing and write a summary reading "(all failed)"."""
 

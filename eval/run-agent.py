@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gateway import (  # noqa: E402
     REPO_ROOT, SandboxUnavailable, add_seed_arg, after_failure, attempt_seed, avg_tps, chat,
-    ci_str, close_call_note, get_effective_think, new_run_dir, positive_int, preflight,
+    ci_str, close_call_note, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight,
     rel_path, resolve_model, sample_caveat, sandbox_exec, seed_opts, served_ctx, spread_note,
     tok_per_s,
 )
@@ -333,6 +333,9 @@ def write_summary(run_dir: Path, results: dict[str, list[dict]],
                                                           key=lambda kv: (-kv[1], kv[0])))
         L.append(f"- `{r['model']}`: {listed or 'none'}. Malformed or unknown tool calls: "
                  f"{sum(x['bad_calls'] for x in r['rs'])}.")
+
+    L += head_to_head_section([(r["model"], {t.key: task_counts(r["rs"], t.key) for t in tasks})
+                               for r in ranked[:2]])
 
     L += ["", "### Uncertainty", "",
           "Pass rate with a 95% Wilson CI, the weakest task, and a small-sample flag. "

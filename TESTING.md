@@ -271,7 +271,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 
 | File | Covers |
 |---|---|
-| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder |
+| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
@@ -395,6 +395,36 @@ less on coding (of 45) or agent (of 28), 3 or less on content (of 9), or 1 on
 the prompt stack (of 21, 3 for `lite` by the September runs) is not a result.
 Any gap on JSON or tools is repeatable. Two passes give a lower bound on the
 noise, not its full width.
+
+### Head to head: the top two models, task by task
+
+Since 2026-12-05 the coding, content, JSON, tools and agent summaries carry a
+`### Head to head` section for their top two models. Both models ran the same
+tasks, so the comparison is paired: it counts the tasks one model wins on pass
+rate, the tasks it loses and the ties, and gives the exact two-sided sign test
+over the tasks that differ. Two separate Wilson intervals overlap at these
+counts even when one model wins most tasks. The section names the tasks, so a
+win can be checked against the noise floor above.
+
+A sign test cannot reach p < 0.05 on fewer than 6 differing tasks, and the
+summary says so when that is the case. Applied to the stored 2026-12-04
+summaries for `qwen4` against `qwen`:
+
+| Suite | Won | Lost | Tied | Sign test p |
+|---|---:|---:|---:|---:|
+| Coding, first pass | 5 | 3 | 7 | 0.727 |
+| Coding, second pass | 3 | 2 | 10 | 1.000 |
+| Content, both passes | 1 | 0 | 2 | 1.000 |
+| JSON | 1 | 1 | 8 | 1.000 |
+| Tools | 0 | 0 | 13 | none, no task differs |
+| Agent, 19:45 and 21:44 | 2 | 0 | 12 | 0.500 |
+| Agent, 22:26 | 2 | 1 | 11 | 1.000 |
+
+No suite separates the two Qwens. The agent result is repeatable (`qwen`
+fails `desk_half_allowed` and `desk_not_yours` every time), but two tasks are a
+finding about those two tasks, not a ranking. A suite has to make at least 6
+tasks differ, all one way, before this readout can call a winner, which is the
+size the `quality` suites are being built to.
 
 Confidence by signal:
 
