@@ -362,6 +362,7 @@ in rather than read from the preset.
 | New coding eval task | `eval/coding_tasks.py` |
 | New content eval task | `eval/content_tasks.py` |
 | New JSON or long-context eval task | `eval/json_tasks.py` |
+| New repo-scale agent task | a folder under `eval/agent_fixtures/`, listed in `LONG_TASKS` in `eval/agent_tasks.py` |
 | New learning or tutor eval task | `eval/learning_tasks.py` / `eval/tutor_tasks.py` |
 | New prompt-stack rule check | `eval/persona_tasks.py` |
 
@@ -940,8 +941,12 @@ Qwen4*, has the per-task detail.
   for those two rows.
 - **The agent row has two models.** `gemma` and `lite` were not run on
   2026-12-04. Their last agent scores, 25 of 28 each, are from 2026-11-20.
-- **These suites do not separate the models well** (Casey, 2026-12-04). Wider
-  coverage is planned as a `quality` profile.
+- **These suites do not separate the models well** (Casey, 2026-12-04). The
+  `quality` profile was built for that between 2026-12-05 and 2026-12-06:
+  grounded writing, rule-heavy coding with thinking off and on, long context and
+  one repo-scale agent task. Each part has been measured once in a scratch run
+  (`TESTING.md`, *Interpreting Results*). No full pass has been published yet,
+  so the leaderboard above has no `quality` rows.
 
 - **Read close rows as ties.** Between two identical 12009 passes `lite` moved 3
   points on coding and on tool calling, and the persona suite's spread at low attempt

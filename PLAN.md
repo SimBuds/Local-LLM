@@ -167,6 +167,9 @@ Nothing that uses the server may depend on this repo at runtime. That is why
 
 ## Measurement design
 
+The `quality` profile (2026-12-05) adds harder tasks outside the default sets,
+for models the default suites leave tied (`TESTING.md`, *Goals*).
+
 The suites answer six questions: content-instruction following, code
 correctness, teaching without leaking, making one tool call correctly
 (`run-tools.py`, added 2026-09-17), finishing a multi-step task with a real shell

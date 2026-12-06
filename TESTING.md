@@ -30,6 +30,24 @@ The suite answers six practical questions:
    (`run-agent.py`, added 2026-11-19). Hidden tests decide the result. It sends
    its own system prompt, so it measures the base model without the stack.
 
+The `quality` profile (2026-12-05 and 2026-12-06) asks four harder forms of
+these questions, on tasks outside the default sets, because the default suites
+leave close models tied:
+
+- **Does the prose stick to its source facts?** Section briefs and fact checks
+  with a fact list, scored on every required fact present and nothing invented.
+- **Can the model get a rule-heavy function right, and what does thinking buy?**
+  Six coding tasks with tie rules, caps and precedence, run with thinking off
+  and on.
+- **Can it use a full context window?** Nine JSON tasks in a document of about
+  109,000 tokens, where the answer needs several far-apart facts.
+- **Can it carry one feature through a whole project?** A 32-file repository, a
+  written spec, and hidden tests.
+
+Each part has been measured once in a scratch run, recorded under *Interpreting
+Results*. Two full passes for all four models are still to run (about 4.5 hours
+each), and until they do, *Current Picks* and the leaderboard rest on `standard`.
+
 Question 5 is the odd one out and the reason `run-persona.py` exists: suites 1-4
 measure the *base model* through the stack, so a prompt edit that silently breaks
 a rule passes all of them. The stack is what this repo actually builds, so it gets
