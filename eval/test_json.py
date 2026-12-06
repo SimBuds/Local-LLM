@@ -273,6 +273,137 @@ class MultiHopRegistrationTests(unittest.TestCase):
                     self.assertIn(needle, built.context)
 
 
+class LatestWinsTests(unittest.TestCase):
+    """The value in force is read from the document text here, as the last
+    notice for each queue, not taken from the generator."""
+
+    NOTICE = re.compile(r"QUEUE NOTICE: The retry limit for the (\w+) queue is now (\d+)\.")
+
+    def notices(self, task) -> list[tuple[str, int]]:
+        return [(q, int(v)) for q, v in (self.NOTICE.fullmatch(n).groups() for n in task.needles)]
+
+    def in_force(self, task) -> dict:
+        return {f"{q}_queue": v for q, v in self.notices(task)}  # later entries overwrite
+
+    def test_same_arguments_build_the_same_document(self):
+        self.assertEqual(jt.latest_wins_task(3, 3).needles, jt.latest_wins_task(3, 3).needles)
+        self.assertNotEqual(jt.latest_wins_task(3, 3).needles, jt.latest_wins_task(3, 4).needles)
+
+    def test_the_last_notice_for_every_queue_passes_every_check_and_the_schema(self):
+        for size in ((1, 2), (3, 3), (6, 4)):
+            task = jt.latest_wins_task(*size)
+            with self.subTest(task.key):
+                answer = self.in_force(task)
+                self.assertEqual(len(answer), size[0])
+                self.assertEqual(passes(task, answer), [True] * size[0])
+                self.assertEqual(sorted(task.schema["required"]), sorted(answer))
+                self.assertEqual(set(task.schema["properties"]), set(answer))
+
+    def test_an_earlier_value_fails_exactly_its_own_check(self):
+        task = jt.latest_wins_task(3, 3)
+        for queue, value in self.notices(task):
+            answer = self.in_force(task)
+            if answer[f"{queue}_queue"] == value:
+                continue
+            answer[f"{queue}_queue"] = value
+            with self.subTest(queue=queue, value=value):
+                self.assertEqual(passes(task, answer).count(False), 1)
+
+    def test_every_queue_has_the_asked_number_of_notices_with_different_values(self):
+        task = jt.latest_wins_task(6, 4)
+        by_queue: dict[str, list[int]] = {}
+        for queue, value in self.notices(task):
+            by_queue.setdefault(queue, []).append(value)
+        self.assertEqual(len(by_queue), 6)
+        for queue, values in by_queue.items():
+            self.assertEqual((len(values), len(set(values))), (4, 4), queue)
+
+    def test_notices_of_different_queues_are_interleaved(self):
+        order = [q for q, _ in self.notices(jt.latest_wins_task(6, 4))]
+        runs = 1 + sum(a != b for a, b in zip(order, order[1:]))
+        self.assertGreater(runs, 12)  # 6 would be one block per queue
+
+    def test_empty_and_malformed_answers_fail(self):
+        task = jt.latest_wins_task(3, 3)
+        for answer in ({}, None, [], {k: str(v) for k, v in self.in_force(task).items()}):
+            self.assertEqual(passes(task, answer), [False] * 3)
+
+    def test_sizes_below_the_minimum_or_beyond_the_name_pool_are_rejected(self):
+        for size in ((0, 3), (3, 1), (99, 2)):
+            with self.subTest(size), self.assertRaises(ValueError):
+                jt.latest_wins_task(*size)
+
+    def test_key_names_the_size(self):
+        self.assertEqual(jt.latest_wins_task(5, 2).key, "latest_wins_5x2")
+
+
+class LongTaskTests(unittest.TestCase):
+    """The long-context group runs only when named, at more than normal length,
+    so the default ten tasks and the leaderboard's JSON row do not move."""
+
+    LONG = ["chain_trace_1x6", "chain_trace_2x6", "ledger_match_6x12", "ledger_match_20x40",
+            "latest_wins_3x3", "latest_wins_6x4"]
+
+    def test_long_tasks_are_the_expected_six_and_none_is_a_default_task(self):
+        self.assertEqual(list(jt.LONG_TASKS), self.LONG)
+        self.assertFalse(set(jt.LONG_TASKS) & set(jt.TASKS))
+        self.assertEqual(len(jt.TASKS), 10)
+        for key, task in jt.LONG_TASKS.items():
+            self.assertEqual(task.key, key)
+
+    def test_every_long_task_fits_the_measured_word_bound_at_max_with_all_its_needles(self):
+        for task in jt.LONG_TASKS.values():
+            with self.subTest(task.key):
+                built = rj.resolve_tasks([task], "max", "default")[0]
+                self.assertLessEqual(len(built.context.split()), rj.MAX_WORDS)
+                for needle in task.needles:
+                    self.assertIn(needle, built.context)
+
+    def run_main(self, *argv: str) -> tuple[int, list, str]:
+        import io
+        import tempfile
+        calls: list = []
+
+        def generate(model, prompt, timeout, **kw):
+            calls.append(prompt)
+            return "{}", {"eval_count": 4, "eval_duration": 1e8, "prompt_eval_count": 9}
+
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(rj, "generate", generate), \
+                mock.patch.object(rj, "preflight", lambda *_a, **_k: None), \
+                mock.patch.object(rj, "require_ctx", lambda models, n: {m: n for m in models}), \
+                mock.patch.object(sys, "argv", ["run-json.py", "--models", "lite", "--attempts",
+                                                "1", "--out-root", out, *argv]), \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(sys, "stderr", err):
+            code = rj.main()
+            made = [p.name for p in Path(out).glob("*/json/lite/*")]
+        return code, calls, err.getvalue() + " ".join(made)
+
+    def test_a_long_task_runs_at_max_pressure_beside_a_default_one(self):
+        code, calls, made = self.run_main("--tasks", "chain_trace_2x3", "latest_wins_3x3",
+                                          "--context-pressure", "max")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("latest_wins_3x3-attempt-1.json", made)
+        self.assertIn("QUEUE NOTICE", calls[1])
+
+    def test_a_long_task_at_normal_pressure_is_refused_before_any_call(self):
+        code, calls, err = self.run_main("--tasks", "latest_wins_3x3")
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("latest_wins_3x3", err)
+        self.assertIn("--context-pressure", err)
+
+    def test_an_unknown_name_is_still_refused(self):
+        code, calls, err = self.run_main("--tasks", "no_such_task", "--context-pressure", "max")
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("no_such_task", err)
+
+    def test_the_default_run_is_still_the_ten_default_tasks(self):
+        code, calls, _ = self.run_main()
+        self.assertEqual(len(calls), 10)
+
+
 class RunAttemptTests(unittest.TestCase):
     def test_request_carries_no_num_ctx(self):
         task = rj.ResolvedTask(key="t", instruction="Extract.", context="doc",

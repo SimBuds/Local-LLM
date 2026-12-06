@@ -11,7 +11,7 @@ Profiles:
   judged    the two judge-scored suites, learn and tutor, at one judge repeat
   quality   suites built to separate models that tie on `standard`: grounded
             writing (<UTC>/writing/), rule-heavy coding with thinking off and on
-            (<UTC>/reasoning/), and the multi-hop JSON tasks at max pressure
+            (<UTC>/reasoning/), and nine long-context JSON tasks at max pressure
   deep      several-hour confidence run: full attempts everywhere, the judged
             suites at three repeats, plus medium and high context-pressure sweeps
 
@@ -79,10 +79,13 @@ PROFILES: dict[str, list[list[str]]] = {
         ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
          "score_job", "allocate_stock", "work_minutes", "--attempts", "2",
          "--thinking", "on", "--timeout", "300"],
-        # Long context: the multi-hop tasks in a document of about 109,000 tokens.
-        # One attempt, because temperature 0 makes repeats nearly identical. The
-        # prompt alone takes over a minute to read, so the limit is doubled.
+        # Long context: nine tasks in a document of about 109,000 tokens, the three
+        # default multi-hop tasks and the six long-context ones. One attempt,
+        # because temperature 0 makes repeats nearly identical. The prompt alone
+        # takes over a minute to read, so the limit is doubled.
         ["run-json.py", "--tasks", "chain_trace_2x3", "chain_trace_3x3", "ledger_match_12x24",
+         "chain_trace_1x6", "chain_trace_2x6", "ledger_match_6x12", "ledger_match_20x40",
+         "latest_wins_3x3", "latest_wins_6x4",
          "--attempts", "1", "--context-pressure", "max", "--timeout", "600"],
     ],
     "judged": [

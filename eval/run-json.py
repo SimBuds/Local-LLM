@@ -63,7 +63,7 @@ from _gateway import (  # noqa: E402
     generate, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight, rel_path,
     resolve_model, sample_caveat, seed_opts, served_ctx, spread_note, tok_per_s,
 )
-from json_tasks import TASKS, JsonTask, build_context  # noqa: E402
+from json_tasks import LONG_TASKS, TASKS, JsonTask, build_context  # noqa: E402
 
 DEFAULT_OUT_ROOT = REPO_ROOT / "eval" / "runs"
 CLOSE_PTS = 0.05  # score gaps within 5 points are a tie, not a quality win
@@ -256,7 +256,8 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--tasks", nargs="+", default=list(TASKS),
-                    help=f"Subset of: {', '.join(TASKS)}")
+                    help=f"Subset of: {', '.join(TASKS)}. Long-context tasks, run only "
+                         f"when named and above normal pressure: {', '.join(LONG_TASKS)}")
     ap.add_argument("--attempts", type=positive_int, default=3)
     ap.add_argument("--num-ctx", type=int, default=None,
                     help="minimum context each model must serve (checked against the "
@@ -277,11 +278,19 @@ def main() -> int:
     if args.num_ctx is None:
         args.num_ctx = min_ctx(args.context_pressure)
 
-    unknown = [t for t in args.tasks if t not in TASKS]
+    known = {**TASKS, **LONG_TASKS}
+    unknown = [t for t in args.tasks if t not in known]
     if unknown:
-        print(f"unknown tasks: {unknown}; choose from {list(TASKS)}", file=sys.stderr)
+        print(f"unknown tasks: {unknown}; choose from {list(known)}", file=sys.stderr)
         return 1
-    tasks = resolve_tasks([TASKS[t] for t in args.tasks], args.context_pressure, args.position)
+    # A normal-length run under json/ is what promote.py reads for the leaderboard,
+    # and the long-context tasks are not part of that score.
+    long_named = [t for t in args.tasks if t in LONG_TASKS]
+    if long_named and args.context_pressure == "normal":
+        print(f"long-context tasks {long_named} need --context-pressure medium, high or max",
+              file=sys.stderr)
+        return 1
+    tasks = resolve_tasks([known[t] for t in args.tasks], args.context_pressure, args.position)
     # Fail before creating a run dir, not after filling it with zeros. Before
     # require_ctx too, so a down router reports itself instead of a served_ctx error.
     preflight(list(args.models))

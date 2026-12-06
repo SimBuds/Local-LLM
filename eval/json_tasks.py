@@ -550,6 +550,55 @@ def ledger_match_task(records: int, distractors: int) -> JsonTask:
     )
 
 
+
+_QUEUES = ["billing", "returns", "shipping", "intake", "audit", "payroll", "claims",
+           "archive", "export", "refund"]
+
+
+def latest_wins_task(items: int, updates: int) -> JsonTask:
+    """`items` queues whose retry limit is restated `updates` times each.
+
+    Every notice gives a queue's limit, and a later notice for the same queue
+    replaces it. The model is asked for the limit in force at the end, so for
+    each queue it must find the last of several notices spread far apart. The
+    notices carry no number or date: only their order in the document says
+    which is last. The earlier values are the wrong answers on offer.
+    """
+    if items < 1 or updates < 2:
+        raise ValueError("latest_wins needs at least 1 item and 2 updates")
+    if items > len(_QUEUES):
+        raise ValueError(f"latest_wins has {len(_QUEUES)} queue names, {items} asked for")
+    rng = random.Random(f"latest_wins:{items}:{updates}")
+    queues = rng.sample(_QUEUES, items)
+    values = {q: rng.sample(range(2, 60), updates) for q in queues}
+    order = [q for q in queues for _ in range(updates)]
+    rng.shuffle(order)  # queues interleave, each queue's own notices stay in sequence
+    seen = dict.fromkeys(queues, 0)
+    notices: list[str] = []
+    for q in order:
+        notices.append(f"QUEUE NOTICE: The retry limit for the {q} queue is now {values[q][seen[q]]}.")
+        seen[q] += 1
+    return JsonTask(
+        key=f"latest_wins_{items}x{updates}",
+        instruction=(
+            "The document below has queue notices scattered among other text. Each "
+            "notice sets the retry limit for one queue, and a later notice for the "
+            "same queue replaces every earlier one. Report the retry limit in force "
+            "at the end of the document for each queue named in the schema, as an "
+            "integer."
+        ),
+        needles=notices,
+        base_words=3000,
+        schema={"type": "object",
+                "properties": {f"{q}_queue": {"type": "integer"} for q in queues},
+                "required": [f"{q}_queue" for q in queues]},
+        checks=[(f"{q}_queue={values[q][-1]}",
+                 lambda p, q=q: isinstance(p, dict) and type(p.get(f"{q}_queue")) is int
+                 and p[f"{q}_queue"] == values[q][-1])
+                for q in queues],
+    )
+
+
 TASKS: dict[str, JsonTask] = {
     t.key: t for t in (
         JD_EXTRACT, NEEDLE_RECALL, DECLINE_GUARD,
@@ -558,5 +607,18 @@ TASKS: dict[str, JsonTask] = {
         # sweep*). chain 2x3 and 3x3 split the models at normal length. The
         # ledger reads 100% at normal length and splits them at high pressure.
         chain_trace_task(2, 3), chain_trace_task(3, 3), ledger_match_task(12, 24),
+    )
+}
+
+# The long-context group (2026-12-05). It runs only when named and only at more
+# than normal document length, so the ten default tasks and the leaderboard's
+# JSON row do not move. `quality` runs it at max pressure beside the three
+# multi-hop tasks above: an easier and a wider size of each kind, so that models
+# land between 0% and 100% on enough tasks to compare them.
+LONG_TASKS: dict[str, JsonTask] = {
+    t.key: t for t in (
+        chain_trace_task(1, 6), chain_trace_task(2, 6),
+        ledger_match_task(6, 12), ledger_match_task(20, 40),
+        latest_wins_task(3, 3), latest_wins_task(6, 4),
     )
 }

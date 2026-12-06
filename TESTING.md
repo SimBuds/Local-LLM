@@ -103,7 +103,7 @@ All runners write to `eval/runs/<UTC>/`.
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the six rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
-| `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
+| `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks. Six more long-context tasks run only when named, above normal pressure | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
 | `run-tools.py` | Tool calling: right tool, right arguments, no call when none fits, and what the model does with the result it gets back | no | 3 per task |
 | `run-agent.py` | Multi-step tasks: 8 with a real shell scored by hidden tests, and 6 on a simulated order desk scored by its final records. The model must end the loop itself | yes, shell commands | 2 per task | Medium for the fourteen task shapes. Each task's hidden tests are checked against two correct solutions and one cheat. Two attempts per task is a gate, not a measurement |
 | `run-pi.py` | The same 8 shell tasks, worked by the Pi coding agent in its VM guest and scored by the same hidden tests. Pi must end the run itself. Not on the leaderboard | yes, in the guest only | 2 per task | A harness check, not a model ranking: Pi brings its own prompt and four tools, leaves thinking at the template default, and has prompt caching on |
@@ -669,6 +669,55 @@ reply was valid JSON that matched its schema, so every miss is a wrong fact.
 
 The step adds about 18 minutes to a `quality` pass.
 
+### Long context: nine tasks, with a restated-value task (2026-12-05)
+
+Three tasks could not rank the models, so the step now runs nine. The six new
+ones are a group of their own, `LONG_TASKS`, outside the default ten: they run
+only when named, and `run-json.py` refuses them at normal length, because a
+normal-length run under `json/` is the leaderboard's JSON row.
+
+- `chain_trace_1x6` and `chain_trace_2x6`: six chains, one and two hops.
+- `ledger_match_6x12` and `ledger_match_20x40`: a smaller and a larger ledger.
+- `latest_wins_3x3` and `latest_wins_6x4`: new. Each queue's retry limit is
+  restated several times, far apart, and only the last notice counts. The
+  notices carry no date or number, so only their order in the document says
+  which is last.
+
+Scratch run of the six new tasks at `max`, four models, one attempt, session
+in use, 38.7 minutes. Every reply was valid JSON that matched its schema.
+
+| Model | Tasks right | Facts right | chain 1x6 | chain 2x6 | ledger 6x12 | ledger 20x40 | latest 3x3 | latest 6x4 | Avg s |
+|---|---:|---:|---|---|---|---|---|---|---:|
+| `qwen4` | 5/6 | 24/25 | 6/6 | 6/6 | 2/2 | 1/2 | 3/3 | 6/6 | 109.8 |
+| `qwen` | 4/6 | 23/25 | 6/6 | 5/6 | 2/2 | 1/2 | 3/3 | 6/6 | 122.1 |
+| `lite` | 3/6 | 18/25 | 6/6 | 1/6 | 1/2 | 1/2 | 3/3 | 6/6 | 49.4 |
+| `gemma` | 1/6 | 13/25 | 6/6 | 0/6 | 0/2 | 1/2 | 2/3 | 4/6 | 97.4 |
+
+All nine tasks, adding the three from the section above. Two runs on the same
+day and build, so this is a tally, not one pass:
+
+| Model | Tasks right | Facts right |
+|---|---:|---:|
+| `qwen4` | 7/9 | 31/33 |
+| `qwen` | 5/9 | 28/33 |
+| `lite` | 3/9 | 22/33 |
+| `gemma` | 1/9 | 16/33 |
+
+- **`qwen4` leads `qwen` on two tasks and trails on none** (`chain_trace_2x6`
+  and `ledger_match_12x24`). Two differing tasks is still a count, not a
+  verdict, but it is the first area where the two are not level.
+- **`gemma` is last by a wide margin,** behind `lite`. It is the only model
+  that missed a restated value, and it got no two-hop or three-hop chain
+  fully right.
+- **`latest_wins` is too easy for the Qwens and `lite`** at these sizes. It
+  separates only `gemma`.
+- **`ledger_match_20x40` beat every model,** each on one of its two checks.
+- **`chain_trace_1x6` was right for every model,** so one hop at this length
+  is not the hard part. The second hop is.
+
+The long-context step is now about 56 minutes for four models, and a `quality`
+pass about 3 hours.
+
 Confidence by signal:
 
 | Signal | Confidence | How to use it |
@@ -704,7 +753,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | About 2 hours 20 minutes with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 18 min of long context (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: the three multi-hop JSON tasks at `max` pressure, 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. It grows as the long agent suite lands |
+| `quality` | When two models tie on `standard` | About 3 hours with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 56 min of long context (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. It grows as the long agent suite lands |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

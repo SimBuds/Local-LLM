@@ -128,13 +128,14 @@ class QualityProfileTests(unittest.TestCase):
 
     def test_quality_ends_with_the_multi_hop_json_tasks_at_max_pressure(self):
         sys.path.insert(0, str(EVAL))
-        from json_tasks import TASKS as JSON_TASKS
-        names = ["chain_trace_2x3", "chain_trace_3x3", "ledger_match_12x24"]
+        from json_tasks import LONG_TASKS, TASKS as JSON_TASKS
+        names = ["chain_trace_2x3", "chain_trace_3x3", "ledger_match_12x24", *LONG_TASKS]
+        self.assertEqual(len(names), 9)
         # One attempt: the JSON suite runs at temperature 0, so repeats barely differ.
         self.assertEqual(self.lines("quality")[3:],
                          [f"{EVAL / 'run-json.py'} --models lite qwen --tasks {' '.join(names)} "
                           "--attempts 1 --context-pressure max --timeout 600"])
-        for name in names:
+        for name in names[:3]:
             self.assertIn(name, JSON_TASKS)
         for name in ("smoke", "standard"):
             for step in profile.PROFILES[name]:
