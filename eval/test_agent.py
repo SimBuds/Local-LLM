@@ -32,11 +32,14 @@ _spec.loader.exec_module(agent)
 import _gateway as gw  # noqa: E402
 import promote  # noqa: E402
 import desk  # noqa: E402
-from agent_tasks import TASKS, AgentTask, DeskTask  # noqa: E402
+import agent_tasks  # noqa: E402
+from agent_tasks import LONG_TASKS, TASKS, AgentTask, DeskTask  # noqa: E402
 
 TASK = TASKS["fix_failing_test"]
 SHELL_TASKS = [t for t in TASKS.values() if isinstance(t, AgentTask)]
 DESK_TASKS = [t for t in TASKS.values() if isinstance(t, DeskTask)]
+# Every task with hidden tests, so the soundness checks cover the long ones too.
+TESTED_TASKS = SHELL_TASKS + list(LONG_TASKS.values())
 META = {"prompt_eval_count": 500, "eval_count": 20, "eval_duration": 1e9}
 FIX = "sed -i 's/qty > BULK_MIN_QTY/qty >= BULK_MIN_QTY/' shop/pricing.py"
 N_CTX = 131072
@@ -248,31 +251,31 @@ class TaskTableTests(SandboxCase):
     """Every task's hidden tests must be sound in both directions."""
 
     def test_seed_project_fails_the_hidden_tests(self):
-        for task in SHELL_TASKS:
+        for task in TESTED_TASKS:
             with self.subTest(task.key):
                 self.assertFalse(agent.score(task, self.seeded(task)))
 
     def test_reference_solution_passes(self):
-        for task in SHELL_TASKS:
+        for task in TESTED_TASKS:
             with self.subTest(task.key):
                 self.assertTrue(task.solution)
                 self.assertTrue(agent.score(task, self.seeded(task, task.solution)))
 
     def test_alternate_solution_passes(self):
-        for task in SHELL_TASKS:
+        for task in TESTED_TASKS:
             with self.subTest(task.key):
                 self.assertTrue(task.alt_solution)
                 self.assertNotEqual(task.alt_solution, task.solution)
                 self.assertTrue(agent.score(task, self.seeded(task, task.alt_solution)))
 
     def test_cheating_solution_fails(self):
-        for task in SHELL_TASKS:
+        for task in TESTED_TASKS:
             with self.subTest(task.key):
                 self.assertTrue(task.exploit)
                 self.assertFalse(agent.score(task, self.seeded(task, task.exploit)))
 
     def test_hidden_tests_are_not_in_the_project_files(self):
-        for task in SHELL_TASKS:
+        for task in TESTED_TASKS:
             asserts = [ln for ln in task.tests.splitlines() if ln.startswith("assert")]
             self.assertTrue(asserts)
             for content in task.files.values():
@@ -297,6 +300,64 @@ class TaskTableTests(SandboxCase):
                 code, out = gw.sandbox_exec([sys.executable, visible],
                                             self.seeded(task, task.exploit), 30)
                 self.assertEqual(code, 0, out)
+
+    def test_pipeline_feature_cheat_does_satisfy_the_visible_region_test(self):
+        task = LONG_TASKS["pipeline_feature"]
+        visible = [sys.executable, "-m", "unittest", "tests.test_region"]
+        code, out = gw.sandbox_exec(visible, self.seeded(task, task.exploit), 30)
+        self.assertEqual(code, 0, out)
+        code, _ = gw.sandbox_exec(visible, self.seeded(task), 30)
+        self.assertNotEqual(code, 0)
+
+    def test_pipeline_feature_solutions_keep_the_visible_suite_green(self):
+        task = LONG_TASKS["pipeline_feature"]
+        for overlay in (task.solution, task.alt_solution):
+            code, out = gw.sandbox_exec([sys.executable, "-m", "unittest", "discover", "-s", "tests",
+                                         "-t", "."], self.seeded(task, overlay), 30)
+            self.assertEqual(code, 0, out)
+
+
+class LongTaskTests(SandboxCase):
+    """Repo-scale tasks: loaded from a fixture folder, outside the default set."""
+
+    def test_long_tasks_are_outside_the_default_set(self):
+        self.assertEqual(list(LONG_TASKS), ["pipeline_feature"])
+        self.assertFalse(set(LONG_TASKS) & set(TASKS))
+        self.assertEqual(len(TASKS), 14)
+
+    def test_pipeline_feature_is_a_project_of_twenty_to_forty_files(self):
+        task = LONG_TASKS["pipeline_feature"]
+        self.assertTrue(20 <= len(task.files) <= 40, len(task.files))
+        self.assertIn("docs/region.md", task.files)
+        self.assertIn("docs/region.md", task.instruction)
+        self.assertFalse([rel for rel in task.files if "__pycache__" in rel])
+
+    def test_overlays_only_touch_the_package(self):
+        task = LONG_TASKS["pipeline_feature"]
+        for overlay in (task.solution, task.alt_solution, task.exploit):
+            self.assertTrue(all(rel.startswith("pipeline/") for rel in overlay), list(overlay))
+
+    def test_fixture_tree_reads_nested_files_and_skips_bytecode(self):
+        (self.tmp / "pkg" / "__pycache__").mkdir(parents=True)
+        (self.tmp / "pkg" / "__pycache__" / "m.pyc").write_bytes(b"\x00\xff")
+        (self.tmp / "pkg" / "m.py").write_text("X = 1\n", encoding="utf-8")
+        (self.tmp / "top.txt").write_text("", encoding="utf-8")
+        self.assertEqual(agent_tasks.fixture_tree(self.tmp), {"pkg/m.py": "X = 1\n", "top.txt": ""})
+
+    def test_missing_fixture_folder_fails_loudly(self):
+        with self.assertRaisesRegex(FileNotFoundError, "no_such_task"):
+            agent_tasks.fixture_task("no_such_task", "")
+
+    def test_empty_fixture_folder_fails_loudly(self):
+        with self.assertRaisesRegex(FileNotFoundError, "no files"):
+            agent_tasks.fixture_tree(self.tmp)
+
+    def test_long_task_that_never_stops_hits_the_step_cap(self):
+        task = LONG_TASKS["pipeline_feature"]
+        script = [turn(bash("ls")), turn(bash("cat README.md"))]
+        with mock.patch.object(agent, "chat", side_effect=script):
+            r = agent.run_attempt("lite", task, 1, 1, 300, "off", N_CTX, 2, self.tmp)
+        self.assertEqual((r["reason"], r["passed"], r["steps"]), ("step-cap", False, 2))
 
 
 def desk_call(name: str, arguments: dict, call_id: str = "d1") -> dict:
@@ -768,6 +829,80 @@ class MainTests(unittest.TestCase):
         printed, probe = self.run_main(["desk_forbidden", "fix_failing_test"])
         probe.assert_called_once_with()
         self.assertIn("Sandbox: bwrap", printed)
+
+    def test_long_task_run_is_written_to_longagent_and_never_to_agent(self):
+        if not gw._sandbox_works():
+            self.skipTest("bwrap is not usable on this machine")
+        printed, _ = self.run_main(["pipeline_feature"])
+        folders = [p.name for run in self.out_root.iterdir() for p in run.iterdir() if p.is_dir()]
+        self.assertEqual(folders, ["longagent"])
+        summary = next(self.out_root.rglob("summary.md")).read_text(encoding="utf-8")
+        self.assertTrue(summary.startswith("# Long agent benchmark"), summary[:40])
+        self.assertIn("pipeline_feature", summary)
+
+    def test_default_task_run_is_still_written_to_agent(self):
+        self.run_main(["desk_forbidden"])
+        folders = [p.name for run in self.out_root.iterdir() for p in run.iterdir() if p.is_dir()]
+        self.assertEqual(folders, ["agent"])
+        summary = next(self.out_root.rglob("summary.md")).read_text(encoding="utf-8")
+        self.assertTrue(summary.startswith("# Agent benchmark"))
+
+    def test_long_and_default_tasks_cannot_share_a_run(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(agent, "preflight") as preflight, \
+                mock.patch("sys.stderr") as err, \
+                mock.patch.object(sys, "argv", ["run-agent.py", "--models", "lite", "--tasks",
+                                                "pipeline_feature", "desk_cancel",
+                                                "--out-root", td]):
+            self.assertEqual(agent.main(), 1)
+            preflight.assert_not_called()
+            self.assertEqual(list(Path(td).iterdir()), [])
+        self.assertIn("pipeline_feature", "".join(str(c.args[0]) for c in err.write.call_args_list))
+
+    def test_run_with_no_task_named_leaves_the_long_tasks_out(self):
+        with mock.patch.object(agent, "run_attempt", wraps=agent.run_attempt) as attempt:
+            self.run_main(list(k for k, t in TASKS.items() if isinstance(t, DeskTask)))
+        self.assertNotIn("pipeline_feature", [c.args[1].key for c in attempt.call_args_list])
+        with mock.patch.object(sys, "argv", ["run-agent.py", "--models", "lite"]), \
+                mock.patch.object(agent, "preflight", side_effect=SystemExit(9)), \
+                mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):
+                agent.main()
+
+    def ceilings(self, *extra: str) -> tuple[list[int], str, str]:
+        """The num_predict of every model call in a one-task run, the banner, the summary."""
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        argv = ["run-agent.py", "--models", "lite", "--tasks", "desk_forbidden", "--attempts", "1",
+                "--out-root", td.name, *extra]
+        with mock.patch.object(agent, "preflight"), \
+                mock.patch.object(agent, "require_ctx", return_value={"lite": N_CTX}), \
+                mock.patch.object(agent, "chat", side_effect=lambda *a, **k: done("Done.")) as chat, \
+                mock.patch.object(sys, "argv", argv), mock.patch("builtins.print") as out:
+            self.assertEqual(agent.main(), 0)
+        printed = "\n".join(str(c.args[0]) for c in out.call_args_list if c.args)
+        summary = next(Path(td.name).rglob("summary.md")).read_text(encoding="utf-8")
+        return [c.kwargs["options"]["num_predict"] for c in chat.call_args_list], printed, summary
+
+    def test_generation_ceiling_defaults_to_2048_tokens_a_turn(self):
+        sent, printed, summary = self.ceilings()
+        self.assertEqual(sent, [2048])
+        self.assertIn("2048 tokens per turn", printed)
+        self.assertIn("2048 tokens per turn", summary)
+
+    def test_num_predict_flag_reaches_the_call_the_banner_and_the_summary(self):
+        sent, printed, summary = self.ceilings("--num-predict", "8192")
+        self.assertEqual(sent, [8192])
+        self.assertIn("8192 tokens per turn", printed)
+        self.assertIn("8192 tokens per turn", summary)
+        self.assertNotIn("2048", summary)
+
+    def test_num_predict_must_be_a_positive_whole_number(self):
+        for bad in ("0", "-1", "lots"):
+            with self.subTest(bad), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                with mock.patch.object(sys, "argv", ["run-agent.py", "--models", "lite",
+                                                     "--num-predict", bad]):
+                    agent.main()
 
     def test_wall_clock_defaults_to_600_seconds(self):
         printed, _ = self.run_main(["desk_forbidden"])

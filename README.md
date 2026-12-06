@@ -819,8 +819,10 @@ suites, learn and tutor, and `deep` for a several-hour confidence run.
 `quality` holds the suites built to separate models that tie on `standard`:
 grounded writing (four section briefs and four fact checks, written
 to `writing/`), six rule-heavy coding tasks run with thinking off and on
-(written to `reasoning/`), then nine long-context JSON tasks in a document of
-about 109,000 tokens. A pass takes about three hours.
+(written to `reasoning/`), nine long-context JSON tasks in a document of
+about 109,000 tokens, then one repo-scale agent task (a feature carried through
+a 32-file project, written to `longagent/`). A pass takes about four and a half
+hours.
 [`TESTING.md`](TESTING.md) says when to use each.
 
 ```bash

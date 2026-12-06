@@ -105,7 +105,7 @@ All runners write to `eval/runs/<UTC>/`.
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks. Six more long-context tasks run only when named, above normal pressure | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
 | `run-tools.py` | Tool calling: right tool, right arguments, no call when none fits, and what the model does with the result it gets back | no | 3 per task |
-| `run-agent.py` | Multi-step tasks: 8 with a real shell scored by hidden tests, and 6 on a simulated order desk scored by its final records. The model must end the loop itself | yes, shell commands | 2 per task | Medium for the fourteen task shapes. Each task's hidden tests are checked against two correct solutions and one cheat. Two attempts per task is a gate, not a measurement |
+| `run-agent.py` | Multi-step tasks: 8 with a real shell scored by hidden tests, and 6 on a simulated order desk scored by its final records. The model must end the loop itself. One repo-scale task, `pipeline_feature`, sits outside the default set and is written to `longagent/` | yes, shell commands | 2 per task | Medium for the fourteen task shapes. Each task's hidden tests are checked against two correct solutions and one cheat. Two attempts per task is a gate, not a measurement |
 | `run-pi.py` | The same 8 shell tasks, worked by the Pi coding agent in its VM guest and scored by the same hidden tests. Pi must end the run itself. Not on the leaderboard | yes, in the guest only | 2 per task | A harness check, not a model ranking: Pi brings its own prompt and four tools, leaves thinking at the template default, and has prompt caching on |
 | `run-persona.py` | Prompt-stack compliance: identity, skill-bucket honesty, `Unverified:`, output shape | no | 5 per task | Medium-high for the rule shapes encoded; regex scorers miss novel phrasings |
 
@@ -227,7 +227,7 @@ Runner-specific flags:
 | `run-json.py` | `--tasks ...`, `--num-ctx N` (minimum served context, checked before the run, default 65536), `--context-pressure normal|medium|high|max`, `--position default|early|middle|late|all`, `--thinking auto|on|off` |
 | `run-persona.py` | `--tasks ...`, `--system-mode stacked|baseline`, `--thinking auto|on|off` (defaults off) |
 | `run-tools.py` | `--tasks ...`, `--thinking auto|on|off` (defaults off) |
-| `run-agent.py` | `--tasks ...`, `--max-steps N` (model calls per attempt, default 30), `--wall-clock SECONDS` (per attempt, default 600, for every model in the run), `--thinking auto|on|off` (defaults off) |
+| `run-agent.py` | `--tasks ...`, `--max-steps N` (model calls per attempt, default 30), `--wall-clock SECONDS` (per attempt, default 600, for every model in the run), `--num-predict TOKENS` (generation ceiling per turn, default 2048), `--thinking auto|on|off` (defaults off). A task in `LONG_TASKS` must be named, cannot share a run with the default tasks, and is written to `longagent/` |
 | `run-pi.py` | `--tasks ...` (shell tasks only), `--wall-clock SECONDS` (per attempt, default 600), `--guest`, `--ssh-port`, `--ssh-key` (the Pi VM, defaults `pi@localhost`, 22222, `~/.ssh/pi_vm_ed25519`). No `--thinking` and no `--seed`: Pi sends neither |
 
 Thinking mode can be forced with `--thinking on`, disabled with `--thinking off`,
@@ -280,7 +280,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_failure_paths.py` | every runner stops when the model it is calling crashes, records a single failed call and keeps going, leaves no empty run folder after an abort, and ends quietly on Ctrl-C |
 | `eval/test_code.py` | `coding_tasks.py`: each fresh task's and each rule-heavy task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap. `run-code.py`: a rule-heavy run goes to `reasoning/` and states its thinking mode, and the two groups cannot share a run |
 | `eval/test_tools.py` | the `run-tools.py` scorer: expected calls, argument normalization, the no-call tasks, answer checks, tool-error wording and the second round |
-| `eval/test_agent.py` | `run-agent.py` and `agent_tasks.py`: the tool loop with a scripted model, real sandboxed commands and hidden tests, the desk tools and tasks, the summary, and its promotion to the leaderboard |
+| `eval/test_agent.py` | `run-agent.py` and `agent_tasks.py`: the tool loop with a scripted model, real sandboxed commands and hidden tests, the desk tools and tasks, the fixture loader and the repo-scale task, the summary, and its promotion to the leaderboard |
 | `eval/test_pi_runner.py` | `run-pi.py`, with a fake guest and a fake Pi (announced in the file): the tar round trip, the wall clock, an aborted or crashed run, a link planted in the project, the event counts and the summary. The sandbox and the hidden tests are real |
 | `eval/test_learn.py` | the learn judge's strict 0 to 4 rubric and `run-learn.py --rescore`, with the judge call patched |
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
@@ -732,6 +732,60 @@ Confidence by signal:
 | Agent task pass/fail | Medium | Real execution against hidden tests, scoped to 14 tasks. Totals moved by at most 2 of 28 between identical passes on 2026-12-04, and the same task passed and failed on `lite` across single attempts, so read one run as a gate. |
 
 
+### Long agent work: the first repo-scale task (2026-12-06)
+
+`pipeline_feature` is the first agent task loaded from a folder
+(`eval/agent_fixtures/pipeline_feature/`) instead of written inline. The project
+is a 32-file listings pipeline: two sources, a dedupe step, a checked config, a
+filter, a scorer, a text report, a JSON export and a command line, with 23
+passing tests. `docs/region.md` asks for one feature, a region carried through
+every stage, which needs changes in ten modules. A visible acceptance test
+covers the CSV source and the filter only, so a model that stops when it passes
+has built about a third of the feature. The hidden tests drive the command line
+and check every section of the document. They pass the reference solution and a
+differently written one, fail a cheat that satisfies the visible test, and fail
+each of ten single-rule mutants of the reference solution.
+
+The task sits in `LONG_TASKS`, outside the fourteen default tasks. A run of it
+is written to `<UTC>/longagent/`, and `run-agent.py` refuses to mix it with the
+default tasks, so the leaderboard's agent row cannot move.
+
+Two scratch runs, one attempt per model, 60 steps and an 1800 s wall clock,
+session in use. The first used the default ceiling of 2,048 tokens per turn:
+
+| Model | Result | Hidden tests on what it left | Steps | Bad calls | Seconds |
+|---|---|---|---:|---:|---:|
+| `qwen4` | step cap | pass | 60 | 0 | 1540 |
+| `qwen` | step cap | pass | 60 | 21 | 1365 |
+| `lite` | step cap | fail | 60 | 15 | 379 |
+| `gemma` | step cap | fail | 60 | 0 | 1583 |
+
+Nobody passed. `qwen` and `lite` sent tool calls with empty arguments, straight
+after saying they would write a full test file: a command that writes a whole
+file is longer than 2,048 tokens, the reply is cut, and the call arrives with no
+command. The model cannot see why, so it repeats the call until the cap.
+`run-agent.py` gained `--num-predict` for this (default 2048, so the default
+suite is unchanged). The second run used 8192:
+
+| Model | Result | Hidden tests on what it left | Steps | Bad calls | Seconds | Tok/s |
+|---|---|---|---:|---:|---:|---:|
+| `qwen4` | pass | pass | 27 | 0 | 755 | 36.4 |
+| `qwen` | pass | pass | 48 | 0 | 604 | 58.8 |
+| `lite` | step cap | pass | 60 | 0 | 394 | 170.1 |
+| `gemma` | step cap | fail | 60 | 0 | 954 | 33.8 |
+
+- **The ceiling was the cause.** Bad calls fell from 36 to 0, and two models
+  passed where none had.
+- **The task spreads the models.** Both Qwens finished, `qwen4` in 27 steps
+  against 48. `lite` built the feature correctly and never ended the loop.
+  `gemma` did not build it, and spent its last steps rewriting one test file.
+- **It is one attempt of one task**, so this is a first reading and not a
+  ranking. At 2,048, `qwen4` also had the feature right by about step 27 and
+  then repeated one debugging command to the cap, so a model's result on this
+  task can change between attempts.
+- **Cost:** 45 minutes for one attempt of four models. The `quality` profile
+  runs two attempts, about 90 minutes.
+
 ## Benchmark Profiles
 
 `./eval/run-profile.py` is the standard way to run comparisons; it wraps the
@@ -753,7 +807,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
-| `quality` | When two models tie on `standard` | About 3 hours with four models (2026-12-05): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 56 min of long context (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. It grows as the long agent suite lands |
+| `quality` | When two models tie on `standard` | About 4.5 hours with four models (2026-12-06): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 56 min of long context, about 90 min of long agent work (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. Long agent work: `pipeline_feature` at 2 attempts, 60 steps, an 1800 s wall clock and 8,192 tokens per turn, written to `longagent/` |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.
@@ -1019,10 +1073,16 @@ process row (784 MiB against 174 MiB of listed desktop apps on 2026-12-04).
 | 2026-12-04 20:51 | locked | 75 | 757 / 793 / 795 | 1753 / 2433 / 2745 | 0.04 / 0.19 / 2.92 | 3228 / 3495 / 3858 |
 | 2026-12-04 21:52 | locked | 10 | 784 / 784 / 784 | 2461 / 2480 / 2482 | 0.11 / 0.15 / 0.52 | 3409 / 3410 / 3410 |
 | 2026-12-05 01:38 | in use | 10 | 646 / 647 / 652 | 6017 / 6021 / 6027 | 7.10 / 7.71 / 8.07 | 2671 / 2671 / 2671 |
+| 2026-12-06 11:57 | in use | 10 | 626 / 626 / 631 | 6424 / 6455 / 6521 | 5.29 / 5.89 / 6.83 | 1532 / 1532 / 1532 |
 
 - The first row is a 37-minute sample at 30 s (the session's scratch sampler,
   before the tool existed), taken while the second `standard` pass of the day
   ran. The second row is the tool's default sample, 10 readings 3 s apart.
+- The 2026-12-06 row was taken with Casey at the desk, after a reboot, while
+  `run-agent.py` worked the long agent task on `qwen` (a model was loaded, and
+  the runner and its sandboxed commands count as other use). It matches the
+  earlier in-use row: about 6.3 GiB of other RAM and about 630 MiB of other GPU
+  use.
 - The 2.92 % CPU peak was the kernel reclaiming memory while a model loaded
   (`kswapd0`, `kcompactd0`), not a desktop app.
 - The in-use row was taken with VS Code open and a coding agent session working

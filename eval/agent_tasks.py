@@ -16,11 +16,18 @@ test_agent.py, never by a run. They prove the hidden tests are sound:
 
 Hidden tests check behaviour only: what the code returns, never how it is written.
 Tasks use the Python standard library alone and need no network.
+
+A repo-scale task is too large to write inline. It is loaded from a folder,
+agent_fixtures/<key>/, by fixture_task(), and listed in LONG_TASKS, outside the
+default TASKS, so the default suite's scores stay comparable.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+
+FIXTURES = Path(__file__).resolve().parent / "agent_fixtures"
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,31 @@ class AgentTask:
     solution: dict[str, str]      # overlays on `files`, see the module docstring
     alt_solution: dict[str, str]
     exploit: dict[str, str]
+
+
+def fixture_tree(root: Path) -> dict[str, str]:
+    """Every file under `root` as relative path -> content, bytecode left out."""
+    files = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+             for p in sorted(root.rglob("*"))
+             if p.is_file() and "__pycache__" not in p.parts}
+    if not files:
+        raise FileNotFoundError(f"agent fixture has no files: {root}")
+    return files
+
+
+def fixture_task(key: str, why: str) -> AgentTask:
+    """The task in agent_fixtures/<key>/: project/ is the starting project, and
+    solution/, alt_solution/ and exploit/ are the overlays."""
+    base = FIXTURES / key
+    return AgentTask(
+        key=key, why=why,
+        instruction=" ".join((base / "instruction.md").read_text(encoding="utf-8").split()),
+        files=fixture_tree(base / "project"),
+        tests=(base / "hidden_tests.py").read_text(encoding="utf-8"),
+        solution=fixture_tree(base / "solution"),
+        alt_solution=fixture_tree(base / "alt_solution"),
+        exploit=fixture_tree(base / "exploit"),
+    )
 
 
 # --- fix_failing_test ---------------------------------------------------------
@@ -1407,3 +1439,19 @@ TASKS: dict[str, AgentTask | DeskTask] = {
                        DESK_CANCEL, DESK_TWO_CHANGES, DESK_FORBIDDEN, DESK_HALF_ALLOWED,
                        DESK_WHICH_LAMP, DESK_NOT_YOURS)
 }
+
+
+# --- pipeline_feature ---------------------------------------------------------
+# A 32-file listings pipeline. The feature in docs/region.md has to be carried
+# through both sources, the dedupe key, the config, the filter, the score and
+# both outputs. The visible acceptance test covers the CSV source and the filter
+# only, so stopping when it passes leaves most of the feature unbuilt.
+
+PIPELINE_FEATURE = fixture_task(
+    "pipeline_feature",
+    "Carries one feature through ten modules of a 32-file project from a written spec",
+)
+
+# Repo-scale tasks. They are not in TASKS, and run-agent.py keeps their runs in
+# their own folder, so the default suite and the leaderboard do not move.
+LONG_TASKS: dict[str, AgentTask] = {t.key: t for t in (PIPELINE_FEATURE,)}

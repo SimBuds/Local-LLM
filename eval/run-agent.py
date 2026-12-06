@@ -47,7 +47,7 @@ from _gateway import (  # noqa: E402
     tok_per_s,
 )
 import desk  # noqa: E402
-from agent_tasks import TASKS, AgentTask, DeskTask  # noqa: E402
+from agent_tasks import LONG_TASKS, TASKS, AgentTask, DeskTask  # noqa: E402
 
 DEFAULT_OUT_ROOT = REPO_ROOT / "eval" / "runs"
 PROMPT = (Path(__file__).resolve().parent / "prompts" / "agent-system.md").read_text(encoding="utf-8")
@@ -57,7 +57,7 @@ CLOSE_PTS = 0.05       # pass-rate gaps within 5 points are a tie
 WALL_S = 600           # default wall clock for one attempt's loop (--wall-clock)
 CMD_TIMEOUT = 30       # one bash command (stated in the system prompt)
 EXEC_TIMEOUT = 30      # the hidden tests
-NUM_PREDICT = 2048     # generation ceiling per turn
+NUM_PREDICT = 2048     # default generation ceiling per turn (--num-predict)
 OUTPUT_CAP = 4000      # characters of command output fed back per call
 REQUIRED_CTX = 65536   # served context a model needs for a full-length loop
 CHARS_PER_TOKEN = 3    # deliberately low, so the context guard overestimates
@@ -176,7 +176,7 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
         # truncate or reject it. The estimate errs high on purpose.
         next_prompt = (meta.get("prompt_eval_count", 0) + meta.get("eval_count", 0)
                        + fed // CHARS_PER_TOKEN)
-        if next_prompt + NUM_PREDICT > n_ctx:
+        if next_prompt + options.get("num_predict", NUM_PREDICT) > n_ctx:
             out["stop"] = "context"
             break
     out["tok_per_s"] = avg_tps(speeds)
@@ -203,11 +203,12 @@ def reason_for(stop: str, tests_ok: bool) -> str:
 
 def run_attempt(model: str, task: AgentTask | DeskTask, n: int, total: int, timeout: int,
                 thinking_mode: str, n_ctx: int, max_steps: int, out_dir: Path,
-                seed: int | None = None, wall_s: int = WALL_S) -> dict:
+                seed: int | None = None, wall_s: int = WALL_S,
+                num_predict: int = NUM_PREDICT) -> dict:
     print(f"    {task.key:22s} [{n}/{total}] ", end="", flush=True)
     name, model_think = resolve_model(model)
     think = get_effective_think(thinking_mode, model_think)
-    options = seed_opts(attempt_seed(seed, n), {"num_predict": NUM_PREDICT})
+    options = seed_opts(attempt_seed(seed, n), {"num_predict": num_predict})
 
     t0 = time.monotonic()
     if isinstance(task, DeskTask):
@@ -256,7 +257,7 @@ def run_attempt(model: str, task: AgentTask | DeskTask, n: int, total: int, time
 
 def write_summary(run_dir: Path, results: dict[str, list[dict]],
                   tasks: list[AgentTask], attempts: int, max_steps: int,
-                  wall_s: int = WALL_S) -> None:
+                  wall_s: int = WALL_S, num_predict: int = NUM_PREDICT) -> None:
     ranked = []
     for model, rs in results.items():
         npass = sum(1 for r in rs if r["passed"])
@@ -271,10 +272,12 @@ def write_summary(run_dir: Path, results: dict[str, list[dict]],
         })
     ranked.sort(key=lambda r: (-r["rate"], r["avg_steps"], -r["avg_tps"]))
 
-    L = ["# Agent benchmark", "",
+    long_run = any(t.key in LONG_TASKS for t in tasks)
+    L = ["# Long agent benchmark" if long_run else "# Agent benchmark", "",
          f"- Tasks: {len(tasks)} ({', '.join(t.key for t in tasks)})",
          f"- Attempts per task: {attempts}",
-         f"- Limits: {max_steps} steps, {wall_s}s wall clock, {CMD_TIMEOUT}s per command",
+         f"- Limits: {max_steps} steps, {wall_s}s wall clock, {CMD_TIMEOUT}s per command, "
+         f"{num_predict} tokens per turn",
          "- Score = fraction of attempts where the task's check passed and the model "
          "ended the loop itself."]
     if any(isinstance(t, AgentTask) for t in tasks):
@@ -359,7 +362,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", nargs="+", required=True, help="router model names (the preset sections)")
-    ap.add_argument("--tasks", nargs="+", default=None, help="subset of task keys (default: all)")
+    ap.add_argument("--tasks", nargs="+", default=None, help="subset of task keys (default: the fourteen default tasks). A repo-scale "
+                         f"task ({', '.join(LONG_TASKS)}) must be named, cannot share a run "
+                         "with the default tasks, and is written to longagent/")
     ap.add_argument("--attempts", type=positive_int, default=2, help="attempts per task (default 2)")
     ap.add_argument("--timeout", type=int, default=300, help="per model call timeout (s)")
     ap.add_argument("--max-steps", type=positive_int, default=30,
@@ -368,6 +373,10 @@ def main() -> int:
                     help=f"wall clock allowed per attempt (default {WALL_S}). Raise it for "
                          "a slow model, so slowness is not scored as failure. It applies "
                          "to every model in the run and is printed in the summary.")
+    ap.add_argument("--num-predict", type=positive_int, default=NUM_PREDICT, metavar="TOKENS",
+                    help=f"generation ceiling per turn (default {NUM_PREDICT}). A reply that "
+                         "reaches it is cut, and a cut tool call arrives with no command, so "
+                         "raise it for tasks where the model writes whole files.")
     ap.add_argument("--thinking", choices=["auto", "on", "off"], default="off",
                     help="Thinking mode (default off)")
     add_seed_arg(ap)
@@ -375,11 +384,17 @@ def main() -> int:
     args = ap.parse_args()
 
     keys = args.tasks or list(TASKS)
-    unknown = [k for k in keys if k not in TASKS]
+    known = {**TASKS, **LONG_TASKS}
+    unknown = [k for k in keys if k not in known]
     if unknown:
-        print(f"unknown tasks: {', '.join(unknown)}. Known: {', '.join(TASKS)}", file=sys.stderr)
+        print(f"unknown tasks: {', '.join(unknown)}. Known: {', '.join(known)}", file=sys.stderr)
         return 1
-    tasks = [TASKS[k] for k in keys]
+    long_keys = [k for k in keys if k in LONG_TASKS]
+    if long_keys and len(long_keys) != len(keys):
+        print(f"repo-scale tasks ({', '.join(long_keys)}) cannot share a run with the default "
+              "tasks: their runs are kept apart. Run them separately.", file=sys.stderr)
+        return 1
+    tasks = [known[k] for k in keys]
 
     # Fail before creating a run dir, not after filling it with zeros.
     preflight(list(args.models))
@@ -388,14 +403,15 @@ def main() -> int:
         require_sandbox()
     served = require_ctx(list(args.models), REQUIRED_CTX)
 
-    run_dir = new_run_dir(args.out_root) / "agent"
+    # A long-task run in agent/ would become the leaderboard's agent row.
+    run_dir = new_run_dir(args.out_root) / ("longagent" if long_keys else "agent")
     run_dir.mkdir(parents=True)
     total = len(tasks) * args.attempts
     print(f"Run dir: {rel_path(run_dir)}")
     print(f"Tasks:   {', '.join(keys)}  ({len(tasks)} × {args.attempts} = {total}/model)")
     print(f"Models:  {', '.join(args.models)}")
     print(f"Limits:  {args.max_steps} steps, {args.wall_clock}s wall clock, "
-          f"{CMD_TIMEOUT}s per command")
+          f"{CMD_TIMEOUT}s per command, {args.num_predict} tokens per turn")
     if needs_sandbox:
         print("Sandbox: bwrap (read-only /usr, no network, no $HOME, no host environment)")
     print()
@@ -411,7 +427,7 @@ def main() -> int:
             for n in range(1, args.attempts + 1):
                 r = run_attempt(model, task, n, args.attempts, args.timeout, args.thinking,
                                 served[model], args.max_steps, mdir, args.seed,
-                                wall_s=args.wall_clock)
+                                wall_s=args.wall_clock, num_predict=args.num_predict)
                 streak = streak + 1 if "exc" in r else 0
                 if "exc" in r:
                     after_failure(resolve_model(model)[0], r["exc"], streak)
@@ -419,7 +435,8 @@ def main() -> int:
         results[model] = rs
         print(f"  -> {sum(1 for r in rs if r['passed'])}/{len(rs)} passed\n")
 
-    write_summary(run_dir, results, tasks, args.attempts, args.max_steps, args.wall_clock)
+    write_summary(run_dir, results, tasks, args.attempts, args.max_steps, args.wall_clock,
+                  args.num_predict)
     return 0
 
 

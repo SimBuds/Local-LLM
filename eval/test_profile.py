@@ -126,13 +126,13 @@ class QualityProfileTests(unittest.TestCase):
                 self.assertFalse(set(step) & {t.name for t in RULE_TASKS}, (name, step))
         self.assertFalse({t.name for t in RULE_TASKS} & {t.name for t in TASKS})
 
-    def test_quality_ends_with_the_multi_hop_json_tasks_at_max_pressure(self):
+    def test_quality_runs_the_multi_hop_json_tasks_at_max_pressure(self):
         sys.path.insert(0, str(EVAL))
         from json_tasks import LONG_TASKS, TASKS as JSON_TASKS
         names = ["chain_trace_2x3", "chain_trace_3x3", "ledger_match_12x24", *LONG_TASKS]
         self.assertEqual(len(names), 9)
         # One attempt: the JSON suite runs at temperature 0, so repeats barely differ.
-        self.assertEqual(self.lines("quality")[3:],
+        self.assertEqual(self.lines("quality")[3:4],
                          [f"{EVAL / 'run-json.py'} --models lite qwen --tasks {' '.join(names)} "
                           "--attempts 1 --context-pressure max --timeout 600"])
         for name in names[:3]:
@@ -140,6 +140,17 @@ class QualityProfileTests(unittest.TestCase):
         for name in ("smoke", "standard"):
             for step in profile.PROFILES[name]:
                 self.assertNotIn("max", step, (name, step))
+
+    def test_quality_ends_with_the_long_agent_tasks_at_raised_limits(self):
+        sys.path.insert(0, str(EVAL))
+        from agent_tasks import LONG_TASKS, TASKS as AGENT_TASKS
+        self.assertEqual(self.lines("quality")[4:],
+                         [f"{EVAL / 'run-agent.py'} --models lite qwen --tasks {' '.join(LONG_TASKS)} "
+                          "--attempts 2 --max-steps 60 --wall-clock 1800 --num-predict 8192"])
+        self.assertFalse(set(LONG_TASKS) & set(AGENT_TASKS))
+        for name in ("smoke", "standard", "deep"):
+            for step in profile.PROFILES[name]:
+                self.assertFalse(set(step) & set(LONG_TASKS), (name, step))
 
     def test_quality_passes_out_root_through(self):
         with tempfile.TemporaryDirectory() as d:

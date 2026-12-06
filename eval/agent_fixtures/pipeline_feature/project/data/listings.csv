@@ -1,0 +1,7 @@
+ref,role,employer,pay,date,tags,region
+L-101,Data Engineer,Northwind Freight,95k,2026-03-01,python;sql,North
+L-102,Data Engineer,Northwind Freight,"92,000",2026-02-20,python,North
+L-103,Support Analyst,Tallis Health,64000,01/03/2026,sql;oncall,south
+L-104,Platform Lead,Orrin Labs,130000,2026-03-05,python,
+L-105,Report Writer,Brackwater,71000,2026-03-02,sql,West
+L-106,Junior Analyst,Tallis Health,48000,2026-03-03,sql,south

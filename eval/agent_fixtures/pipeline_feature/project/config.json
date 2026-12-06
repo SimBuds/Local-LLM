@@ -1,0 +1,8 @@
+{
+  "min_salary": 60000,
+  "exclude_companies": ["Brackwater"],
+  "required_tags": [],
+  "tag_weights": {"python": 20, "sql": 10, "oncall": -15},
+  "fresh_days": 14,
+  "fresh_bonus": 10
+}

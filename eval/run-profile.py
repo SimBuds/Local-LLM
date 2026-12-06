@@ -11,7 +11,8 @@ Profiles:
   judged    the two judge-scored suites, learn and tutor, at one judge repeat
   quality   suites built to separate models that tie on `standard`: grounded
             writing (<UTC>/writing/), rule-heavy coding with thinking off and on
-            (<UTC>/reasoning/), and nine long-context JSON tasks at max pressure
+            (<UTC>/reasoning/), nine long-context JSON tasks at max pressure, and
+            a repo-scale agent task (<UTC>/longagent/)
   deep      several-hour confidence run: full attempts everywhere, the judged
             suites at three repeats, plus medium and high context-pressure sweeps
 
@@ -64,8 +65,8 @@ PROFILES: dict[str, list[list[str]]] = {
         ["run-json.py"],
         ["run-tools.py", "--attempts", "3"],
     ],
-    # Suites built to separate models that tie on `standard`. One suite so far;
-    # later phases add reasoning, long-context and long agent work.
+    # Suites built to separate models that tie on `standard`: grounded writing,
+    # reasoning, long context and long agent work.
     "quality": [
         ["run-content.py", "--tasks", "seo_section", "section_clinic", "section_roaster",
          "section_solar", "check_cycle", "check_clinic", "check_roaster", "check_solar",
@@ -87,6 +88,11 @@ PROFILES: dict[str, list[list[str]]] = {
          "chain_trace_1x6", "chain_trace_2x6", "ledger_match_6x12", "ledger_match_20x40",
          "latest_wins_3x3", "latest_wins_6x4",
          "--attempts", "1", "--context-pressure", "max", "--timeout", "600"],
+        # Long agent work: a feature carried through a 32-file project. It needs
+        # more steps and time than the default 30 and 600 s, and a higher token
+        # ceiling: at the default 2,048 a command that writes a whole file is cut.
+        ["run-agent.py", "--tasks", "pipeline_feature", "--attempts", "2",
+         "--max-steps", "60", "--wall-clock", "1800", "--num-predict", "8192"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

@@ -1,0 +1,4 @@
+{"job": {"ref": "F-201", "role": "Data Engineer", "employer": "Northwind Freight", "tags": ["Python", "SQL"]}, "pay": {"annual": 97000}, "meta": {"posted": "2026-03-04", "region": "East"}}
+{"job": {"ref": "F-202", "role": "Analytics Engineer", "employer": "Cobalt Row", "tags": ["sql"]}, "pay": {"annual": 88000}, "meta": {"posted": "2026-02-11", "region": " north "}}
+
+{"job": {"ref": "F-203", "role": "Site Reliability Engineer", "employer": "Orrin Labs", "tags": ["python", "oncall"]}, "pay": {"annual": 121000}, "meta": {"posted": "2026-03-06"}}
