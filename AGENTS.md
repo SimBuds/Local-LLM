@@ -1176,6 +1176,14 @@ repos, and one ended in a colon with no template after it.)
   free at the worst peak. On the GPU the projector took about 1.3 GB of VRAM,
   which 40 does not have. Moving it to the GPU needs Casey's approval, a refit
   and a new spike test. Details in `TESTING.md`, *Image input*. (2026-12-07)
+  `qwen4` moved to the UD-IQ4_XS file on 2026-12-07 by Casey's decision, to
+  give RAM back, and every `qwen4` value above is for the UD-Q4_K_M file it
+  replaced. The fitter chose 38 and Casey pinned it. 38 passed the spike test
+  5 of 5 with 493 MiB free at the worst peak, the thinnest margin of any pinned
+  split. 39 kept 909 MiB and 40 kept 1301 MiB at the same speed, so those are
+  the values to move to if it ever runs out of memory. It holds about 18.2 GiB
+  of RAM and leaves about 5.7 GB available. Details in `TESTING.md`, *qwen4
+  moved to the UD-IQ4_XS file*. (2026-12-07)
 - **Locked: `load-mode = none` and `ubatch-size = 1024` in `server.ini`, with
   `lite` held at `ubatch-size = 512` in `build-lite`.** Measured on build 11022:
   prompt ingest 2.4× and 2.7× for gemma and qwen, with generation unchanged and

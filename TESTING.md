@@ -1610,6 +1610,46 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### qwen4 moved to the UD-IQ4_XS file (2026-12-07)
+
+Casey moved `qwen4` from unsloth's UD-Q4_K_M to UD-IQ4_XS to give RAM back.
+The first file shrinks from 23.66 GB to 20.52 GB. The second file, the n-gram
+table, is the same bytes in both quants (sha256 `419b9385…`), so it was hard
+linked and not downloaded again. Build 12992, 131072 context, MTP on, the
+vision projector on the CPU.
+
+- **What Unsloth reports for the trade.** Mean KLD 0.0532 against 0.0387 for
+  UD-Q4_K_M, top-1 agreement 91.8 % against 93.2 %, and accuracy within noise
+  (their page, read 2026-12-07). These are their numbers and are not checked
+  here.
+- **The file carries the 2026-12-07 MTP layer.** Unsloth re-uploaded the first
+  file of every quant that day. The UD-Q4_K_M file staged on 2026-12-04
+  (`e726deb2…`) was the release before it.
+- **Refit.** `./add-model --refit qwen4` chose `n-cpu-moe = 38` with 1142 MiB
+  held by other processes. Fit line: 42 layers (38 overflowing), 6428 MiB
+  used, 2097 MiB free.
+- **Spike test,** `./eval/spike-test.py qwen4`, 5 cycles each at about 3.0 GB
+  of other GPU use. All three splits passed 5 of 5 with no out-of-memory line.
+
+| Split | Peak | VRAM free at worst peak | Load | Generation |
+|---:|---:|---:|---:|---:|
+| 38 (fitter, pinned) | 9744 to 9747 MiB | 493 MiB | 12.6 to 16.2 s | 34.6 to 40.0 tok/s |
+| 39 | 9331 MiB | 909 MiB | 13.7 to 15.9 s | 31.4 to 40.1 tok/s |
+| 40 | 8921 to 8939 MiB | 1301 MiB | 14.0 to 16.0 s | 27.6 to 40.5 tok/s |
+
+- **Speed does not separate the splits.** The ranges overlap, and each low
+  value is one cycle. Casey pinned 38, the fitter's value. It keeps the
+  thinnest margin of any pinned split, so 39 and 40 are the measured fallbacks.
+- **RAM.** Loaded at split 38 on a scratch router, the model process held
+  18655 MiB resident with 0 swapped, and the box had about 5.7 GB available
+  (24.4 GB before the load). The UD-Q4_K_M file held 20356 MiB and left
+  2996 MiB. The card showed 7818 MiB used in total while loaded.
+- **Requests.** One text request answered, and one image request (a 4-band
+  test image) was described correctly in 3.4 s with the projector on the CPU.
+  MTP drafting ran: 14 of 30 draft tokens accepted on the image answer.
+- **Not re-measured.** Every `qwen4` score in this file before this section,
+  and the README leaderboard, is for the UD-Q4_K_M file.
+
 ### Image input, `qwen4` with the projector on the GPU (2026-12-07)
 
 `qwen4` at its pinned split 40 with MTP on, with and without its projector
