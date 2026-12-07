@@ -1454,6 +1454,57 @@ at once, which it has. No further work on the cause is planned.
 The notes below are retained for decision history. Prefer the current snapshot
 above when choosing a model today.
 
+### Image input, first measurement (2026-12-06)
+
+`gemma` with its vision projector (`mmproj-google_gemma-4-26B-A4B-it-f16.gguf`,
+1.19 GB, from the same bartowski repo), on a second router on port 8081, build
+12992, split 26 as pinned. Two generated test images of four coloured bands, one
+request each, thinking off. About 1.1 GB of the card was held by other processes.
+
+| Load | VRAM after load, MiB | VRAM after the large image, MiB | 256x256 image | 1600x1200 image |
+|---|---:|---:|---|---|
+| `gemma`, no projector | 5878 | 5900 | HTTP 500 | HTTP 500 |
+| projector on the GPU | 7168 | 7632 | 111 prompt tokens, 0.6 s | 855 prompt tokens, 1.2 s |
+| projector on the CPU (`no-mmproj-offload = true`) | 5878 | 5914 | 111 prompt tokens, 1.5 s | 855 prompt tokens, 17.5 s |
+
+- **Both projector loads named the four colours in order,** for both sizes.
+- **A per-model `mmproj =` line wins over `no-mmproj = true` in `[*]`.** The
+  router started the model with `--no-mmproj-auto --mmproj FILE`, so the shared
+  line can stay and a vision preset only adds its own line.
+- **On the GPU the projector costs about 1.3 GB at load and about 1.7 GB at
+  peak.** The card had 1189 MiB free after the large image. Plain `gemma` keeps
+  about 1.3 GB free in the spike test, so split 26 cannot hold the projector
+  under a 3 GB spike. That is read from these numbers, not spike-tested.
+- **On the CPU the projector costs no VRAM and a large image takes about 17 s
+  to encode,** against about 1 s on the GPU.
+- **An image costs prompt tokens by size:** 111 for the small request and 855
+  for the large one, question included.
+- **A text-only model refuses an image loudly:** HTTP 500, `image input is not
+  supported - hint: if this is unexpected, you may need to provide the mmproj`.
+- **Text speed was 36 to 40 tok/s across the three loads** on one 111-token
+  reply each, which is inside one-request noise.
+- **RAM, read on 2026-12-07 from the model process:** plain `gemma` holds
+  14,098 MiB resident, 13,540 of it shared memory. With the projector on the CPU
+  it holds 15,245 MiB after load and 16,048 MiB after one large image, about
+  1.9 GB more. With the projector on the GPU it holds 14,098 MiB after load and
+  14,531 MiB after the image, about 0.4 GB more. In that run the CPU encode of
+  the large image took 20.6 s and the GPU encode 1.5 s.
+
+**The measurement took the workstation down.** At 22:56 EST a client request
+loaded `qwen4` on the live service (about 20 GB of shared memory) while the
+second router was loading `gemma` (about 14 GB). The box has 32 GB. The kernel
+log shows 27 GB of shared memory and no free pages at 22:59, and the machine was
+rebooted at 23:02. An earlier load in the same session ended the editor session
+the same way. Every load before those two ran while the live service held no
+model. The live service is called by the Hermes bot at any time, so a second
+router that loads a large model can collide with it.
+
+The RAM reading on 2026-12-07 ran with a guard. The probe refused to start
+unless every live model was unloaded or sleeping, and a watchdog polled the live
+router and `MemAvailable` every 0.3 s, ready to kill the second router if the
+live service began a load or less than 5 GB was available. It did not fire, and
+`MemAvailable` stayed above 9 GB. The bot's VM was not running at the time.
+
 ### Qwen4 first load (2026-12-04)
 
 Qwen4-35B-A3B was loaded for the first time, from
