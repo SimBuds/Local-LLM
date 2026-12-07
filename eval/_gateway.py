@@ -414,6 +414,17 @@ def served_ctx(model: str, timeout: int = 300) -> int:
     return n_ctx
 
 
+def has_projector(model: str) -> bool:
+    """True if the router starts `model` with a vision projector.
+
+    Read from the spawn arguments in the router's own listing, which are there
+    whether or not the model is loaded, so this never causes a load. A text-only
+    model answers an image with HTTP 500, which a runner would score as the
+    model failing every task.
+    """
+    return "--mmproj" in (_router_status(model).get("args") or [])
+
+
 def check_alive(streak: int) -> None:
     """Abort the run when `streak` consecutive calls have failed to connect.
 

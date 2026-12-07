@@ -603,6 +603,35 @@ class ServedCtxTests(GatewayCase):
             gw.served_ctx("lite")
 
 
+class HasProjectorTests(GatewayCase):
+    """has_projector() reads the router's own spawn arguments, so it says what
+    the served model will load, not what a builder in the repo declares."""
+
+    @staticmethod
+    def listing(**args_by_model):
+        return {"data": [{"id": m, "status": {"value": "unloaded", "args": a}}
+                         for m, a in args_by_model.items()]}
+
+    def test_model_spawned_with_mmproj_has_a_projector(self):
+        self.serve(self.listing(qwen4=["llama-server", "--mmproj", "/g/p.gguf", "--no-mmproj-offload"]))
+        self.assertTrue(gw.has_projector("qwen4"))
+        self.assertEqual(self.url(0), "http://localhost:8080/models")
+
+    def test_text_only_model_has_none(self):
+        # --no-mmproj-auto is what [*] no-mmproj = true becomes, and is not a projector.
+        self.serve(self.listing(lite=["llama-server", "--no-mmproj-auto", "--model", "/g/l.gguf"]))
+        self.assertFalse(gw.has_projector("lite"))
+
+    def test_listing_without_args_counts_as_none(self):
+        self.serve({"data": [{"id": "lite", "status": {"value": "unloaded"}}]})
+        self.assertFalse(gw.has_projector("lite"))
+
+    def test_unknown_model_raises(self):
+        self.serve(self.listing(lite=[]))
+        with self.assertRaises(gw.LoadFailed):
+            gw.has_projector("nope")
+
+
 class CheckAliveTests(GatewayCase):
     def test_below_streak_does_not_probe(self):
         self.serve()  # any request would pop from an empty list and fail the test

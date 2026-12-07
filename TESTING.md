@@ -119,6 +119,7 @@ All runners write to `eval/runs/<UTC>/`.
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
 | `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the six rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
+| `run-vision.py` | Reading a generated image exactly: three bar charts of five bars, answered as schema JSON. Only models served with a vision projector run, and a text-only model is refused by name before the run. Written to `vision/` | no | 3 per task | Low so far: one task type, and `qwen4` read all of it in the first run |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks. Six more long-context tasks run only when named, above normal pressure | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
@@ -144,7 +145,7 @@ median; default 3).
 Every runner preflights the router, the model names, and each model's built
 `prompt.txt` before it creates a run directory, so a down router or an unbuilt
 model stops the run with a message instead of showing up as failed attempts
-(all nine, pinned by `eval/test_preflight.py`). `run-json.py` and `run-agent.py`
+(all ten, pinned by `eval/test_preflight.py`). `run-json.py` and `run-agent.py`
 then also check each model's served context. See the 2026-07-28 note in
 **Historical Notes** for why preflight matters:
 a restart during a run previously produced complete, exit-0 summaries reporting
@@ -292,6 +293,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
+| `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), the chart task (same seed same image, bars drawn to their value), `evaluate()`, the refusal of a text-only model, and the `run-vision.py` summary |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
 | `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
@@ -1454,6 +1456,35 @@ at once, which it has. No further work on the cause is planned.
 The notes below are retained for decision history. Prefer the current snapshot
 above when choosing a model today.
 
+### Image benchmark: the first task (2026-12-07)
+
+`run-vision.py` draws its own images with `eval/_png.py`, a PNG writer on the
+standard library (zlib, filled rectangles, a 5x7 bitmap font), because the box
+has no image library and the project adds no dependency. Each image comes from
+a seed, so the answer is known exactly and no fixed picture can be memorised.
+
+The first task type is a 640x480 bar chart: five bars labelled A to E, an axis
+from 0 to 100 with a labelled gridline every 10, and values in steps of 5. The
+model answers with schema JSON, one integer per bar. A chart counts only when
+every bar is right.
+
+First real run, on the live service into a scratch folder, 2 attempts, thinking
+off:
+
+| Model | Charts right | Values right | Avg s | Tok/s | Prompt tok |
+|---|---:|---:|---:|---:|---:|
+| `qwen4` | 6/6 | 30/30 | 6.2 | 50 | 3091 |
+
+- **`qwen4` read every bar,** including the values that sit halfway between
+  two gridlines. One task type at this size does not test its limit, so the next
+  tasks need to be harder.
+- **`lite` named beside `qwen4` stopped the run before it started:** `lite is
+  served without a vision projector, so it cannot read an image.`
+- **The 3091 prompt tokens are mostly the prompt stack.** The image itself was
+  about 340 tokens in the measurement below.
+- **About 6 s per chart,** of which roughly 3 s is the projector reading the
+  image on the CPU.
+
 ### Image input, `qwen4` with the projector on the GPU (2026-12-07)
 
 `qwen4` at its pinned split 40 with MTP on, with and without its projector
@@ -1530,6 +1561,42 @@ Spike test of that preset, `./eval/spike-test.py qwen4`, text requests only:
 PASS, 5 of 5, no out-of-memory line. The lowest `MemAvailable` during the test
 was 4279 MiB. The spike test sends no image. Reading images added about
 110 MiB of VRAM in the measurement above, which would leave about 750 MiB.
+
+**RAM with the bot's VM running, read on the live service the same day.** The
+VM's QEMU process held about 1.5 GB of host RAM. `qwen4` was asleep, then woken
+by one text request and sent a 1280x960 image twice.
+
+| Moment | `MemAvailable` | Swap in use | `qwen4` resident |
+|---|---:|---:|---:|
+| `qwen4` asleep | 22,475 MiB | 1,875 MiB | n/a |
+| after waking and one text reply | 2,742 MiB | 3,426 MiB | 21,390 MiB |
+| after the first image | 3,473 MiB | 3,340 MiB | 21,669 MiB |
+| after the second image | 3,504 MiB | 3,337 MiB | 21,718 MiB |
+
+The lowest `MemAvailable` seen was 2,573 MiB, during the load, and swap peaked
+at 3,617 MiB. So waking `qwen4` beside the VM pushed about 1.7 GB into swap,
+684 MiB of it the model's own pages. Both images were answered correctly at
+47 to 51 tok/s, and the card had 2,671 MiB free afterwards. The VM was using
+1.5 GB of whatever it is configured for, so the box is safe at that level and
+has about 2.5 GB to spare if the guest grows.
+
+**The same reading after Casey cut the VM to 3 GB** (`-m 3G`), with `qwen4`
+unloaded first and loaded fresh:
+
+| Moment | `MemAvailable` | Swap in use | `qwen4` resident |
+|---|---:|---:|---:|
+| `qwen4` unloaded | 25,930 MiB | 3,168 MiB | n/a |
+| after loading and one text reply | 4,138 MiB | 3,325 MiB | 21,861 MiB |
+| after the first image | 3,816 MiB | 3,379 MiB | 22,194 MiB |
+| after the second image | 3,814 MiB | 3,454 MiB | 22,230 MiB |
+
+The lowest `MemAvailable` was 3,769 MiB, against 2,573 MiB before, and swap
+grew by about 0.3 GB, against 1.7 GB. Most of that gain is not the VM: its
+process held 1.36 GB here and 1.5 GB before, while the box started with 3.4 GB
+more available. One run each, so the difference between the two tables is the
+state of the desktop more than the VM setting. What the 3 GB setting does is
+bound the guest: at its full 3 GB it would take about 1.6 GB more than it held
+here, which this reading has room for.
 
 `add-model` changes with it: the fit probe loads the projector a preset names
 (`mmproj`, and on the CPU with `no-mmproj-offload = true`) where it used to pass

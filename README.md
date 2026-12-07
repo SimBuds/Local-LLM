@@ -887,6 +887,10 @@ Single runners, for targeted sweeps:
   function tools and must follow a written policy the tools do not enforce, such
   as refusing to cancel an order that has shipped. Those pass when the shop's
   final records are exactly right.
+- **`run-vision.py`** sends a generated image (a bar chart drawn from a seed)
+  and scores the values the model reads off it, exactly. It runs only for a
+  model served with a vision projector, which is `qwen4` today, and it is not in
+  any profile yet: `./eval/run-vision.py --models qwen4`.
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried

@@ -25,7 +25,7 @@ sys.path.insert(0, str(EVAL))
 import _gateway as gw  # noqa: E402
 
 RUNNERS = ["run-agent.py", "run-code.py", "run-content.py", "run-json.py", "run-learn.py",
-           "run-persona.py", "run-speed.py", "run-tools.py", "run-tutor.py"]
+           "run-persona.py", "run-speed.py", "run-tools.py", "run-tutor.py", "run-vision.py"]
 
 
 def load_runner(filename: str):
@@ -75,6 +75,10 @@ class PreflightBeforeRunDirTests(unittest.TestCase):
 
     def test_run_speed(self):
         self.assert_preflights_first("run-speed.py")
+
+    def test_run_vision_preflights_before_asking_about_projectors(self):
+        self.assert_preflights_first("run-vision.py",
+                                     has_projector="has_projector called before preflight")
 
     def test_run_agent_preflights_before_sandbox_probe_and_served_context(self):
         self.assert_preflights_first("run-agent.py",
