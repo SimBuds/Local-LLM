@@ -119,7 +119,7 @@ All runners write to `eval/runs/<UTC>/`.
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
 | `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
 | `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the six rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
-| `run-vision.py` | Reading a generated image exactly: three bar charts of five bars, answered as schema JSON. Only models served with a vision projector run, and a text-only model is refused by name before the run. Written to `vision/` | no | 3 per task | Low so far: one task type, and `qwen4` read all of it in the first run |
+| `run-vision.py` | Reading generated images exactly, answered as schema JSON: 11 tasks of five types (bar charts, tables of numbers, lines of digits, coloured squares to count, two charts to compare). Only models served with a vision projector run, and a text-only model is refused by name before the run. Written to `vision/` | no | 3 per task | Medium for reading printed numbers and charts, which every task of those types checks value by value. Low as a comparison: one model has a projector, and every image is clean and synthetic, not a photo |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks. Six more long-context tasks run only when named, above normal pressure | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
@@ -293,7 +293,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
-| `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), the chart task (same seed same image, bars drawn to their value), `evaluate()`, the refusal of a text-only model, and the `run-vision.py` summary |
+| `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), each task type's drawing (bars at their value, table and digit ink whole, squares by area, two charts differing only where marked), every default task (the right answer passes, one wrong value anywhere fails, the right value as the wrong type fails), the refusal of a text-only model, and the `run-vision.py` summary |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
 | `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
@@ -817,6 +817,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 ./eval/run-profile.py judged --models gemma qwen lite    # learn and tutor, one judge repeat
 ./eval/run-profile.py deep --models gemma qwen lite       # pre-decision confidence run
 ./eval/run-profile.py quality --models gemma qwen qwen4 lite  # suites built to separate close models
+./eval/run-profile.py vision --models qwen4               # image suite, models with a projector only
 ./eval/run-profile.py standard --models gemma qwen lite --dry-run  # show commands
 ./eval/run-profile.py smoke --models lite --out-root /tmp/check    # results outside eval/runs/
 ```
@@ -827,6 +828,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
+| `vision` | After a change to a vision projector, its placement or the image tasks | 4.4 min for `qwen4` (2026-12-07) | `run-vision.py` alone at 3 attempts: 11 generated image tasks, written to `vision/`. It is its own profile because every step gets the same `--models`, and `run-vision.py` refuses a model served without a projector |
 | `quality` | When two models tie on `standard` | About 4.5 hours with four models (2026-12-06): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 56 min of long context, about 90 min of long agent work (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. Long agent work: `pipeline_feature` at 2 attempts, 60 steps, an 1800 s wall clock and 8,192 tokens per turn, written to `longagent/` |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
@@ -1484,6 +1486,53 @@ off:
   about 340 tokens in the measurement below.
 - **About 6 s per chart,** of which roughly 3 s is the projector reading the
   image on the CPU.
+
+### Image benchmark: five task types and the `vision` profile (2026-12-07)
+
+The first chart task was read perfectly, so the set grew to 11 tasks of five
+types, all 640x480 and all drawn from a seed:
+
+| Type | Tasks | What is asked | Answer |
+|---|---|---|---|
+| `chart` | 5 bars with a gridline every 10 (the easy anchor), and two of 8 bars with a gridline every 20 | each bar's value, in steps of 5 | integers |
+| `table` | 4 rows by 3 columns, and 6 by 4 | every cell, two and three digit numbers | integers |
+| `digits` | 4 lines of 8 digits in large print, and 8 lines of 12 in small print | each line | strings |
+| `count` | two images of 13 to 19 coloured squares | how many of each of four colours | integers |
+| `diff` | two charts of 5 bars, and two of 8 | which bars changed between the images | booleans |
+
+A value counts only when its type matches as well, so `"40"` or `true` is not a
+reading of 40. Chart values in steps of 1 were considered and dropped: at 3 px
+per unit a person could not read them either.
+
+`./eval/run-profile.py vision --models qwen4`, on the live service into a
+scratch folder, 3 attempts, thinking off, 4.4 minutes:
+
+| Model | Images right | Values right | Avg s | Tok/s |
+|---|---:|---:|---:|---:|
+| `qwen4` | 27/33 | 261/270 | 8.0 | 46 |
+
+| Type | Images right |
+|---|---:|
+| `chart` (three tasks) | 9/9 |
+| `table` (two tasks) | 6/6 |
+| `digits` (two tasks) | 6/6 |
+| `count` (two tasks) | 0/6 |
+| `diff` (two tasks) | 6/6 |
+
+- **`qwen4` read every printed number and every bar,** including 24 cells of a
+  table and 96 small digits, and compared two charts correctly.
+- **It cannot count scattered objects reliably.** Both counting images were
+  wrong on all three attempts, each time by one: 8 green and 6 blue where there
+  were 7 and 5, and 4 red where there were 3. The squares do not overlap or
+  touch an edge, which a test checks by area.
+- **The three attempts of a task were identical.** Temperature is 0 and no seed
+  was given, so 3 attempts here are one reading repeated, not three samples.
+  A spread needs more seeds per type, not more attempts.
+- **Cost:** 6 to 12 s per task, of which about 3 s is the projector on the CPU.
+  A two-image task used about 320 more prompt tokens than a one-image task.
+
+This measures clean synthetic images. A photo of a receipt or a screenshot with
+small grey text is harder, and nothing here says how `qwen4` does on those.
 
 ### Image input, `qwen4` with the projector on the GPU (2026-12-07)
 

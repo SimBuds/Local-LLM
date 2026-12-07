@@ -206,6 +206,20 @@ class JudgedSuiteTests(unittest.TestCase):
     def test_smoke_runs_no_judged_suite(self):
         self.assertFalse(set(self.scripts("smoke")) & set(self.JUDGED))
 
+    def test_vision_is_the_image_suite_alone_at_three_attempts(self):
+        # Its own profile: every step gets the same --models, and run-vision.py
+        # refuses a model without a projector, which is most of the lineup.
+        self.assertEqual(profile.PROFILES["vision"], [["run-vision.py", "--attempts", "3"]])
+        rc, out = run_main(["vision", "--models", "qwen4", "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip().splitlines(),
+                         [f"{EVAL / 'run-vision.py'} --models qwen4 --attempts 3"])
+
+    def test_no_other_profile_runs_the_image_suite(self):
+        for name, steps in profile.PROFILES.items():
+            if name != "vision":
+                self.assertNotIn("run-vision.py", [s[0] for s in steps], name)
+
     def test_an_unknown_profile_is_refused(self):
         with self.assertRaises(SystemExit) as cm:
             run_main(["routine", "--models", "lite", "--dry-run"])

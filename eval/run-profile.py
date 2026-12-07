@@ -13,6 +13,9 @@ Profiles:
             writing (<UTC>/writing/), rule-heavy coding with thinking off and on
             (<UTC>/reasoning/), nine long-context JSON tasks at max pressure, and
             a repo-scale agent task (<UTC>/longagent/)
+  vision    the image suite alone (<UTC>/vision/), for models served with a
+            vision projector. Its own profile because every step gets the same
+            --models, and run-vision.py refuses a model that cannot see
   deep      several-hour confidence run: full attempts everywhere, the judged
             suites at three repeats, plus medium and high context-pressure sweeps
 
@@ -28,6 +31,7 @@ Usage:
   ./eval/run-profile.py standard --models gemma qwen lite
   ./eval/run-profile.py judged --models gemma qwen lite
   ./eval/run-profile.py deep --models gemma qwen lite
+  ./eval/run-profile.py vision --models qwen4
   ./eval/run-profile.py standard --models gemma qwen lite --dry-run  # show commands
 
 Each underlying runner still writes its own eval/runs/<UTC>/<suite>/ directory;
@@ -93,6 +97,11 @@ PROFILES: dict[str, list[list[str]]] = {
         # ceiling: at the default 2,048 a command that writes a whole file is cut.
         ["run-agent.py", "--tasks", "pipeline_feature", "--attempts", "2",
          "--max-steps", "60", "--wall-clock", "1800", "--num-predict", "8192"],
+    ],
+    # Alone on purpose: run-vision.py refuses a model without a projector, so
+    # this step inside another profile would fail for most of the lineup.
+    "vision": [
+        ["run-vision.py", "--attempts", "3"],
     ],
     "judged": [
         ["run-learn.py", "--judge-repeats", "1"],

@@ -48,7 +48,7 @@ GGUF_DIR = Path(os.environ.get("GGUF_DIR") or Path.home() / "models/gguf")
 # Names other repos address the router by. Reusing one would point an existing
 # app at a different model without that app changing, so they are refused here
 # rather than left to review. README.md, "Serving other apps", is the contract.
-CONTRACT_NAMES = ("gemma", "qwen", "lite", "freedom")
+CONTRACT_NAMES = ("gemma", "qwen", "qwen4", "lite", "freedom")
 
 # Overridable so tests can point at a fake, and so a mirror can be used.
 HF_API = os.environ.get("HF_API", "https://huggingface.co/api/models")

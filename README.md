@@ -193,7 +193,7 @@ GGUF stops with the reason.
 - It refuses a GGUF that a builder already names in `BASE_MODEL`, and names that
   builder.
 - It asks for the router name and refuses one that is malformed, taken, or part
-  of the `gemma` / `qwen` / `lite` contract, or the retired name `freedom`.
+  of the `gemma` / `qwen` / `qwen4` / `lite` contract, or the retired name `freedom`.
 - It reads the GGUF header for MTP heads and emits `spec-type = draft-mtp` only
   when they exist.
 - It writes no `PARAMS`, because the sampler baseline lives in `server.ini` (see
@@ -556,13 +556,14 @@ nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
 
 ## Serving other apps
 
-The router is a machine-level service. Jobhunt, SEO-LLM, Friends-Hermes, this
-repo's evals and editors are all clients of `http://localhost:8080`:
+The router is a machine-level service. Jobhunt, SEO-LLM, Auto-Agent,
+Friends-Hermes, this repo's evals and editors are all clients of `http://localhost:8080`:
 
 - SEO-LLM calls `qwen` by default, with `gemma` as an option for its verify
   and rewrite steps. Jobhunt's config sends every task to `lite` (read
   2026-12-04). `qwen4` is served since 2026-12-04. Auto-Agent's Hermes bot
-  calls it (read 2026-12-07), with images since the projector was added.
+  is pinned to it (read 2026-12-07) and sends it photos, so `qwen4` is a
+  contract name since that day.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
@@ -667,7 +668,8 @@ repos:
 
 - Endpoint `POST http://localhost:8080/v1/chat/completions` (OpenAI format). Any
   non-empty API key is accepted.
-- `model` is one of `gemma`, `qwen`, `lite`.
+- `model` is one of `gemma`, `qwen`, `qwen4`, `lite`. Only `qwen4` reads
+  images, sent as OpenAI `image_url` parts.
 - The app sends its own system message. A request without one gets the bare base
   model.
 - Context is fixed at 131072 tokens by the preset (65536 until 2026-10-30), with
@@ -840,6 +842,7 @@ hours.
 ./eval/run-profile.py standard --models gemma qwen lite
 ./eval/run-profile.py judged --models gemma qwen lite
 ./eval/run-profile.py quality --models gemma qwen qwen4 lite
+./eval/run-profile.py vision --models qwen4
 ```
 
 `./eval/background-usage.py` prints what the workstation uses besides
@@ -887,10 +890,13 @@ Single runners, for targeted sweeps:
   function tools and must follow a written policy the tools do not enforce, such
   as refusing to cancel an order that has shipped. Those pass when the shop's
   final records are exactly right.
-- **`run-vision.py`** sends a generated image (a bar chart drawn from a seed)
-  and scores the values the model reads off it, exactly. It runs only for a
-  model served with a vision projector, which is `qwen4` today, and it is not in
-  any profile yet: `./eval/run-vision.py --models qwen4`.
+- **`run-vision.py`** sends generated images (bar charts, tables, lines of
+  digits, coloured squares to count, two charts to compare, all drawn from a
+  seed) and scores every value the model reads off them, exactly. It runs only
+  for a model served with a vision projector, which is `qwen4` today, through
+  its own profile: `./eval/run-profile.py vision --models qwen4`. In its first
+  pass `qwen4` read every number and bar and miscounted the squares
+  ([`TESTING.md`](TESTING.md), *Image benchmark*).
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried

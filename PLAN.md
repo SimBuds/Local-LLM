@@ -141,7 +141,10 @@ implementation details. Changing any of them is a coordinated change across
 repos, not a local edit.
 
 - `POST http://localhost:8080/v1/chat/completions`, OpenAI format.
-- `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use.
+- `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use, or
+  `qwen4`, which Auto-Agent's Hermes bot is pinned to (a contract name since
+  2026-12-07). `qwen4` is the one model served with a vision projector, so it
+  is also the one that accepts images.
   Friends-Hermes runs in a QEMU guest that reaches the host's `127.0.0.1:8080`
   at `10.0.2.2:8080`, so the router stays bound to localhost. It called
   `freedom`, removed on 2026-11-20, and needs another model name. Since build

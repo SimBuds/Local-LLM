@@ -1242,10 +1242,15 @@ repos, and one ended in a colon with no template after it.)
   planned in each app's repo. `add-model` refuses all four names. (2026-09-15)
   Jobhunt's config sent every task to `lite` when read on 2026-12-04. The router
   also serves `qwen4` since that day. Casey kept the names as they are: `qwen`
-  stays on the Qwen3.6 file, and no app calls `qwen4` yet, so it is not a
+  stays on the Qwen3.6 file, and no app called `qwen4` then, so it was not a
   contract name. (2026-12-04)
+  `qwen4` is a contract name since 2026-12-07, by Casey's decision. Auto-Agent's
+  Hermes bot is pinned to it from a QEMU guest and sends it photos, so the name,
+  the model behind it and its vision projector are covered by this lock, and
+  `add-model` refuses the name. Before that day nothing here would have flagged
+  a rename or removal that broke the bot. (2026-12-07)
 - **A new model is added with `./add-model`, not by copying a builder.** It
-  refuses a router name that collides with the `gemma` / `qwen` / `lite` / `freedom` contract,
+  refuses a router name that collides with the `gemma` / `qwen` / `qwen4` / `lite` / `freedom` contract,
   reads MTP support from the GGUF header rather than the filename (gemma4-26b
   contains 4 literal "mtp" byte sequences and has no MTP), and derives the pinned
   split by loading the model once at `--fit-target 2048`. A builder declares only

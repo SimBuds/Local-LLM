@@ -288,6 +288,17 @@ class NameValidationTests(AddModelTestCase):
         self.assertIn("contract", out.lower())
         self.assertTrue((self.repo / "build-fresh").exists())
 
+    def test_qwen4_is_a_contract_name_even_without_its_builder(self):
+        # Auto-Agent's Hermes bot is pinned to `qwen4` since 2026-12-06. This repo
+        # has no build-qwen4, so the refusal comes from the contract and would
+        # outlive the builder.
+        self.assertFalse((self.repo / "build-qwen4").exists())
+        r = self.run_add_model(stdin="qwen4\nfresh\n", args=["free-plain.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("'qwen4' is part of the router contract", r.stdout + r.stderr)
+        self.assertFalse((self.repo / "build-qwen4").exists())
+        self.assertTrue((self.repo / "build-fresh").exists())
+
     def test_freedom_is_a_contract_name(self):
         # Friends-Hermes calls the router as `freedom` since 2026-11-09.
         r = self.run_add_model(stdin="freedom\nfresh\n", args=["free-plain.gguf"])

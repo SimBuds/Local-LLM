@@ -2,14 +2,15 @@
 """
 Image benchmark: can a model read what is in a picture, exactly?
 
-Each task sends one generated image (vision_tasks.py draws it from a seed with
-the standard library) and asks for schema JSON. The answer is known exactly, so
-scoring needs no judge:
+Each task sends one or two generated images (vision_tasks.py draws them from a
+seed with the standard library) and asks for schema JSON: bar charts, tables,
+lines of digits, coloured squares to count, and two charts to compare. The
+answer is known exactly, so scoring needs no judge:
 
-  Charts right   attempts where every value in the image was read correctly
+  Images right   attempts where every value asked for was read correctly
   Values right   single values read correctly, across all attempts
 
-Ranking is by charts right, then values right, then speed. Temperature is forced
+Ranking is by images right, then values right, then speed. Temperature is forced
 to 0, as in run-json.py.
 
 Only a model served with a vision projector can run. The runner asks the router
@@ -59,7 +60,7 @@ def require_projector(models: list[str]) -> None:
 
 def run_attempt(model: str, task: VisionTask, n: int, total: int, timeout: int,
                 thinking_mode: str, seed: int | None = None) -> dict:
-    print(f"    {task.key:14s} [{n}/{total}] ", end="", flush=True)
+    print(f"    {task.key:18s} [{n}/{total}] ", end="", flush=True)
     name, model_think = resolve_model(model)
     think = get_effective_think(thinking_mode, model_think)
     options = seed_opts(attempt_seed(seed, n), {"temperature": 0.0})
@@ -164,10 +165,10 @@ def write_summary(run_dir, summary, args, tasks) -> None:
     L = ["# Image benchmark", "",
          f"- Tasks: {len(tasks)} ({', '.join(t.key for t in tasks)})",
          f"- Attempts per task: {args.attempts}, thinking {args.thinking}, temperature 0",
-         "- Each task sends one generated image and asks for schema JSON. **Charts "
-         "right** counts attempts where every bar was read correctly. **Values "
-         "right** counts single values.", "",
-         "| Rank | Model | Charts right | Values right | Avg s | Tok/s | Prompt tok |",
+         "- Each task sends one or two generated images and asks for schema JSON. "
+         "**Images right** counts attempts where every value asked for was read "
+         "correctly. **Values right** counts single values.", "",
+         "| Rank | Model | Images right | Values right | Avg s | Tok/s | Prompt tok |",
          "|---|---|---:|---:|---:|---:|---:|"]
     for i, r in enumerate(ranked, 1):
         if not r["n_ok"]:
@@ -178,7 +179,7 @@ def write_summary(run_dir, summary, args, tasks) -> None:
                  f"{r['prompt']:.0f} |")
 
     done = [r for r in ranked if r["n_ok"]]
-    L += ["", "### Per-task charts right", "",
+    L += ["", "### Per-task images right", "",
           "| Model | " + " | ".join(t.key for t in tasks) + " |",
           "|---|" + "---|" * len(tasks)]
 
@@ -199,7 +200,7 @@ def write_summary(run_dir, summary, args, tasks) -> None:
         if not r["n_ok"]:
             L.append(f"- `{r['model']}`: every call failed, so there is no score")
             continue
-        bits = [f"{r['right']}/{r['n_ok']} charts (95% CI {ci_str(r['right'], r['n_ok'])})"]
+        bits = [f"{r['right']}/{r['n_ok']} images (95% CI {ci_str(r['right'], r['n_ok'])})"]
         caveat = sample_caveat(r["n_ok"])
         if caveat:
             bits.append(caveat)
