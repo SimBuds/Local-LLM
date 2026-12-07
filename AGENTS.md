@@ -1169,6 +1169,13 @@ repos, and one ended in a colon with no template after it.)
   `gemma` and `qwen` keep. It holds about 20.4 GiB of RAM and leaves about
   3 GiB available on the box, so RAM is its tighter limit. Details in
   `TESTING.md`, *Qwen4 first load*. (2026-12-04)
+  `qwen4` loads a vision projector since 2026-12-07, kept on the CPU with
+  `no-mmproj-offload = true`, by Casey's decision, so Auto-Agent's Hermes bot
+  can read photos under the name it already calls. The fitter still chose 40
+  with the projector loaded, and 40 passed the spike test 5 of 5 with 854 MiB
+  free at the worst peak. On the GPU the projector took about 1.3 GB of VRAM,
+  which 40 does not have. Moving it to the GPU needs Casey's approval, a refit
+  and a new spike test. Details in `TESTING.md`, *Image input*. (2026-12-07)
 - **Locked: `load-mode = none` and `ubatch-size = 1024` in `server.ini`, with
   `lite` held at `ubatch-size = 512` in `build-lite`.** Measured on build 11022:
   prompt ingest 2.4× and 2.7× for gemma and qwen, with generation unchanged and

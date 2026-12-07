@@ -209,8 +209,8 @@ def hf_pick(arg: str) -> str:
                   key=lambda r: r["size"])
     if not rows:
         die(f"no GGUF files in {slug}")
-    projectors = [r["name"] for r in rows if "mmproj" in r["name"]]
-    models = [r for r in rows if "mmproj" not in r["name"]]
+    projectors = [r["name"] for r in rows if is_projector(r["name"])]
+    models = [r for r in rows if not is_projector(r["name"])]
     if not models:
         die(f"no GGUF files in {slug} (only projectors)")
 
@@ -407,8 +407,9 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
     generation speed is recorded on the Fit. A refit does not ask for it.
 
     `settings` are what the router serves the model with: server.ini's [*] for a
-    new model, its merged preset section for a refit. Only PROBE_FLAGS and
-    spec-type are taken from them, so a pinned split never reaches the fitter.
+    new model, its merged preset section for a refit. Only PROBE_FLAGS,
+    spec-type and the vision projector (`mmproj`, `no-mmproj-offload`) are taken
+    from them, so a pinned split never reaches the fitter.
 
     The log goes to a file because llama-server buffers a pipe: README.md
     records losing the fit line twice by stopping a piped probe as soon as it
@@ -422,8 +423,20 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
     # cache twice the one the router serves. Callers check it, this is the guard.
     ctx, ub, spec = settings["ctx-size"], settings.get("ubatch-size"), settings.get("spec-type")
 
+    # Load the projector the router will load, where it will load it. On the GPU
+    # it took about 1.1 to 1.3 GB (TESTING.md, *Image input*), which a split
+    # fitted without it does not leave room for.
+    mmproj = settings.get("mmproj")
+    if mmproj and not Path(mmproj).is_file():
+        die(f"no such vision projector: {mmproj}")
+    projector = ["--no-mmproj"]
+    if mmproj:
+        projector = ["--mmproj", mmproj]
+        if settings.get("no-mmproj-offload") == "true":
+            projector.append("--no-mmproj-offload")
+
     port = free_port()
-    cmd = ["llama-server", "-m", str(gguf), "-np", "1", "--no-mmproj", "--fit-target", "2048",
+    cmd = ["llama-server", "-m", str(gguf), "-np", "1", *projector, "--fit-target", "2048",
            "--port", str(port), "-lv", "4"]
     for key, flag in PROBE_FLAGS:
         if settings.get(key):
@@ -435,7 +448,8 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
 
     print(f"Probing the GPU/CPU split (--fit-target 2048, -c {ctx}"
           f"{f', -ub {ub}' if ub else ''}"
-          f"{', MTP on' if spec == 'draft-mtp' else f', spec-type {spec}' if spec else ''}).")
+          f"{', MTP on' if spec == 'draft-mtp' else f', spec-type {spec}' if spec else ''}"
+          f"{', vision projector on the ' + ('CPU' if '--no-mmproj-offload' in projector else 'GPU') if mmproj else ''}).")
     print("  Loading the model once. Close anything holding VRAM: the split is sized")
     print("  from what is free right now, and that is why it gets pinned.")
     sys.stdout.flush()
@@ -527,11 +541,18 @@ def claimed_by(gguf: str) -> list[str]:
             if gguf in line.findall(b.read_text(encoding="utf-8", errors="replace"))]
 
 
+def is_projector(name: str) -> bool:
+    """A vision projector, by filename, as the HuggingFace listing tells them
+    apart. Publishers put the word last (`x.mmproj.gguf`) or first
+    (`mmproj-x-f16.gguf`)."""
+    return "mmproj" in name.lower()
+
+
 def candidates() -> list[str]:
-    """Staged GGUFs no builder claims. *.mmproj.gguf are vision projectors loaded
-    alongside a model, never a model themselves, so they are not offered."""
+    """Staged GGUFs no builder claims. Vision projectors are loaded alongside a
+    model, never a model themselves, so they are not offered."""
     return sorted(p.name for p in GGUF_DIR.glob("*.gguf")
-                  if p.is_file() and not p.name.endswith(".mmproj.gguf")
+                  if p.is_file() and not is_projector(p.name)
                   and not claimed_by(p.name))
 
 
@@ -750,6 +771,9 @@ def main(argv: list[str]) -> int:
         gguf = positional[0]
         if not (GGUF_DIR / gguf).is_file():
             die(f"no such GGUF: {GGUF_DIR / gguf}")
+        if is_projector(gguf):
+            die(f"{gguf} is a vision projector, not a model. Add it to a model's builder "
+                f"as a LOAD line: 'mmproj = {GGUF_DIR / gguf}'")
     else:
         gguf = pick_gguf()
 

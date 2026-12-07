@@ -154,6 +154,8 @@ class AddModelTestCase(unittest.TestCase):
         write_gguf(self.gguf_dir / "free-plain.gguf")
         write_gguf(self.gguf_dir / "free-mtp.gguf", arch="qwen35", mtp=True)
         write_gguf(self.gguf_dir / "vision.mmproj.gguf")
+        # bartowski and unsloth name projectors with the word first.
+        write_gguf(self.gguf_dir / "mmproj-Vision-F16.gguf")
 
         (self.repo / "build-taken").write_text(
             '#!/usr/bin/env bash\nset -euo pipefail\nMODEL_NAME="taken"\n'
@@ -205,6 +207,12 @@ class MenuTests(AddModelTestCase):
     def test_menu_hides_mmproj_projectors(self):
         r = self.run_add_model(stdin="1\nnewmodel\n")
         self.assertNotIn("mmproj", r.stdout)
+
+    def test_projector_named_by_filename_is_not_scaffolded_as_a_model(self):
+        r = self.run_add_model(stdin="newmodel\n", args=["mmproj-Vision-F16.gguf"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("projector", r.stderr)
+        self.assertFalse((self.repo / "build-newmodel").exists())
 
     def test_filename_argument_skips_the_menu(self):
         r = self.run_add_model(stdin="newmodel\n", args=["free-plain.gguf"])
@@ -971,12 +979,18 @@ class RefitTests(AddModelTestCase):
             "moetwo": f"model = {g}/free-plain.gguf\nn-cpu-moe = 30\n",
             "small": f"model = {g}/free-mtp.gguf\nspec-type = draft-mtp\nubatch-size = 512\n",
             "dense": f"model = {g}/free-plain.gguf\nn-gpu-layers = 12\n",
+            "vis": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\n"
+                   f"mmproj = {g}/mmproj-Vision-F16.gguf\n",
+            "viscpu": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\n"
+                      f"mmproj = {g}/mmproj-Vision-F16.gguf\nno-mmproj-offload = true\n",
+            "gone": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\n"
+                    f"mmproj = {g}/mmproj-Missing.gguf\n",
         }
         models = self.repo / "models"
         models.mkdir()
         (models / "models.ini").write_text(
             "version = 1\n\n[*]\nctx-size = 131072\nubatch-size = 1024\nfit = off\n"
-            "n-gpu-layers = 99\ncache-type-k = q4_0\ncache-type-v = q4_0\nflash-attn = on\n"
+            "no-mmproj = true\nn-gpu-layers = 99\ncache-type-k = q4_0\ncache-type-v = q4_0\nflash-attn = on\n"
             + "".join(f"[{n}]\n{body}\n" for n, body in sections.items()))
         for n in sections:
             (self.repo / f"build-{n}").write_text(f'MODEL_NAME="{n}"\n')
@@ -997,6 +1011,39 @@ class RefitTests(AddModelTestCase):
         return {str(f.relative_to(self.repo)): f.read_bytes()
                 for f in sorted(self.repo.rglob("*"))
                 if f.is_file() and "__pycache__" not in f.parts}
+
+    def spawned(self) -> list[str]:
+        return self.args_file.read_text().split("\n")
+
+    def test_text_only_model_is_probed_without_a_projector(self):
+        self.assertEqual(self.refit("spill", "moe").returncode, 0)
+        self.assertIn("--no-mmproj", self.spawned())
+        self.assertNotIn("--mmproj", self.spawned())
+        self.assertNotIn("--no-mmproj-offload", self.spawned())
+
+    def test_model_with_a_projector_is_probed_with_it_loaded(self):
+        # The projector takes VRAM the fitter must count, as the MTP layer does.
+        r = self.refit("spill", "vis")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned()
+        self.assertEqual(args[args.index("--mmproj") + 1],
+                         str(self.gguf_dir / "mmproj-Vision-F16.gguf"))
+        self.assertNotIn("--no-mmproj", args)
+        self.assertNotIn("--no-mmproj-offload", args)
+        self.assertIn("projector", r.stdout)
+
+    def test_projector_kept_on_the_cpu_is_probed_on_the_cpu(self):
+        self.assertEqual(self.refit("spill", "viscpu").returncode, 0)
+        args = self.spawned()
+        self.assertIn("--mmproj", args)
+        self.assertIn("--no-mmproj-offload", args)
+        self.assertNotIn("--no-mmproj", args)
+
+    def test_missing_projector_file_stops_before_any_load(self):
+        r = self.refit("spill", "gone")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("mmproj-Missing.gguf", r.stderr)
+        self.assertFalse(self.args_file.exists(), "a server was started")
 
     def test_unchanged_moe_split_is_reported_as_unchanged(self):
         r = self.refit("spill", "moe")

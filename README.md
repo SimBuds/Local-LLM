@@ -122,6 +122,10 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`.
 - `qwen4` downloads again with `./add-model unsloth/Qwen4-35B-A3B-GGUF`, which
   prints the `curl` and checksum lines for both files of the quant you pick.
+  Its vision projector is that repo's `mmproj-F16.gguf`, staged as
+  `mmproj-Qwen4-35B-A3B-F16.gguf`:
+  `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
+  `build-qwen4` names it, so the build fails to load without it.
 - `gemma` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/google_gemma-4-26B-A4B-it-Q4_K_M.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf`.
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
@@ -557,7 +561,8 @@ repo's evals and editors are all clients of `http://localhost:8080`:
 
 - SEO-LLM calls `qwen` by default, with `gemma` as an option for its verify
   and rewrite steps. Jobhunt's config sends every task to `lite` (read
-  2026-12-04). `qwen4` is served since 2026-12-04, and no app calls it yet.
+  2026-12-04). `qwen4` is served since 2026-12-04. Auto-Agent's Hermes bot
+  calls it (read 2026-12-07), with images since the projector was added.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
@@ -646,8 +651,8 @@ llm status
   otherwise, so the reply comes from the bare model.
 - `--image FILE` sends a PNG or JPEG with the prompt, and can be repeated. The
   model must be served with a vision projector. A text-only model answers HTTP
-  500, and no model in the deployed lineup has a projector yet. A session does
-  not take images.
+  500. `qwen4` has one since 2026-12-07 (on the CPU, about 10 s for a 1280x960
+  image), and the other models are text-only. A session does not take images.
 - A piped stdin becomes the prompt. With no prompt on a terminal it starts a
   session: Ctrl-C stops the current answer and keeps what arrived, and Ctrl-C or
   Ctrl-D at the `>>>` prompt ends it.

@@ -1454,6 +1454,89 @@ at once, which it has. No further work on the cause is planned.
 The notes below are retained for decision history. Prefer the current snapshot
 above when choosing a model today.
 
+### Image input, `qwen4` with the projector on the GPU (2026-12-07)
+
+`qwen4` at its pinned split 40 with MTP on, with and without its projector
+(`mmproj-F16.gguf` from the unsloth repo, 0.9 GB, staged as
+`mmproj-Qwen4-35B-A3B-F16.gguf`), on a second router on port 8081, build 12992.
+One request each, thinking off. Two VS Code windows and a browser tab were open,
+and about 1.1 GB of the card was held by other processes. The bot's VM was not
+running, and the watchdog from the `gemma` measurement did not fire.
+
+| | No projector | Projector on the GPU |
+|---|---:|---:|
+| VRAM after load, MiB | 6180 | 7288 |
+| VRAM at peak, MiB | 6238 | 7520 |
+| Card free at peak, MiB | 2550 | 1267 |
+| Text speed, two 150-token replies, tok/s | 44.0, 45.6 | 43.5, 45.5 |
+| 256x256 image | HTTP 500 | 104 prompt tokens, 0.9 s |
+| 1280x960 image | HTTP 500 | 1240 prompt tokens, 2.1 s |
+
+- **Both images were read correctly** (`red, green, blue, yellow`).
+- **The projector costs about 1.1 GB of VRAM at load and about 1.3 GB at peak.**
+- **Text speed did not change.**
+- **It fits at today's desktop use and would not pass the spike test.** Plain
+  `qwen4` kept 790 MiB free at about 3.0 GB of other GPU use, and the projector
+  needs about 1.3 GB more. That is read from these numbers, not spike-tested.
+- **RAM is not settled.** Plain `qwen4` held 20.4 GB resident after load and
+  21.0 GB after a request. The projector load read 14.2 GB two seconds after
+  load and was still rising at 17.9 GB when the run ended, so the two are not
+  comparable. The lowest `MemAvailable` seen across the run was 5260 MiB.
+- **A 1280x960 image costs 1240 prompt tokens on `qwen4`,** against 855 for a
+  1600x1200 one on `gemma`. The two projectors size images differently.
+
+**The same load with the projector on the CPU** (`no-mmproj-offload = true`),
+measured the same day under the same conditions, with a 640x480 image added:
+
+| | Projector on the CPU |
+|---|---:|
+| VRAM after load, MiB | 6180 |
+| VRAM at peak, MiB | 6348 |
+| Card free at peak, MiB | 2422 |
+| RAM resident after load, MiB | 21,305 |
+| RAM resident at the end, MiB | 22,326 |
+| Text speed, three 150-token replies, tok/s | 44.2, 45.3, 45.8 |
+| 256x256 image | 104 prompt tokens, 1.1 s |
+| 640x480 image | 340 prompt tokens, 2.8 s |
+| 1280x960 image, twice | 1240 prompt tokens, 9.6 s each |
+
+- **All four images were read correctly.**
+- **VRAM rises about 110 MiB at peak,** against about 1.3 GB on the GPU, so
+  split 40 keeps nearly all of its margin.
+- **RAM rises about 0.9 GB at load and about 1.3 GB after images,** against
+  plain `qwen4`'s 20.4 and 21.0 GB. The lowest `MemAvailable` seen was 4253 MiB,
+  about 1 GB below the plain load's 5260 MiB.
+- **A 1280x960 image takes 9.6 s to read,** against 2.1 s on the GPU. Text
+  speed did not change.
+
+**`qwen4` serves the projector on the CPU since 2026-12-07** (`build-qwen4`,
+Casey's decision). `./add-model --refit qwen4`, which now loads the projector
+the builder names, still chose 40:
+
+```
+CUDA0 (NVIDIA GeForce RTX 3080): 42 layers (40 overflowing),   6361 MiB used,   2223 MiB free
+```
+
+Spike test of that preset, `./eval/spike-test.py qwen4`, text requests only:
+
+| Cycle | Other GPU use | Peak | Min free | Load | Generation |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 3000 MiB | 9383 MiB | 857 MiB | 16.4 s | 30.9 tok/s |
+| 2 | 2995 MiB | 9386 MiB | 854 MiB | 18.2 s | 27.8 tok/s |
+| 3 | 2995 MiB | 9383 MiB | 857 MiB | 17.3 s | 29.6 tok/s |
+| 4 | 2995 MiB | 9383 MiB | 857 MiB | 17.2 s | 29.4 tok/s |
+| 5 | 2995 MiB | 9383 MiB | 857 MiB | 16.4 s | 29.3 tok/s |
+
+PASS, 5 of 5, no out-of-memory line. The lowest `MemAvailable` during the test
+was 4279 MiB. The spike test sends no image. Reading images added about
+110 MiB of VRAM in the measurement above, which would leave about 750 MiB.
+
+`add-model` changes with it: the fit probe loads the projector a preset names
+(`mmproj`, and on the CPU with `no-mmproj-offload = true`) where it used to pass
+`--no-mmproj` always, and a file with `mmproj` anywhere in its name is no longer
+offered as a model. Before, only names ending `.mmproj.gguf` were skipped, so
+`mmproj-Qwen4-35B-A3B-F16.gguf` would have been offered.
+
 ### Image input, first measurement (2026-12-06)
 
 `gemma` with its vision projector (`mmproj-google_gemma-4-26B-A4B-it-f16.gguf`,
