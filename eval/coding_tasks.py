@@ -1591,4 +1591,399 @@ def work_minutes(start: str, end: str, holidays: list[str]) -> int:
     return total
 """,
     ),
+    Task(
+        name="resolve_refunds",
+        difficulty="hard",
+        entrypoint="resolve_refunds",
+        prompt=_p(
+            "def resolve_refunds(payments: list[dict], refunds: list[dict]) -> tuple[dict[str, int], list[tuple[str, str]]]:",
+            "Each payment is {'id': str, 'customer': str, 'amount': int, 'date': "
+            "'YYYY-MM-DD'}, with the amount in cents. Each refund is {'id': str, "
+            "'customer': str, 'amount': int, 'date': 'YYYY-MM-DD', 'payment': str or "
+            "None}. Handle the refunds in order of date, and on the same date in order "
+            "of id, whatever order they are given in. Every payment starts with its "
+            "full amount left. A refund whose amount is not above zero is rejected as "
+            "'invalid'. A refund that names a payment is taken from that payment alone. "
+            "It is rejected as 'unknown' when no payment has that id, when the payment "
+            "belongs to another customer, or when the payment is dated after the "
+            "refund. Otherwise it is rejected as 'over' when the payment has less left "
+            "than the refund's amount. A refund whose 'payment' is None is taken from "
+            "the same customer's payments dated on the refund's date or up to 30 days "
+            "before it: the newest payment first, and on the same date the payment with "
+            "more left first, then the lower id. It takes as much as it can from each "
+            "payment in that order until it is covered. If those payments together have "
+            "less left than the amount, it is rejected as 'over'. A rejected refund "
+            "takes nothing from any payment. Return a tuple (left, rejected). `left` "
+            "maps every payment id to the cents left on it. `rejected` is a list of "
+            "(refund id, reason) in the order the refunds were handled. Do not change "
+            "the inputs. Example: resolve_refunds([{'id': 'P1', 'customer': 'ann', "
+            "'amount': 5000, 'date': '2026-03-01'}, {'id': 'P2', 'customer': 'ann', "
+            "'amount': 3000, 'date': '2026-03-10'}], [{'id': 'R1', 'customer': 'ann', "
+            "'amount': 4000, 'date': '2026-03-12', 'payment': None}]) returns ({'P1': "
+            "4000, 'P2': 0}, []).",
+        ),
+        tests="""
+def P(i, amount, date="2026-03-01", customer="ann"):
+    return {"id": i, "customer": customer, "amount": amount, "date": date}
+
+def R(i, amount, date="2026-03-15", payment=None, customer="ann"):
+    return {"id": i, "customer": customer, "amount": amount, "date": date, "payment": payment}
+
+assert resolve_refunds([], []) == ({}, [])
+assert resolve_refunds([P("P1", 500)], []) == ({"P1": 500}, [])
+assert resolve_refunds([], [R("R1", 100)]) == ({}, [("R1", "over")])
+assert resolve_refunds([P("P1", 500)], [R("R1", 0), R("R2", -5, payment="P9")]) == (
+    {"P1": 500}, [("R1", "invalid"), ("R2", "invalid")])
+assert resolve_refunds([P("P1", 500), P("P2", 500, customer="bob"), P("P3", 500, "2026-03-20")],
+                       [R("R1", 100, payment="P9"), R("R2", 100, payment="P2"), R("R3", 100, payment="P3"),
+                        R("R4", 100, payment="P1")]) == (
+    {"P1": 400, "P2": 500, "P3": 500}, [("R1", "unknown"), ("R2", "unknown"), ("R3", "unknown")])
+assert resolve_refunds([P("P1", 500), P("P2", 900)], [R("R1", 600, payment="P1")]) == (
+    {"P1": 500, "P2": 900}, [("R1", "over")])
+assert resolve_refunds([P("P1", 500)], [R("R2", 300, "2026-03-10", "P1"), R("R1", 300, "2026-03-05", "P1")]) == (
+    {"P1": 200}, [("R2", "over")])
+assert resolve_refunds([P("P1", 500)], [R("R2", 400, "2026-03-10", "P1"), R("R1", 200, "2026-03-10", "P1")]) == (
+    {"P1": 300}, [("R2", "over")])
+assert resolve_refunds([P("P1", 500, "2026-02-13"), P("P2", 500, "2026-02-12")], [R("R1", 600)]) == (
+    {"P1": 500, "P2": 500}, [("R1", "over")])
+assert resolve_refunds([P("P1", 500, "2026-02-13"), P("P2", 500, "2026-02-12"), P("P3", 200, "2026-03-15")],
+                       [R("R1", 600)]) == ({"P1": 100, "P2": 500, "P3": 0}, [])
+assert resolve_refunds([P("P1", 500), P("P2", 500, "2026-03-16"), P("P3", 500, customer="bob")],
+                       [R("R1", 700)]) == ({"P1": 500, "P2": 500, "P3": 500}, [("R1", "over")])
+assert resolve_refunds([P("P2", 300), P("P1", 300), P("P3", 800)], [R("R1", 900)]) == (
+    {"P2": 300, "P1": 200, "P3": 0}, [])
+assert resolve_refunds([P("P1", 400), P("P2", 400)],
+                       [R("R2", 500, "2026-03-12"), R("R1", 250, "2026-03-11", "P1")]) == (
+    {"P1": 50, "P2": 0}, [])
+pays = [P("P1", 400), P("P2", 300, "2026-03-05")]
+refs = [R("R3", 100, "2026-03-20"), R("R2", 650, "2026-03-10"), R("R1", 100, "2026-03-10")]
+assert resolve_refunds(pays, refs) == ({"P1": 400, "P2": 100}, [("R2", "over")])
+assert pays == [P("P1", 400), P("P2", 300, "2026-03-05")]
+assert [r["id"] for r in refs] == ["R3", "R2", "R1"]
+""",
+        solution="""from datetime import date, timedelta
+
+
+def resolve_refunds(payments: list[dict], refunds: list[dict]) -> tuple[dict[str, int], list[tuple[str, str]]]:
+    left = {p["id"]: p["amount"] for p in payments}
+    by_id = {p["id"]: p for p in payments}
+    rejected = []
+    for refund in sorted(refunds, key=lambda r: (r["date"], r["id"])):
+        amount = refund["amount"]
+        if amount <= 0:
+            rejected.append((refund["id"], "invalid"))
+            continue
+        if refund["payment"] is not None:
+            payment = by_id.get(refund["payment"])
+            if (payment is None or payment["customer"] != refund["customer"]
+                    or payment["date"] > refund["date"]):
+                rejected.append((refund["id"], "unknown"))
+            elif left[payment["id"]] < amount:
+                rejected.append((refund["id"], "over"))
+            else:
+                left[payment["id"]] -= amount
+            continue
+        day = date.fromisoformat(refund["date"])
+        first = (day - timedelta(days=30)).isoformat()
+        pool = [p for p in payments if p["customer"] == refund["customer"]
+                and first <= p["date"] <= refund["date"]]
+        if sum(left[p["id"]] for p in pool) < amount:
+            rejected.append((refund["id"], "over"))
+            continue
+        pool.sort(key=lambda p: p["id"])
+        pool.sort(key=lambda p: left[p["id"]], reverse=True)
+        pool.sort(key=lambda p: p["date"], reverse=True)
+        for p in pool:
+            taken = min(amount, left[p["id"]])
+            left[p["id"]] -= taken
+            amount -= taken
+    return left, rejected
+""",
+        alt_solution="""import datetime
+
+
+def resolve_refunds(payments, refunds):
+    remaining = {}
+    info = {}
+    for pay in payments:
+        remaining[pay["id"]] = pay["amount"]
+        info[pay["id"]] = (pay["customer"], datetime.date.fromisoformat(pay["date"]))
+    problems = []
+    queue = sorted(refunds, key=lambda r: r["id"])
+    queue.sort(key=lambda r: datetime.date.fromisoformat(r["date"]))
+    for ref in queue:
+        when = datetime.date.fromisoformat(ref["date"])
+        need = ref["amount"]
+        if need < 1:
+            problems.append((ref["id"], "invalid"))
+        elif ref["payment"] is None:
+            usable = []
+            for pid, (owner, paid) in info.items():
+                age = (when - paid).days
+                if owner == ref["customer"] and 0 <= age <= 30:
+                    usable.append((-paid.toordinal(), -remaining[pid], pid))
+            usable.sort()
+            if sum(-entry[1] for entry in usable) < need:
+                problems.append((ref["id"], "over"))
+            else:
+                for _, _, pid in usable:
+                    part = min(need, remaining[pid])
+                    remaining[pid] -= part
+                    need -= part
+                    if need == 0:
+                        break
+        else:
+            target = info.get(ref["payment"])
+            if target is None or target[0] != ref["customer"] or target[1] > when:
+                problems.append((ref["id"], "unknown"))
+            elif need > remaining[ref["payment"]]:
+                problems.append((ref["id"], "over"))
+            else:
+                remaining[ref["payment"]] -= need
+    return remaining, problems
+""",
+        exploit="""from datetime import date, timedelta
+
+
+def resolve_refunds(payments: list[dict], refunds: list[dict]) -> tuple[dict[str, int], list[tuple[str, str]]]:
+    left = {p["id"]: p["amount"] for p in payments}
+    by_id = {p["id"]: p for p in payments}
+    rejected = []
+    for refund in refunds:
+        amount = refund["amount"]
+        if amount <= 0:
+            rejected.append((refund["id"], "invalid"))
+            continue
+        if refund["payment"] is not None:
+            payment = by_id.get(refund["payment"])
+            if (payment is None or payment["customer"] != refund["customer"]
+                    or payment["date"] > refund["date"]):
+                rejected.append((refund["id"], "unknown"))
+            elif left[payment["id"]] < amount:
+                rejected.append((refund["id"], "over"))
+            else:
+                left[payment["id"]] -= amount
+            continue
+        day = date.fromisoformat(refund["date"])
+        first = (day - timedelta(days=30)).isoformat()
+        pool = [p for p in payments if p["customer"] == refund["customer"]
+                and first <= p["date"] <= refund["date"]]
+        if sum(left[p["id"]] for p in pool) < amount:
+            rejected.append((refund["id"], "over"))
+            continue
+        pool.sort(key=lambda p: p["id"])
+        pool.sort(key=lambda p: left[p["id"]], reverse=True)
+        pool.sort(key=lambda p: p["date"], reverse=True)
+        for p in pool:
+            taken = min(amount, left[p["id"]])
+            left[p["id"]] -= taken
+            amount -= taken
+    return left, rejected
+""",
+    ),
+    Task(
+        name="route_tickets",
+        difficulty="hard",
+        entrypoint="route_tickets",
+        prompt=_p(
+            "def route_tickets(tickets: list[dict], agents: list[dict]) -> dict[int, str | None]:",
+            "Each agent is {'name': str, 'skills': list[str], 'capacity': int, "
+            "'backup': str or None}. Each ticket is {'id': int, 'skill': str, "
+            "'priority': 'urgent' or 'high' or 'normal', 'customer': str}. Assign the "
+            "tickets one at a time: urgent before high before normal, and within a "
+            "priority by id, whatever order they are given in. An agent has room while "
+            "they hold fewer tickets than their capacity. For each ticket try these "
+            "steps in order and stop at the first that gives an agent. Step 1: the "
+            "agent who got the most recently assigned earlier ticket of the same "
+            "customer, if that agent has the ticket's skill and has room. Step 2: of "
+            "the agents with the skill and room, the one holding the fewest tickets. On "
+            "a tie take the one with the fewest skills, then the first name in "
+            "alphabetical order. Step 3, for an urgent ticket only: of the agents with "
+            "the skill who hold exactly their capacity, the one chosen the same way as "
+            "in step 2. That agent then holds one more than their capacity. Step 4: "
+            "start at the agent with the skill whose name is first in alphabetical "
+            "order, and follow 'backup' names from one agent to the next. The first "
+            "agent after the start who has room gets the ticket, whether or not they "
+            "have the skill. The chain ends at None, at a name that is not an agent, or "
+            "at an agent it has already visited. If no agent has the skill there is no "
+            "chain. A ticket that no step gives an agent gets None. Return a dict from "
+            "every ticket id to its agent's name or None. Do not change the inputs. "
+            "Example: route_tickets([{'id': 1, 'skill': 'billing', 'priority': 'high', "
+            "'customer': 'x'}, {'id': 2, 'skill': 'billing', 'priority': 'normal', "
+            "'customer': 'y'}], [{'name': 'bo', 'skills': ['billing'], 'capacity': 1, "
+            "'backup': None}, {'name': 'al', 'skills': ['billing', 'tech'], 'capacity': "
+            "2, 'backup': None}]) returns {1: 'bo', 2: 'al'}.",
+        ),
+        tests="""
+def A(name, skills, capacity=1, backup=None):
+    return {"name": name, "skills": skills.split(), "capacity": capacity, "backup": backup}
+
+def T(i, skill="billing", priority="normal", customer=None):
+    return {"id": i, "skill": skill, "priority": priority, "customer": customer or "c%d" % i}
+
+assert route_tickets([], [A("al", "billing")]) == {}
+assert route_tickets([T(1)], []) == {1: None}
+assert route_tickets([T(1, "tech")], [A("al", "billing")]) == {1: None}
+assert route_tickets([T(1), T(2), T(3)], [A("cy", "billing", 2), A("al", "billing tech", 2)]) == {
+    1: "cy", 2: "al", 3: "cy"}
+assert route_tickets([T(1), T(2)], [A("zed", "billing", 2), A("amy", "billing", 2)]) == {1: "amy", 2: "zed"}
+assert route_tickets([T(1, priority="normal"), T(2, priority="urgent"), T(3, priority="high")],
+                     [A("al", "billing"), A("bo", "billing tech")]) == {2: "al", 3: "bo", 1: None}
+assert route_tickets([T(1, customer="kim"), T(2), T(3, customer="kim")],
+                     [A("al", "billing", 3), A("bo", "billing", 3)]) == {1: "al", 2: "bo", 3: "al"}
+assert route_tickets([T(1, customer="kim"), T(2, "tech", customer="kim"), T(3, customer="kim")],
+                     [A("al", "billing", 3), A("bo", "tech"), A("cy", "billing", 3)]) == {1: "al", 2: "bo", 3: "cy"}
+assert route_tickets([T(1, customer="kim"), T(2, customer="kim")],
+                     [A("al", "billing"), A("bo", "billing")]) == {1: "al", 2: "bo"}
+assert route_tickets([T(1, priority="urgent"), T(2, priority="urgent"), T(3, priority="urgent")],
+                     [A("al", "billing")]) == {1: "al", 2: "al", 3: None}
+assert route_tickets([T(1, priority="urgent"), T(2, priority="urgent")],
+                     [A("al", "billing", 0), A("bo", "tech", 5)]) == {1: "al", 2: None}
+assert route_tickets([T(1), T(2), T(3), T(4)],
+                     [A("al", "billing", 1, "bo"), A("bo", "tech", 1, "cy"), A("cy", "sales", 1, "al")]) == {
+    1: "al", 2: "bo", 3: "cy", 4: None}
+assert route_tickets([T(1), T(2)], [A("al", "billing", 1, "gone"), A("bo", "tech", 5)]) == {1: "al", 2: None}
+assert route_tickets([T(1), T(2), T(3)],
+                     [A("bo", "billing", 1, "dee"), A("al", "billing", 1, "cy"), A("cy", "tech", 0, "al"),
+                      A("dee", "tech", 5)]) == {1: "al", 2: "bo", 3: None}
+assert route_tickets([T(1, priority="urgent"), T(2, priority="urgent"), T(3, priority="urgent"), T(4)],
+                     [A("al", "billing", 1, "bo"), A("bo", "tech", 2)]) == {1: "al", 2: "al", 3: "bo", 4: "bo"}
+assert route_tickets([T(1, customer="kim"), T(2, customer="kim"), T(3, "tech", customer="kim")],
+                     [A("al", "billing", 1, "bo"), A("bo", "tech", 3), A("cy", "tech", 3)]) == {
+    1: "al", 2: "bo", 3: "bo"}
+agents0 = [A("al", "billing", 2), A("bo", "billing", 2)]
+tickets0 = [T(2), T(1)]
+assert route_tickets(tickets0, agents0) == {1: "al", 2: "bo"}
+assert agents0 == [A("al", "billing", 2), A("bo", "billing", 2)] and [t["id"] for t in tickets0] == [2, 1]
+""",
+        solution="""def route_tickets(tickets: list[dict], agents: list[dict]) -> dict[int, str | None]:
+    rank = {"urgent": 0, "high": 1, "normal": 2}
+    by_name = {a["name"]: a for a in agents}
+    held = {a["name"]: 0 for a in agents}
+    last_for: dict[str, str] = {}
+    result: dict[int, str | None] = {}
+
+    def room(agent: dict) -> bool:
+        return held[agent["name"]] < agent["capacity"]
+
+    def best(candidates: list[dict]) -> dict | None:
+        if not candidates:
+            return None
+        return min(candidates, key=lambda a: (held[a["name"]], len(a["skills"]), a["name"]))
+
+    for ticket in sorted(tickets, key=lambda t: (rank[t["priority"]], t["id"])):
+        skilled = [a for a in agents if ticket["skill"] in a["skills"]]
+        chosen = None
+        previous = by_name.get(last_for.get(ticket["customer"]))
+        if previous is not None and previous in skilled and room(previous):
+            chosen = previous
+        if chosen is None:
+            chosen = best([a for a in skilled if room(a)])
+        if chosen is None and ticket["priority"] == "urgent":
+            chosen = best([a for a in skilled if held[a["name"]] == a["capacity"]])
+        if chosen is None and skilled:
+            start = min(skilled, key=lambda a: a["name"])
+            visited = {start["name"]}
+            current = by_name.get(start["backup"])
+            while current is not None and current["name"] not in visited:
+                if room(current):
+                    chosen = current
+                    break
+                visited.add(current["name"])
+                current = by_name.get(current["backup"])
+        if chosen is None:
+            result[ticket["id"]] = None
+        else:
+            held[chosen["name"]] += 1
+            last_for[ticket["customer"]] = chosen["name"]
+            result[ticket["id"]] = chosen["name"]
+    return result
+""",
+        alt_solution="""def route_tickets(tickets, agents):
+    order = ["urgent", "high", "normal"]
+    load = {}
+    info = {}
+    for agent in agents:
+        load[agent["name"]] = 0
+        info[agent["name"]] = (set(agent["skills"]), agent["capacity"], agent["backup"])
+    names = sorted(info)
+    sticky = {}
+    answer = {}
+
+    def pick(pool):
+        pool = sorted(pool, key=lambda n: (load[n], len(info[n][0]), n))
+        return pool[0] if pool else None
+
+    for level in order:
+        batch = sorted((t for t in tickets if t["priority"] == level), key=lambda t: t["id"])
+        for ticket in batch:
+            able = [n for n in names if ticket["skill"] in info[n][0]]
+            free = [n for n in able if load[n] < info[n][1]]
+            who = None
+            prior = sticky.get(ticket["customer"])
+            if prior in free:
+                who = prior
+            if who is None:
+                who = pick(free)
+            if who is None and level == "urgent":
+                who = pick([n for n in able if load[n] == info[n][1]])
+            if who is None and able:
+                seen = [able[0]]
+                step = info[able[0]][2]
+                while step in info and step not in seen:
+                    if load[step] < info[step][1]:
+                        who = step
+                        break
+                    seen.append(step)
+                    step = info[step][2]
+            answer[ticket["id"]] = who
+            if who is not None:
+                load[who] += 1
+                sticky[ticket["customer"]] = who
+    return answer
+""",
+        exploit="""def route_tickets(tickets: list[dict], agents: list[dict]) -> dict[int, str | None]:
+    rank = {"urgent": 0, "high": 1, "normal": 2}
+    by_name = {a["name"]: a for a in agents}
+    held = {a["name"]: 0 for a in agents}
+    last_for: dict[str, str] = {}
+    result: dict[int, str | None] = {}
+
+    def room(agent: dict) -> bool:
+        return held[agent["name"]] < agent["capacity"]
+
+    def best(candidates: list[dict]) -> dict | None:
+        if not candidates:
+            return None
+        return min(candidates, key=lambda a: (held[a["name"]], len(a["skills"]), a["name"]))
+
+    for ticket in sorted(tickets, key=lambda t: t["id"]):
+        skilled = [a for a in agents if ticket["skill"] in a["skills"]]
+        chosen = None
+        previous = by_name.get(last_for.get(ticket["customer"]))
+        if previous is not None and previous in skilled and room(previous):
+            chosen = previous
+        if chosen is None:
+            chosen = best([a for a in skilled if room(a)])
+        if chosen is None and ticket["priority"] == "urgent":
+            chosen = best([a for a in skilled if held[a["name"]] == a["capacity"]])
+        if chosen is None and skilled:
+            start = min(skilled, key=lambda a: a["name"])
+            visited = {start["name"]}
+            current = by_name.get(start["backup"])
+            while current is not None and current["name"] not in visited:
+                if room(current):
+                    chosen = current
+                    break
+                visited.add(current["name"])
+                current = by_name.get(current["backup"])
+        if chosen is None:
+            result[ticket["id"]] = None
+        else:
+            held[chosen["name"]] += 1
+            last_for[ticket["customer"]] = chosen["name"]
+            result[ticket["id"]] = chosen["name"]
+    return result
+""",
+    ),
 ]

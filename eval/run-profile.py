@@ -74,15 +74,18 @@ PROFILES: dict[str, list[list[str]]] = {
     "quality": [
         ["run-content.py", "--tasks", "seo_section", "section_clinic", "section_roaster",
          "section_solar", "check_cycle", "check_clinic", "check_roaster", "check_solar",
-         "--attempts", "3"],
+         "rewrite_cycle", "rewrite_roaster", "letter_clinic", "letter_grocer",
+         "answer_clinic", "answer_grocer", "--attempts", "3"],
         # Rule-heavy coding, thinking off and then on, so the readout shows what
         # thinking buys each model and what it costs. A thinking reply needs longer
         # than the 120 s default.
         ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
-         "score_job", "allocate_stock", "work_minutes", "--attempts", "3"],
+         "score_job", "allocate_stock", "work_minutes", "resolve_refunds", "route_tickets",
+         "--attempts", "3"],
         # Two attempts with thinking on: a reply takes minutes (Casey, 2026-12-05).
         ["run-code.py", "--tasks", "merge_contacts", "double_booked", "merge_config",
-         "score_job", "allocate_stock", "work_minutes", "--attempts", "2",
+         "score_job", "allocate_stock", "work_minutes", "resolve_refunds", "route_tickets",
+         "--attempts", "2",
          "--thinking", "on", "--timeout", "300"],
         # Long context: nine tasks in a document of about 109,000 tokens, the three
         # default multi-hop tasks and the six long-context ones. One attempt,

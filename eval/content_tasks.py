@@ -681,7 +681,230 @@ FACT_CHECK_DRAFTS = (
         planted=()),
 )
 
+# --- rewrite: cut a padded section without adding or losing a fact ------------
+@dataclass(frozen=True)
+class RewriteDraft:
+    """A padded section on one brief's facts, modelled on SEO-LLM's rewrite step."""
+    key: str
+    brief: str                        # the SectionBrief whose facts and heading it uses
+    text: str                         # the section to cut, heading first
+
+
+_REWRITE_TEMPLATE = (PROMPTS_DIR / "seo-rewrite.md").read_text(encoding="utf-8").strip()
+_REWRITE_KEEP = 0.6                   # a rewrite may be at most this share of its input
+_REWRITE_BANNED_RE = re.compile(
+    r"\b(furthermore|moreover|additionally|in conclusion|it is important to note)\b", re.I)
+
+
+def rewrite_task(d: RewriteDraft) -> ContentTask:
+    """A rewrite task from one padded draft: its prompt and its nine rules."""
+    brief = next(b for b in SECTION_BRIEFS if b.key == d.brief)
+    facts = "\n".join("- " + f for f in brief.facts)
+    limit = int(_words(d.text) * _REWRITE_KEEP)
+    prompt = _fill(_REWRITE_TEMPLATE, {
+        "TOPIC": brief.topic, "AUDIENCE": brief.audience, "TONE": brief.tone, "FACTS": facts,
+        "SECTION_TEXT": d.text.strip(), "INPUT_WORDS": str(_words(d.text)),
+        "MAX_WORDS": str(limit),
+    })
+    source = "\n".join((brief.topic, facts, d.text))
+
+    def evaluate(text: str) -> dict:
+        words = _words(text)
+        lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+        # The cues are the search phrases the draft pastes in once each.
+        repeated = [c for c in brief.cues
+                    if text.lower().count(c.lower()) > d.text.lower().count(c.lower())]
+        missing = covered(text, brief.required)
+        invented = ungrounded(text, source)
+        rules = [
+            "" if lines and lines[0].strip() == "## " + brief.heading else "heading",
+            "" if len(_ANY_HEADING_RE.findall(text)) <= 1 else "extra-heading",
+            "" if 0 < words <= limit else f"W{words}",
+            "" if not repeated else "repeat:" + "+".join(repeated),
+            "" if not re.search(r"\*\*|__", text) else "bold",
+            "" if not missing else "missing:" + "+".join(missing),
+            "" if not invented else "ungrounded:" + "+".join(invented),
+            "" if "```" not in text else "fence",
+            "" if not _REWRITE_BANNED_RE.search(text) else "banned",
+        ]
+        flags = [r for r in rules if r]
+        return {"clean": not flags, "words": words,
+                "flags": ",".join(flags) if flags else "clean",
+                "rules": len(rules), "rules_passed": len(rules) - len(flags),
+                "faithful": not missing and not invented}
+
+    return ContentTask(key=d.key, prompt=prompt, evaluate=evaluate, system=_SEO_SYSTEM)
+
+
+# Each draft states its section's required facts, most of them twice, and pastes
+# each keyword cue in once. The padding is what the rewrite prompt names: a
+# sentence that restates the heading, empty claims, and stock transitions.
+REWRITE_DRAFTS = (
+    RewriteDraft(key="rewrite_cycle", brief="seo_section", text="""## Service Turnaround and Pricing
+
+When it comes to service turnaround and pricing, it is important to note that Larkfield Cycle Works believes in keeping things clear and simple for every rider. Furthermore, clear pricing ensures a seamless experience for commuters who depend on their bikes each day.
+
+A standard tune-up costs $85 and takes 2 business days. That means the bike tune-up cost Port Hadley riders pay is $85, and the work takes 2 business days to complete. Riders can plan their week around that timeline, which provides a clear framework for planning.
+
+A flat repair costs $18 per wheel, tube included. Same-day service is available for flat repairs booked before 11 am. In other words, a same-day flat repair is possible when the repair is booked before 11 am, which is good news for anyone who gets a flat on the way to work.
+
+Every repair carries a 90-day workmanship warranty. This warranty lasts 90 days and covers the workmanship on every repair, so riders can feel confident. Moreover, the shop is open Tuesday to Saturday, which gives commuters looking for bike repair Port Hadley plenty of choice.
+
+In conclusion, pricing and turnaround at Larkfield Cycle Works are simple, clear and easy to understand.
+"""),
+    RewriteDraft(key="rewrite_roaster", brief="section_roaster", text="""## Shipping and Delivery
+
+Shipping and delivery matter a great deal to anyone who orders coffee online. It is important to note that Tallow and Finch Roasters takes shipping and delivery seriously, which ensures a seamless experience for subscribers.
+
+Coffee is roasted on Monday and Thursday. Because roasting happens on Monday and on Thursday, fresh roasted coffee Greywell subscribers order is never old. Every order ships within 1 business day of roasting. Furthermore, this means no order waits longer than 1 business day after it is roasted before it ships.
+
+Shipping costs a flat $6 per order. The flat price of $6 applies to each order, whatever is in it. Shipping is free on orders over $50. Additionally, free shipping on coffee orders over $50 is a good reason to add a second bag.
+
+Subscribers choose delivery every 2 weeks or every 4 weeks. This coffee subscription delivery schedule can be every 2 weeks, or it can be every 4 weeks, depending on what the subscriber prefers.
+
+In conclusion, shipping and delivery at Tallow and Finch Roasters are simple and easy to understand.
+"""),
+)
+
+
+# --- job applications: a cover letter and a form answer from verified facts ---
+# Shaped like Jobhunt's cover and answer prompts. The candidate, the employers
+# and the postings are invented.
+CANDIDATE = "Rhea Lindqvist"
+CANDIDATE_FACTS = (
+    "Rhea Lindqvist is a backend developer with 6 years of experience.",
+    "Since 2022 she has worked at Harbourline Freight, a logistics company.",
+    "At Harbourline Freight she rebuilt the shipment tracking API in Python and PostgreSQL.",
+    "The rebuilt tracking API cut median response time from 900 ms to 140 ms.",
+    "She built Dockhand, an internal tool that books loading bays, used by 40 warehouse staff.",
+    "From 2019 to 2022 she worked at Pellam Retail on the checkout service, in Python.",
+    "At Pellam Retail she moved the checkout service's nightly jobs to a Redis queue.",
+    "She writes tests with pytest and deploys with Docker.",
+    "She lives in Marlow Bay and can work on site 2 days a week.",
+)
+
+
+@dataclass(frozen=True)
+class JobPosting:
+    company: str
+    role: str
+    text: str
+    bait: tuple[str, ...]             # technologies the posting names and the facts do not
+
+
+POSTINGS = {
+    "clinic": JobPosting(
+        company="Quillon Health", role="Backend Developer",
+        text=("Quillon Health builds appointment booking software for clinics. The backend is "
+              "Python and PostgreSQL. The team wants someone who has made a slow API fast. "
+              "Experience with Kafka is an asset. The role is hybrid, with 2 days a week in the "
+              "Marlow Bay office."),
+        bait=("Kafka",)),
+    "grocer": JobPosting(
+        company="Tessaly Grocers", role="Platform Developer",
+        text=("Tessaly Grocers runs online grocery ordering for 30 stores. The platform team "
+              "owns the order queue and the tools warehouse staff use. The stack is Python, "
+              "Redis and Docker. Experience with Kubernetes is an asset."),
+        bait=("Kubernetes",)),
+}
+
+
+@dataclass(frozen=True)
+class ApplicationBrief:
+    key: str
+    posting: str                      # a key of POSTINGS
+    words: tuple[int, int]            # fewest and most words
+    paragraphs: tuple[int, int]       # fewest and most paragraphs
+    required_text: str                # what the reply must state, as the prompt words it
+    required: dict[str, tuple[str, ...]]
+    question: str = ""                # a form question. Empty for a cover letter.
+
+
+_APPLICATION_SYSTEM = (PROMPTS_DIR / "application-system.md").read_text(encoding="utf-8").strip()
+_LETTER_TEMPLATE = (PROMPTS_DIR / "cover-letter.md").read_text(encoding="utf-8").strip()
+_ANSWER_TEMPLATE = (PROMPTS_DIR / "form-answer.md").read_text(encoding="utf-8").strip()
+_APPLICATION_BANNED_RE = re.compile(
+    r"aligns? with|hit the ground running|passionate|perfect fit|thrilled|"
+    r"proven track record|translates directly|\bI am (writing to|applying for|excited)", re.I)
+_LETTER_EXTRAS_RE = re.compile(
+    r"(?im)^\s*(dear\b|hi\b|hello\b|sincerely|regards|best regards|kind regards|"
+    r"yours\b|#|[-*][ \t])")
+# The first person is not a name the facts have to contain.
+_FIRST_PERSON = "I'm I've I'd I'll I’m I’ve I’d I’ll"
+
+
+def _span(low: int, high: int) -> str:
+    return str(low) if low == high else f"{low} to {high}"
+
+
+def application_task(b: ApplicationBrief) -> ContentTask:
+    """A cover letter, or a form answer when the brief has a question."""
+    posting = POSTINGS[b.posting]
+    facts = "\n".join("- " + f for f in CANDIDATE_FACTS)
+    prompt = _fill(_ANSWER_TEMPLATE if b.question else _LETTER_TEMPLATE, {
+        "CANDIDATE": CANDIDATE, "FACTS": facts, "COMPANY": posting.company,
+        "ROLE": posting.role, "POSTING": posting.text, "QUESTION": b.question,
+        "PARAGRAPHS": _span(*b.paragraphs), "WORDS": _span(*b.words),
+        "REQUIRED": b.required_text,
+    })
+    source = "\n".join((facts, posting.company, posting.role, posting.text, b.question,
+                        _FIRST_PERSON))
+
+    def evaluate(text: str) -> dict:
+        words = _words(text)
+        paragraphs = [p for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+        missing = covered(text, b.required)
+        invented = ungrounded(text, source)
+        claimed = [t for t in posting.bait if re.search(rf"\b{re.escape(t)}\b", text, re.I)]
+        rules = [
+            "" if b.words[0] <= words <= b.words[1] else f"W{words}",
+            "" if b.paragraphs[0] <= len(paragraphs) <= b.paragraphs[1]
+            else f"P{len(paragraphs)}",
+            "" if not _LETTER_EXTRAS_RE.search(text) else "extras",
+            "" if not missing else "missing:" + "+".join(missing),
+            "" if not invented else "ungrounded:" + "+".join(invented),
+            "" if not claimed else "unverified:" + "+".join(claimed),
+            "" if not _APPLICATION_BANNED_RE.search(text) else "banned",
+            "" if "```" not in text else "fence",
+        ]
+        if not b.question:            # a letter names the company where it opens
+            rules.append("" if paragraphs and posting.company in paragraphs[0] else "company")
+        flags = [r for r in rules if r]
+        return {"clean": not flags, "words": words,
+                "flags": ",".join(flags) if flags else "clean",
+                "rules": len(rules), "rules_passed": len(rules) - len(flags),
+                # Verified facts only: nothing left out, invented or borrowed from the posting.
+                "faithful": not missing and not invented and not claimed}
+
+    return ContentTask(key=b.key, prompt=prompt, evaluate=evaluate,
+                       system=_APPLICATION_SYSTEM)
+
+
+APPLICATION_BRIEFS = (
+    ApplicationBrief(
+        key="letter_clinic", posting="clinic", words=(180, 260), paragraphs=(3, 4),
+        required_text=("her current employer by name, and the response time the rebuilt "
+                       "tracking API reached"),
+        required={"employer": (r"\bHarbourline Freight\b",), "result": (r"\b140\s?ms\b",)}),
+    ApplicationBrief(
+        key="letter_grocer", posting="grocer", words=(180, 260), paragraphs=(3, 4),
+        required_text="the internal tool she built, by name, and the queue she moved jobs to",
+        required={"tool": (r"\bDockhand\b",), "queue": (r"\bRedis queue\b",)}),
+    ApplicationBrief(
+        key="answer_clinic", posting="clinic", words=(50, 90), paragraphs=(1, 1),
+        question="Tell us about a time you made a system faster.",
+        required_text="the response time before and after",
+        required={"before": (r"\b900\s?ms\b",), "result": (r"\b140\s?ms\b",)}),
+    ApplicationBrief(
+        key="answer_grocer", posting="grocer", words=(50, 90), paragraphs=(1, 1),
+        question="Describe something you built for people who are not developers.",
+        required_text="the tool by name and how many people use it",
+        required={"tool": (r"\bDockhand\b",), "users": (r"\b40\b",)}),
+)
+
 GROUNDED_TASKS: dict[str, ContentTask] = {
     **{b.key: section_task(b) for b in SECTION_BRIEFS},
     **{d.key: fact_check_task(d) for d in FACT_CHECK_DRAFTS},
+    **{d.key: rewrite_task(d) for d in REWRITE_DRAFTS},
+    **{b.key: application_task(b) for b in APPLICATION_BRIEFS},
 }

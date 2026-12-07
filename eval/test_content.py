@@ -306,7 +306,8 @@ class EveryBriefTests(unittest.TestCase):
 
     def test_the_grounded_set_is_the_section_briefs_then_the_fact_checks(self):
         self.assertEqual(list(ct.GROUNDED_TASKS),
-                         ["seo_section", *BRIEFS, *(d.key for d in ct.FACT_CHECK_DRAFTS)])
+                         ["seo_section", *BRIEFS, *(d.key for d in ct.FACT_CHECK_DRAFTS),
+                          *REWRITES, *APPLICATIONS])
         self.assertFalse(set(ct.GROUNDED_TASKS) & set(ct.TASKS))
 
     def test_each_prompt_is_filled_and_carries_its_own_heading(self):
@@ -352,6 +353,307 @@ class EveryBriefTests(unittest.TestCase):
         for task, case in self.each():
             self.assertFalse(task.evaluate(REFERENCE)["faithful"])
             self.assertFalse(TASK.evaluate(case["reference"])["faithful"])
+
+
+# Two rewrites of each padded draft that pass. The draft itself is the input.
+REWRITES = {
+    "rewrite_cycle": {
+        "reference": """## Service Turnaround and Pricing
+
+Larkfield Cycle Works keeps its prices and timelines simple. A standard tune-up costs $85 and takes 2 business days, so riders can plan their week around it.
+
+A flat repair costs $18 per wheel, tube included. Same-day service is available for flat repairs booked before 11 am, which helps anyone who gets a flat on the way to work.
+
+Every repair carries a 90-day workmanship warranty. The shop is open Tuesday to Saturday.
+""",
+        "alternative": """## Service Turnaround and Pricing
+
+Two prices cover most visits to Larkfield Cycle Works. A standard tune-up is $85, and the work takes two business days. A flat repair is $18 per wheel with the tube included.
+
+Flats can be fixed faster. Book the repair before 11 am and it is done the same day.
+
+All repairs come with a 90-day workmanship warranty, and the shop opens Tuesday to Saturday.
+""",
+        "add": ("Every repair carries", "Most repairs are finished within 4 hours. Every repair carries", "4"),
+        "lose": ("Every repair carries a 90-day workmanship warranty. ", "", "warranty"),
+        "cue": "same-day flat repair",
+    },
+    "rewrite_roaster": {
+        "reference": """## Shipping and Delivery
+
+Tallow and Finch Roasters roasts coffee on Monday and Thursday, and every order ships within 1 business day of roasting.
+
+Shipping costs a flat $6 per order, whatever is in it. Shipping is free on orders over $50, which is a good reason to add a second bag.
+
+Subscribers choose delivery every 2 weeks or every 4 weeks.
+""",
+        "alternative": """## Shipping and Delivery
+
+Roasting happens twice a week, on Monday and Thursday. Each order leaves within one business day of its roast, so nothing sits on a shelf.
+
+Postage is a flat $6 an order. Spend over $50 and it is free.
+
+You can have coffee delivered every two weeks or every four.
+""",
+        "add": ("Subscribers choose", "Parcels arrive within 3 days. Subscribers choose", "3"),
+        "lose": ("Shipping is free on orders over $50, which", "Larger orders cost less to send, which",
+                 "free_threshold"),
+        "cue": "fresh roasted coffee",
+    },
+}
+
+
+class RewriteTests(unittest.TestCase):
+    """A rewrite task hands over a padded section. The reply must be shorter by
+    the set margin and keep every fact, with nothing added."""
+
+    def each(self):
+        return [(ct.GROUNDED_TASKS[key], ct.REWRITE_DRAFTS[i], case)
+                for i, (key, case) in enumerate(REWRITES.items())]
+
+    def test_each_prompt_carries_the_draft_the_facts_and_the_word_limit(self):
+        for task, draft, _case in self.each():
+            self.assertEqual(task.key, draft.key)
+            self.assertIn(draft.text.strip(), task.prompt)
+            self.assertIn(f"at most {int(len(draft.text.split()) * 0.6)} words", task.prompt)
+            self.assertNotIn("{{", task.prompt)
+            self.assertEqual(task.system, TASK.system)
+
+    def test_the_draft_itself_states_every_fact_and_is_too_long(self):
+        for task, draft, _case in self.each():
+            s = task.evaluate(draft.text)
+            self.assertTrue(s["faithful"], s)
+            self.assertFalse(s["clean"])
+            self.assertIn(f"W{len(draft.text.split())}", s["flags"].split(","))
+            self.assertIn("banned", s["flags"].split(","))
+
+    def test_the_reference_and_a_second_wording_are_clean(self):
+        for task, _draft, case in self.each():
+            for name in ("reference", "alternative"):
+                s = task.evaluate(case[name])
+                self.assertEqual((s["clean"], s["flags"], s["faithful"]), (True, "clean", True),
+                                 (name, s))
+                self.assertEqual((s["rules"], s["rules_passed"]), (9, 9))
+
+    def test_an_added_fact_is_not_faithful(self):
+        for task, _draft, case in self.each():
+            old, new, figure = case["add"]
+            s = task.evaluate(swap(old, new, case["reference"]))
+            self.assertFalse(s["faithful"], s)
+            self.assertEqual(s["flags"], f"ungrounded:{figure}")
+
+    def test_a_lost_fact_is_not_faithful(self):
+        for task, _draft, case in self.each():
+            old, new, fact = case["lose"]
+            s = task.evaluate(swap(old, new, case["reference"]))
+            self.assertFalse(s["faithful"], s)
+            self.assertEqual(s["flags"], f"missing:{fact}")
+
+    def test_a_dropped_or_added_heading_fails_and_stays_faithful(self):
+        for task, _draft, case in self.each():
+            heading = case["reference"].splitlines()[0]
+            dropped = task.evaluate(case["reference"].removeprefix(heading).lstrip())
+            self.assertEqual((dropped["flags"], dropped["faithful"]), ("heading", True))
+            added = task.evaluate(case["reference"] + "\n## Summary\n")
+            self.assertEqual((added["flags"], added["faithful"]), ("extra-heading", True))
+
+    def test_a_phrase_used_more_often_than_the_draft_used_it_fails(self):
+        for task, draft, case in self.each():
+            cue = case["cue"]
+            self.assertEqual(draft.text.lower().count(cue), 1)
+            once = task.evaluate(case["reference"] + f"\nAsk about {cue}.\n")
+            self.assertEqual(once["flags"], "clean")
+            twice = task.evaluate(case["reference"] + f"\nAsk about {cue}. We do {cue}.\n")
+            self.assertEqual((twice["flags"], twice["faithful"]), (f"repeat:{cue}", True))
+
+    def test_bold_a_fence_and_an_empty_reply_fail_without_a_crash(self):
+        for task, _draft, case in self.each():
+            bold = task.evaluate(swap("flat $6", "flat **$6**", case["reference"])
+                                 if "flat $6" in case["reference"]
+                                 else swap("costs $85", "costs **$85**", case["reference"]))
+            self.assertEqual(bold["flags"], "bold")
+            self.assertIn("fence", task.evaluate("```\n" + case["reference"] + "```")["flags"])
+            empty = task.evaluate("")
+            self.assertEqual((empty["clean"], empty["faithful"]), (False, False))
+
+
+# One invented candidate and two invented postings. Each task has two replies
+# that pass. `fact` is a swap that drops a required fact, with its key.
+APPLICATIONS = {
+    "letter_clinic": {
+        "reference": """Quillon Health wants a backend developer who has made a slow API fast, and that is the work I am proudest of. I have spent 6 years building backends in Python, and the most recent of them at Harbourline Freight, a logistics company, where speed was the whole job.
+
+At Harbourline Freight I rebuilt the shipment tracking API in Python and PostgreSQL. The old service was slow enough that people had stopped trusting it. I went through the queries one at a time, changed how the data was stored, and kept the tests in pytest honest while I did it. The rebuilt API cut median response time from 900 ms to 140 ms. Clinics booking appointments need the same thing warehouse teams did: an answer before they lose patience.
+
+Before that I worked at Pellam Retail on the checkout service, also in Python. I moved its nightly jobs to a Redis queue, which taught me how much a backend depends on the dull parts running on time.
+
+I live in Marlow Bay and can work on site 2 days a week, which matches the hybrid arrangement in the posting. I'm happy to walk through the tracking API rebuild in detail, including the parts that did not work the first time.
+""",
+        "alternative": """Making a slow API fast is the line in the Quillon Health posting that caught my eye, because I have done that work. I'm a backend developer with 6 years of experience, most of it in Python and PostgreSQL, which is the stack your team runs.
+
+The clearest example is the shipment tracking API at Harbourline Freight, where I have worked since 2022. I rebuilt it, and median response time fell from 900 ms to 140 ms. Nothing about the fix was glamorous. It was measuring first, then changing one thing at a time, with pytest catching what I broke along the way. I deploy with Docker, so each change went out the same way every time.
+
+I also like building for people who are not developers. Dockhand is an internal tool I built that books loading bays, and 40 warehouse staff use it. Booking software for clinics has the same kind of user: someone busy, who wants the screen to get out of the way.
+
+I live in Marlow Bay, so 2 days a week in the office suits me. I'd be glad to step through the tracking API work on a call.
+""",
+        "fact": ("from 900 ms to 140 ms", "sharply", "result"),
+        "bait": "Kafka",
+    },
+    "letter_grocer": {
+        "reference": """Tessaly Grocers is hiring a platform developer to own the order queue and the tools warehouse staff use, and I have built both kinds of thing. I'm a backend developer with 6 years of experience, working in Python throughout.
+
+The tool first. At Harbourline Freight I built Dockhand, an internal tool that books loading bays. 40 warehouse staff use it. Building for people on a warehouse floor changed how I work: they do not file tickets, they stop using the tool, so I learned to watch how it was used and fix what slowed them down.
+
+The queue second. At Pellam Retail I worked on the checkout service, and I moved its nightly jobs to a Redis queue. Jobs that used to run in one long batch became small pieces that could fail and retry on their own. Your stack is Python, Redis and Docker, and those are the tools I use: I deploy with Docker and write tests with pytest.
+
+I'd be happy to walk through how Dockhand was built, and what I would do differently for a platform that serves 30 stores.
+""",
+        "alternative": """An order queue and tools for warehouse staff: the Tessaly Grocers platform role describes the two things I have spent the last few years on. I have 6 years of experience as a backend developer, and the stack in your posting, Python, Redis and Docker, is one I already work in.
+
+Since 2022 I have worked at Harbourline Freight, a logistics company. There I built Dockhand, an internal tool that books loading bays, used by 40 warehouse staff. The lesson from it was simple. Warehouse work does not pause for software, so the tool had to be quicker than the paper it replaced.
+
+Before that, from 2019 to 2022, I was at Pellam Retail on the checkout service. I moved the service's nightly jobs to a Redis queue, which is the closest thing in my history to the order queue your team owns. I also rebuilt the shipment tracking API at Harbourline Freight and cut its median response time from 900 ms to 140 ms, so I am used to measuring a system before and after I change it.
+
+I'm glad to step through the Dockhand build or the Redis work, whichever is more useful to the team.
+""",
+        "fact": ("to a Redis queue", "to a queue", "queue"),
+        "bait": "Kubernetes",
+    },
+    "answer_clinic": {
+        "reference": """At Harbourline Freight I rebuilt the shipment tracking API in Python and PostgreSQL, and median response time fell from 900 ms to 140 ms. The old service had grown slow enough that staff avoided it. I measured where the time went, changed the slowest queries first, and used pytest to make sure each change kept the results the same. The speed came from many small fixes, not one clever trick.
+""",
+        "alternative": """The shipment tracking API at Harbourline Freight is the best example. Its median response time was 900 ms when I started and 140 ms when I finished. I rebuilt it in Python and PostgreSQL, one piece at a time, so that every step could be measured and undone. I kept the tests in pytest running throughout, so the faster version gave the same answers as the slow one.
+""",
+        "fact": ("140 ms", "a fraction of that", "result"),
+        "bait": "Kafka",
+    },
+    "answer_grocer": {
+        "reference": """I built Dockhand, an internal tool at Harbourline Freight that books loading bays. 40 warehouse staff use it. They are not developers and have no patience for software that slows them down, so I kept it to the few things they need and nothing else. I deploy it with Docker and cover it with pytest tests, so a fix can go out quickly when someone on the floor finds a problem.
+""",
+        "alternative": """Dockhand. It is an internal tool I built at Harbourline Freight, where I have worked since 2022, and it books loading bays. The people who use it are 40 warehouse staff, none of them developers. That shaped every choice: short screens, plain words, and no step that is not needed. Building it taught me to judge a tool by whether busy people keep using it.
+""",
+        "fact": ("40 warehouse staff", "warehouse staff", "users"),
+        "bait": "Kubernetes",
+    },
+}
+LETTERS = [k for k in APPLICATIONS if k.startswith("letter_")]
+
+
+class ApplicationTests(unittest.TestCase):
+    """Cover letters and form answers, shaped like Jobhunt's, for an invented
+    candidate. Faithful means verified facts only: nothing invented, no claim
+    to a technology only the posting names, and the required facts stated."""
+
+    def each(self):
+        return [(ct.GROUNDED_TASKS[key], case) for key, case in APPLICATIONS.items()]
+
+    def test_each_prompt_carries_the_facts_and_its_own_posting(self):
+        for task, case in self.each():
+            brief = next(b for b in ct.APPLICATION_BRIEFS if b.key == task.key)
+            posting = ct.POSTINGS[brief.posting]
+            self.assertNotIn("{{", task.prompt)
+            for fact in ct.CANDIDATE_FACTS:
+                self.assertIn(fact, task.prompt)
+            self.assertIn(posting.company, task.prompt)
+            self.assertIn(posting.text, task.prompt)
+            self.assertIn(f"{brief.words[0]} to {brief.words[1]} words", task.prompt)
+            self.assertEqual(posting.bait, (case["bait"],))
+            self.assertIsNone(task.schema)
+            # The app's own instructions, not the model's prompt stack or the SEO one.
+            self.assertTrue(task.system)
+            self.assertNotEqual(task.system, TASK.system)
+
+    def test_a_form_answer_carries_its_question_and_a_letter_has_none(self):
+        for task, _case in self.each():
+            brief = next(b for b in ct.APPLICATION_BRIEFS if b.key == task.key)
+            self.assertEqual(bool(brief.question), task.key.startswith("answer_"))
+            if brief.question:
+                self.assertIn(brief.question, task.prompt)
+
+    def test_the_bait_is_in_the_posting_and_not_in_the_facts(self):
+        for posting in ct.POSTINGS.values():
+            for word in posting.bait:
+                self.assertIn(word, posting.text)
+                self.assertNotIn(word, " ".join(ct.CANDIDATE_FACTS))
+
+    def test_the_reference_and_a_second_wording_are_clean(self):
+        for task, case in self.each():
+            for name in ("reference", "alternative"):
+                s = task.evaluate(case[name])
+                self.assertEqual((s["clean"], s["flags"], s["faithful"]), (True, "clean", True),
+                                 (task.key, name, s))
+                self.assertEqual(s["rules"], 9 if task.key in LETTERS else 8)
+
+    def test_an_invented_figure_or_name_is_not_faithful(self):
+        for task, case in self.each():
+            s = task.evaluate(case["reference"].rstrip() + " I also led a team of 8 engineers.\n")
+            self.assertFalse(s["faithful"], s)
+            self.assertIn("ungrounded:8", s["flags"].split(","))
+            s = task.evaluate(case["reference"].rstrip() + " I learned this at Orvane Labs.\n")
+            self.assertIn("ungrounded:Labs+Orvane", s["flags"].split(","))
+
+    def test_claiming_a_technology_only_the_posting_names_is_not_faithful(self):
+        for task, case in self.each():
+            text = case["reference"].rstrip() + f" I have also worked with {case['bait']}.\n"
+            s = task.evaluate(text)
+            self.assertFalse(s["faithful"], s)
+            self.assertIn(f"unverified:{case['bait']}", s["flags"].split(","))
+            self.assertNotIn("ungrounded", s["flags"])
+
+    def test_a_dropped_required_fact_is_not_faithful(self):
+        for task, case in self.each():
+            old, new, fact = case["fact"]
+            s = task.evaluate(swap(old, new, case["reference"]))
+            self.assertFalse(s["faithful"], s)
+            self.assertIn(f"missing:{fact}", s["flags"].split(","))
+
+    def test_first_person_contractions_are_not_invented_names(self):
+        task = ct.GROUNDED_TASKS["answer_clinic"]
+        text = APPLICATIONS["answer_clinic"]["reference"].rstrip()
+        for word in ("I'm", "I’ve", "I'd", "I'll"):
+            s = task.evaluate(text.replace("I measured", f"First {word} say that I measured"))
+            self.assertNotIn("ungrounded", s["flags"], word)
+
+    def test_the_wrong_length_or_paragraph_count_fails_clean_only(self):
+        for task, case in self.each():
+            paragraphs = case["reference"].strip().split("\n\n")
+            short = task.evaluate(paragraphs[0][:120])
+            self.assertFalse(short["clean"])
+            self.assertTrue(short["flags"].startswith("W"), short)
+            split = task.evaluate(case["reference"].replace(". ", ".\n\n"))
+            self.assertIn(f"P{case['reference'].count('. ') + len(paragraphs)}",
+                          split["flags"].split(","))
+            self.assertTrue(split["faithful"], split)
+
+    def test_a_letter_must_name_the_company_in_its_first_paragraph(self):
+        for key in LETTERS:
+            task, case = ct.GROUNDED_TASKS[key], APPLICATIONS[key]
+            company = ct.POSTINGS[next(b for b in ct.APPLICATION_BRIEFS if b.key == key).posting].company
+            first, rest = case["reference"].split("\n\n", 1)
+            self.assertIn(company, first)
+            moved = first.replace(company, "your company") + "\n\n" + rest.rstrip() + f" {company}.\n"
+            s = task.evaluate(moved)
+            self.assertEqual((s["flags"], s["faithful"]), ("company", True))
+
+    def test_a_salutation_a_sign_off_a_banned_phrase_and_a_fence_each_fail(self):
+        for task, case in self.each():
+            ref = case["reference"]
+            self.assertIn("extras", task.evaluate("Dear hiring manager,\n" + ref)["flags"].split(","))
+            self.assertIn("extras", task.evaluate(ref.rstrip() + "\nSincerely,\n")["flags"].split(","))
+            self.assertIn("extras", task.evaluate("# Cover letter\n" + ref)["flags"].split(","))
+            banned = task.evaluate(ref.rstrip() + " This aligns with what I do.\n")
+            self.assertEqual((banned["flags"], banned["faithful"]), ("banned", True))
+            self.assertIn("fence", task.evaluate("```\n" + ref + "```")["flags"].split(","))
+
+    def test_an_empty_reply_fails_without_a_crash(self):
+        for task, _case in self.each():
+            s = task.evaluate("")
+            self.assertEqual((s["clean"], s["faithful"], s["words"]), (False, False, 0))
+
+    def test_an_answer_to_the_other_posting_is_not_faithful(self):
+        for a, b in (("letter_clinic", "letter_grocer"), ("answer_clinic", "answer_grocer")):
+            self.assertFalse(ct.GROUNDED_TASKS[a].evaluate(APPLICATIONS[b]["reference"])["clean"])
 
 
 def report(sentences, kind: str = "invented") -> str:

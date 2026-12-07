@@ -68,6 +68,17 @@ RULE_EXAMPLE = {
         "'placed': '2026-01-06', 'whole': False, 'lines': [('bolt', 4)]}], {'bolt': 6}) "
         "== {'b': {'bolt': 4}, 'a': {'bolt': 2}}"),
     "work_minutes": "assert work_minutes('2026-03-02 08:00', '2026-03-02 10:15', []) == 75",
+    "resolve_refunds": (
+        "assert resolve_refunds([{'id': 'P1', 'customer': 'ann', 'amount': 5000, "
+        "'date': '2026-03-01'}, {'id': 'P2', 'customer': 'ann', 'amount': 3000, "
+        "'date': '2026-03-10'}], [{'id': 'R1', 'customer': 'ann', 'amount': 4000, "
+        "'date': '2026-03-12', 'payment': None}]) == ({'P1': 4000, 'P2': 0}, [])"),
+    "route_tickets": (
+        "assert route_tickets([{'id': 1, 'skill': 'billing', 'priority': 'high', "
+        "'customer': 'x'}, {'id': 2, 'skill': 'billing', 'priority': 'normal', "
+        "'customer': 'y'}], [{'name': 'bo', 'skills': ['billing'], 'capacity': 1, "
+        "'backup': None}, {'name': 'al', 'skills': ['billing', 'tech'], 'capacity': 2, "
+        "'backup': None}]) == {1: 'bo', 2: 'al'}"),
 }
 
 

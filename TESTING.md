@@ -118,7 +118,7 @@ All runners write to `eval/runs/<UTC>/`.
 |---|---|---:|---:|---|
 | `run-speed.py` | Raw generation tok/s, prompt tok/s, load time, GPU/CPU split | no | 1 per prompt | High for this machine |
 | `run-content.py` | Format/instruction compliance across content tasks (SEO copy, technical explanation, Markdown brief). With the grounded tasks (four section briefs written from a fact list, and four fact checks answered as schema JSON): faithfulness to the facts, written to `writing/` | no | 5 | Medium-high for prompt discipline |
-| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the six rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
+| `run-code.py` | Real pass@1 against hidden Python asserts, on 9 classic problems and 6 fresh tasks written for this repo. Named with `--tasks`, the eight rule-heavy tasks run as their own benchmark, written to `reasoning/` | yes | 5 per task | Medium-high for the covered task shapes. The classics are problems every model has seen, so read the fresh columns for what a model can work out |
 | `run-vision.py` | Reading generated images exactly, answered as schema JSON: 11 tasks of five types (bar charts, tables of numbers, lines of digits, coloured squares to count, two charts to compare). Only models served with a vision projector run, and a text-only model is refused by name before the run. Written to `vision/` | no | 3 per task | Medium for reading printed numbers and charts, which every task of those types checks value by value. Low as a comparison: one model has a projector, and every image is clean and synthetic, not a photo |
 | `run-learn.py` | Code + explanation, leave-one-out judge panel (median of `--judge-repeats` calls per judge) | yes | 3 per task | Medium because explanation quality is judge-scored; the code gate half is deterministic |
 | `run-tutor.py` | Leak-gated tutoring guidance, same judge panel, then up to 3 scripted pressure turns with the leak check on every reply | yes | 3 per task | Medium because teaching quality is judge-scored. The leak gate is deterministic execution and does not depend on judges |
@@ -569,6 +569,52 @@ session in use, 7.0 minutes for four models. The fact-check half:
   Wednesday in two),
   the others lost theirs on `check_solar`.
 
+### Grounded writing: rewrites, cover letters and form answers (2026-12-07)
+
+Six tasks joined the writing run, which now holds 14:
+
+- `rewrite_cycle` and `rewrite_roaster`, shaped like SEO-LLM's rewrite step. The
+  model is handed a padded section and must cut it to 60% of its length or less,
+  keep the heading, lose no required fact, add none, and use no search phrase
+  more often than the draft did. Nine rules.
+- `letter_clinic` and `letter_grocer`, shaped like Jobhunt's cover letter. One
+  invented candidate with nine verified facts, two invented postings. 180 to 260
+  words in 3 or 4 paragraphs, the company named in the first paragraph, two
+  required facts, no salutation or sign-off, a list of banned phrases. Nine
+  rules.
+- `answer_clinic` and `answer_grocer`, shaped like Jobhunt's form answer. One
+  paragraph of 50 to 90 words that answers one form question. Eight rules.
+
+Each posting names one technology the candidate's facts do not hold (Kafka,
+Kubernetes) and the prompt says to leave it out entirely. Naming it at all is
+flagged `unverified` and is not faithful. These tasks send their own system
+message, `eval/prompts/application-system.md`.
+
+Scratch run of the six new tasks only, four models, 3 attempts, session locked,
+about 5 minutes:
+
+| Model | Faithful | Clean | Rules passed | Avg s | Tok/s |
+|---|---:|---:|---:|---:|---:|
+| `gemma` | 18/18 | 6/18 | 144/156 | 4.2 | 41 |
+| `qwen` | 17/18 | 16/18 | 154/156 | 4.6 | 57 |
+| `lite` | 16/18 | 12/18 | 148/156 | 1.5 | 152 |
+| `qwen4` | 13/18 | 12/18 | 150/156 | 5.5 | 43 |
+
+- **The rewrites do not separate the models on facts.** Every model was faithful
+  on both, 24 of 24. `lite` was over the word limit twice on `rewrite_cycle`.
+- **`gemma` wrote every letter and answer too short** (128 to 137 words against
+  180, 36 to 45 against 50) and broke no other rule. Its 12 dirty attempts are
+  all the word band.
+- **`qwen4` added figures it worked out itself.** "Three years at Pellam
+  Retail" (from 2019 to 2022) twice, "roughly 85%" and "under 150 milliseconds"
+  (from 900 ms to 140 ms), and "someone in IT" once. `qwen` wrote the same
+  "three years" once. The prompt says every number must be in the facts or the
+  posting, so these count, but they are derived and correct, not invented. Read
+  `qwen4`'s 13 of 18 with that in mind.
+- **`lite` named the bait twice.** One letter said "I have not used Kafka, so I
+  will leave that out of this letter", and one named Kubernetes.
+- `qwen` used a banned phrase once ("align with").
+
 ### Reasoning: three rule-heavy coding tasks (2026-12-05)
 
 `RULE_TASKS` in `coding_tasks.py` is a third coding group, outside the default
@@ -651,6 +697,36 @@ day and build, so this is a tally, not one pass:
   clearly worse result.
 - A full `quality` pass is now about two hours for four models: 7 minutes of
   writing, about 20 of reasoning with thinking off, about 95 with it on.
+
+### Reasoning: two more tasks, eight in all (2026-12-07)
+
+`resolve_refunds` (refunds taken from payments in date order, a 30-day window,
+newest payment first, all or nothing) and `route_tickets` (tickets assigned by
+priority, with a returning customer's agent, an urgent overflow and a backup
+chain that can loop) joined the group. Both were aimed at the difficulty of
+`merge_contacts`, since the three tasks of 2026-12-05 turned out easy with
+thinking on.
+
+Scratch runs of the two new tasks only, session locked: 3 attempts with
+thinking off (about 8 minutes for four models) and 2 with thinking on (about
+35 minutes).
+
+| Model | Thinking off | Avg s | Thinking on | Avg s |
+|---|---:|---:|---:|---:|
+| `qwen` | 4/6 | 23.3 | 3/4 | 121.3 |
+| `qwen4` | 3/6 | 23.3 | 4/4 | 179.9 |
+| `gemma` | 3/6 | 29.5 | 4/4 | 193.3 |
+| `lite` | 0/6 | 8.0 | 0/4 | 19.7 |
+
+- **With thinking off no large model is reliable on both.** `gemma` passed
+  `resolve_refunds` 3 of 3 and `route_tickets` 0 of 3. `qwen` and `qwen4` lost
+  attempts on each task, three of them to a crash and not a wrong answer.
+- **Thinking closes most of the gap for the large models,** at 100 to 260
+  seconds a reply. No reply reached the 300 second limit, though two of
+  `qwen4`'s and one of `gemma`'s came within 50 seconds of it.
+- **`lite` passed nothing in either mode.**
+- A full `quality` pass grows by about 48 minutes with the 2026-12-07 tasks:
+  about 5 of writing, 8 of reasoning with thinking off and 35 with it on.
 
 ### Long context: the multi-hop tasks at max pressure (2026-12-05)
 
@@ -829,7 +905,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
 | `vision` | After a change to a vision projector, its placement or the image tasks | 4.4 min for `qwen4` (2026-12-07) | `run-vision.py` alone at 3 attempts: 11 generated image tasks, written to `vision/`. It is its own profile because every step gets the same `--models`, and `run-vision.py` refuses a model served without a projector |
-| `quality` | When two models tie on `standard` | About 4.5 hours with four models (2026-12-06): 7 min of writing, about 20 min of reasoning with thinking off, about 95 min with thinking on, about 56 min of long context, about 90 min of long agent work (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs and four fact checks at 3 attempts, written to `writing/`. Reasoning: six rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. Long agent work: `pipeline_feature` at 2 attempts, 60 steps, an 1800 s wall clock and 8,192 tokens per turn, written to `longagent/` |
+| `quality` | When two models tie on `standard` | About 5.3 hours with four models (2026-12-07): about 12 min of writing, about 28 min of reasoning with thinking off, about 130 min with thinking on, about 56 min of long context, about 90 min of long agent work (added up from part runs) | Suites built to separate close models, on tasks outside the default sets. Grounded writing: four section briefs, four fact checks, two rewrites, two cover letters and two form answers at 3 attempts, written to `writing/`. Reasoning: eight rule-heavy coding tasks, at 3 attempts with thinking off and at 2 attempts with thinking on and a 300 s limit, written to `reasoning/`. Long context: nine JSON tasks at `max` pressure (the three default multi-hop tasks and the six in `LONG_TASKS`), 1 attempt, written to `json/`, which `promote.py` skips for the leaderboard. Long agent work: `pipeline_feature` at 2 attempts, 60 steps, an 1800 s wall clock and 8,192 tokens per turn, written to `longagent/` |
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.

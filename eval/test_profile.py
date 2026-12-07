@@ -111,7 +111,7 @@ class QualityProfileTests(unittest.TestCase):
         self.assertEqual(self.lines("quality")[:1],
                          [f"{EVAL / 'run-content.py'} --models lite qwen --tasks "
                           f"{' '.join(GROUNDED_TASKS)} --attempts 3"])
-        self.assertEqual(len(GROUNDED_TASKS), 8)
+        self.assertEqual(len(GROUNDED_TASKS), 14)
 
     def test_quality_runs_the_rule_heavy_coding_tasks_with_thinking_off_then_on(self):
         sys.path.insert(0, str(EVAL))
@@ -120,7 +120,7 @@ class QualityProfileTests(unittest.TestCase):
         step = f"{EVAL / 'run-code.py'} --models lite qwen --tasks {names} --attempts "
         self.assertEqual(self.lines("quality")[1:3],
                          [step + "3", step + "2 --thinking on --timeout 300"])
-        self.assertEqual(len(RULE_TASKS), 6)
+        self.assertEqual(len(RULE_TASKS), 8)
         for name in ("smoke", "standard", "deep"):
             for step in profile.PROFILES[name]:
                 self.assertFalse(set(step) & {t.name for t in RULE_TASKS}, (name, step))
