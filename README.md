@@ -644,6 +644,10 @@ llm status
 - `--system-file PATH` sends a system message (for example
   `models/qwen/prompt.txt`). Unlike `ollama run`, `llm chat` sends none
   otherwise, so the reply comes from the bare model.
+- `--image FILE` sends a PNG or JPEG with the prompt, and can be repeated. The
+  model must be served with a vision projector. A text-only model answers HTTP
+  500, and no model in the deployed lineup has a projector yet. A session does
+  not take images.
 - A piped stdin becomes the prompt. With no prompt on a terminal it starts a
   session: Ctrl-C stops the current answer and keeps what arrived, and Ctrl-C or
   Ctrl-D at the `>>>` prompt ends it.

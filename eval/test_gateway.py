@@ -342,6 +342,87 @@ class ChatTests(GatewayCase):
             gw.chat("lite", [{"role": "user", "content": "hi"}], timeout=30)
 
 
+class ImageTests(GatewayCase):
+    """Images ride on the last user message as OpenAI `image_url` parts with a
+    base64 data URI, the shape llama-server answered on 2026-12-06 (TESTING.md,
+    *Image input, first measurement*)."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
+    JPEG = b"\xff\xd8\xff\xe0" + b"pixels"
+
+    @staticmethod
+    def part(mime: str, data: bytes) -> dict:
+        import base64
+        return {"type": "image_url",
+                "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode()}}
+
+    def test_no_images_keeps_the_content_a_plain_string(self):
+        self.serve(CHAT_RESPONSE)
+        gw.generate("lite", "hi", timeout=30, images=None)
+        self.assertEqual(self.sent()["messages"][-1], {"role": "user", "content": "hi"})
+        self.serve(CHAT_RESPONSE)
+        gw.generate("lite", "hi", timeout=30, images=[])
+        self.assertEqual(self.sent(1)["messages"][-1], {"role": "user", "content": "hi"})
+
+    def test_one_image_is_sent_after_the_text(self):
+        self.serve(CHAT_RESPONSE)
+        gw.generate("lite", "what is this", timeout=30, images=[self.PNG])
+        self.assertEqual(self.sent()["messages"][-1], {"role": "user", "content": [
+            {"type": "text", "text": "what is this"}, self.part("image/png", self.PNG)]})
+
+    def test_two_images_keep_their_order_and_their_types(self):
+        self.serve(CHAT_RESPONSE)
+        gw.generate("lite", "compare", timeout=30, images=[self.JPEG, self.PNG])
+        self.assertEqual(self.sent()["messages"][-1]["content"][1:],
+                         [self.part("image/jpeg", self.JPEG), self.part("image/png", self.PNG)])
+
+    def test_an_image_can_be_given_as_a_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "a.png"
+            f.write_bytes(self.PNG)
+            self.serve(CHAT_RESPONSE)
+            gw.generate("lite", "x", timeout=30, images=[f])
+        self.assertEqual(self.sent()["messages"][-1]["content"][1], self.part("image/png", self.PNG))
+
+    def test_images_travel_with_a_schema_and_a_system_message(self):
+        schema = {"type": "object", "properties": {"n": {"type": "integer"}}}
+        self.serve(CHAT_RESPONSE)
+        gw.generate("unbuilt", "x", timeout=30, fmt=schema, system="s", images=[self.PNG])
+        body = self.sent()
+        self.assertEqual(body["messages"][0], {"role": "system", "content": "s"})
+        self.assertEqual(body["messages"][1]["content"][1], self.part("image/png", self.PNG))
+        self.assertEqual(body["response_format"]["json_schema"]["schema"], schema)
+
+    def test_chat_puts_images_on_the_last_user_message_only(self):
+        self.serve(CHAT_RESPONSE)
+        msgs = [{"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "second"}]
+        gw.chat("lite", msgs, timeout=30, images=[self.PNG])
+        sent = self.sent()["messages"]
+        self.assertEqual(sent[1], {"role": "user", "content": "first"})
+        self.assertEqual(sent[3]["content"], [{"type": "text", "text": "second"},
+                                              self.part("image/png", self.PNG)])
+        self.assertEqual(msgs[2], {"role": "user", "content": "second"})  # caller's list untouched
+
+    def test_a_missing_file_raises_before_any_request(self):
+        self.serve(CHAT_RESPONSE)
+        with self.assertRaises(OSError):
+            gw.generate("lite", "x", timeout=30, images=[Path("/nonexistent/a.png")])
+        self.assertEqual(self.requests, [])
+
+    def test_bytes_that_are_not_png_or_jpeg_raise_before_any_request(self):
+        self.serve(CHAT_RESPONSE)
+        with self.assertRaises(ValueError):
+            gw.generate("lite", "x", timeout=30, images=[b"GIF89a..."])
+        self.assertEqual(self.requests, [])
+
+    def test_images_without_a_user_message_raise(self):
+        self.serve(CHAT_RESPONSE)
+        with self.assertRaises(ValueError):
+            gw.chat("lite", [{"role": "assistant", "content": "hi"}], timeout=30, images=[self.PNG])
+        self.assertEqual(self.requests, [])
+
+
 class TransportErrorTests(GatewayCase):
     """Connection-level failures must reach runners as URLError.
 

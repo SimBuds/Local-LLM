@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import base64
 import http.client
 import json
 import math
@@ -152,10 +153,38 @@ def _parse_tool_calls(message: dict) -> list[dict]:
     return calls
 
 
+IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
+
+
+def _image_part(image: bytes | Path) -> dict:
+    """One OpenAI `image_url` content part carrying the image as a data URI."""
+    data = image if isinstance(image, bytes) else Path(image).read_bytes()
+    for magic, mime in IMAGE_TYPES:
+        if data.startswith(magic):
+            return {"type": "image_url", "image_url": {
+                "url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}}
+    raise ValueError("image is neither PNG nor JPEG")
+
+
+def _with_images(messages: list[dict], images: list[bytes | Path]) -> list[dict]:
+    """Copy of `messages` with `images` added after the text of the last user message."""
+    parts = [_image_part(i) for i in images]
+    for at in range(len(messages) - 1, -1, -1):
+        if messages[at].get("role") == "user":
+            break
+    else:
+        raise ValueError("images= given but there is no user message to carry them")
+    out = list(messages)
+    out[at] = {**messages[at],
+               "content": [{"type": "text", "text": messages[at]["content"]}, *parts]}
+    return out
+
+
 def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
          options: dict | None = None, fmt: dict | str | None = None,
          tools: list[dict] | None = None,
-         system: str | None = None) -> tuple[str, list[dict], dict]:
+         system: str | None = None,
+         images: list[bytes | Path] | None = None) -> tuple[str, list[dict], dict]:
     """Message-list call. Returns (response_text, tool_calls, meta).
 
     `generate()` is the single-turn wrapper around this, so both share one
@@ -165,8 +194,14 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
     tasks replay their own transcript). `tools` takes the OpenAI shape and is
     omitted entirely when None, so untooled calls keep their previous body
     byte for byte. See _parse_tool_calls() for the returned call shape.
+
+    `images` (PNG or JPEG, as bytes or a path) go on the last user message as
+    `image_url` parts. The served model needs a vision projector: a text-only
+    model answers HTTP 500. Without images the body is unchanged.
     """
     fields = _map_options(options)
+    if images:
+        messages = _with_images(messages, images)
     if messages and messages[0].get("role") == "system":
         if system is not None:
             raise ValueError("system= given but messages already start with a system message")
@@ -214,7 +249,8 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
 
 def generate(model: str, prompt: str, timeout: int, think: bool = False,
              options: dict | None = None, fmt: dict | str | None = None,
-             system: str | None = None) -> tuple[str, dict]:
+             system: str | None = None,
+             images: list[bytes | Path] | None = None) -> tuple[str, dict]:
     """Single non-streaming call. Returns (response_text, meta).
 
     `model` is the router model name (resolve a `:think` spec first). `think`
@@ -226,14 +262,15 @@ def generate(model: str, prompt: str, timeout: int, think: bool = False,
     gateway constrains output) — used by run-json.py. `system` replaces the
     built prompt stack for this call (persona baseline mode); otherwise the
     stack is read from models/<model>/prompt.txt, and a missing file raises
-    instead of silently sending no stack.
+    instead of silently sending no stack. `images` are sent with the prompt,
+    see chat().
 
     Tool calls are not reachable from here: a runner that needs them calls
     chat(), which this delegates to.
     """
     text, _calls, meta = chat(
         model, [{"role": "user", "content": prompt}], timeout,
-        think=think, options=options, fmt=fmt, system=system)
+        think=think, options=options, fmt=fmt, system=system, images=images)
     return text, meta
 
 

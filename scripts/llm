@@ -6,10 +6,12 @@
                                    the check right after a service restart
   llm load MODEL                   load a model and wait until it is ready     (preload)
   llm unload [MODEL]               unload one model, or every resident one      (ollama stop)
-  llm chat [--think] [--verbose] [--system-file PATH] MODEL [PROMPT...]
+  llm chat [--think] [--verbose] [--system-file PATH] [--image FILE]... MODEL [PROMPT...]
                                    one request, answer streamed; thinking and
                                    --verbose stats go to stderr; the prompt is
                                    read from stdin when piped                    (ollama run MODEL "...")
+                                   --image sends a PNG or JPEG with the prompt,
+                                   to a model served with a vision projector
                                    with no prompt on a terminal: a session that
                                    keeps the conversation; Ctrl-C stops an
                                    answer, Ctrl-C or Ctrl-D at the prompt exits  (ollama run MODEL)
@@ -28,6 +30,7 @@ Tracked at Local-LLM/scripts/llm. Install: install -m 755 scripts/llm ~/.local/b
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
 import os
@@ -262,7 +265,25 @@ def cmd_unload(args) -> int:
     return 0
 
 
+IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
+
+
+def image_part(path: str) -> dict:
+    """One OpenAI `image_url` content part, the shape eval/_gateway.py sends."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        raise CliError(f"cannot read image {path}: {e.strerror}") from e
+    for magic, mime in IMAGE_TYPES:
+        if data.startswith(magic):
+            return {"type": "image_url", "image_url": {
+                "url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}}
+    raise CliError(f"image {path} is neither PNG nor JPEG")
+
+
 def cmd_chat(args) -> int:
+    # Read before any request, so a bad file never costs a model load.
+    images = [image_part(p) for p in args.image]
     # Checked first so an unknown model lists the names, as `load` does.
     require(args.model, models())
     messages = []
@@ -270,11 +291,14 @@ def cmd_chat(args) -> int:
         messages.append({"role": "system",
                          "content": Path(args.system_file).read_text(encoding="utf-8")})
     if not args.prompt and sys.stdin.isatty():
+        if images:
+            raise CliError("--image needs a prompt (pass it as arguments or on stdin)")
         return chat_session(args, messages)
     prompt = " ".join(args.prompt) if args.prompt else sys.stdin.read().strip()
     if not prompt:
         raise CliError("no prompt given (pass it as arguments or on stdin)")
-    messages.append({"role": "user", "content": prompt})
+    messages.append({"role": "user", "content":
+                     [{"type": "text", "text": prompt}, *images] if images else prompt})
     reply = stream_chat({
         "model": args.model,
         "messages": messages,
@@ -365,6 +389,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("chat", help="one request, or a session when no prompt is given on a terminal")
     p.add_argument("--think", action="store_true", help="let the model think first")
     p.add_argument("--system-file", help="send this file as the system message")
+    p.add_argument("--image", action="append", default=[], metavar="FILE",
+                   help="send this PNG or JPEG with the prompt (repeatable, needs a vision model)")
     p.add_argument("--verbose", action="store_true",
                    help="print prompt and answer token counts and speed to stderr")
     p.add_argument("model")

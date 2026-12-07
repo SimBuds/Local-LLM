@@ -10,6 +10,7 @@ Run with:
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -423,6 +424,75 @@ Sep 15 15:05:27 Caseys-PC llama-server[1449]: 14.50.826.007 I srv  ensure_model:
 Sep 15 15:05:28 Caseys-PC llama-server[1449]: [49823] 0.01.236.655 I srv  llama_server: model loaded
 """
 KEPT = [l for l in JOURNAL.splitlines(keepends=True) if "load:   " not in l]
+
+
+class ChatImageTests(CliCase):
+    """`--image` sends the same `image_url` parts as eval/_gateway.py's images=."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
+    JPEG = b"\xff\xd8\xff\xe0" + b"pixels"
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        (self.dir / "a.png").write_bytes(self.PNG)
+        (self.dir / "b.jpg").write_bytes(self.JPEG)
+        (self.dir / "c.gif").write_bytes(b"GIF89a")
+
+    @staticmethod
+    def part(mime, data):
+        return {"type": "image_url",
+                "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode()}}
+
+    def test_one_image_is_sent_after_the_text(self):
+        self.serve(listing(lite="loaded"), sse({"content": "OK"}))
+        code, out, _ = self.run_cli("chat", "--image", str(self.dir / "a.png"), "lite", "what", "is", "this")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "OK\n")
+        self.assertEqual(self.body(1)["messages"], [{"role": "user", "content": [
+            {"type": "text", "text": "what is this"}, self.part("image/png", self.PNG)]}])
+
+    def test_two_images_keep_their_order_and_their_types(self):
+        self.serve(listing(lite="loaded"), sse({"content": "OK"}))
+        code, _, _ = self.run_cli("chat", "--image", str(self.dir / "b.jpg"),
+                                  "--image", str(self.dir / "a.png"), "lite", "compare")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.body(1)["messages"][0]["content"][1:],
+                         [self.part("image/jpeg", self.JPEG), self.part("image/png", self.PNG)])
+
+    def test_an_image_travels_with_a_system_file(self):
+        (self.dir / "sys.txt").write_text("SYSTEM", encoding="utf-8")
+        self.serve(listing(lite="loaded"), sse({"content": "OK"}))
+        self.run_cli("chat", "--system-file", str(self.dir / "sys.txt"),
+                     "--image", str(self.dir / "a.png"), "lite", "x")
+        messages = self.body(1)["messages"]
+        self.assertEqual(messages[0], {"role": "system", "content": "SYSTEM"})
+        self.assertEqual(messages[1]["content"][1], self.part("image/png", self.PNG))
+
+    def test_a_missing_file_exits_1_and_sends_nothing(self):
+        self.serve(listing(lite="loaded"), sse({"content": "OK"}))
+        code, out, err = self.run_cli("chat", "--image", str(self.dir / "nope.png"), "lite", "x")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("nope.png", err)
+        self.assertEqual(self.requests, [])
+
+    def test_a_file_that_is_not_png_or_jpeg_exits_1_and_sends_nothing(self):
+        self.serve(listing(lite="loaded"), sse({"content": "OK"}))
+        code, _, err = self.run_cli("chat", "--image", str(self.dir / "c.gif"), "lite", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("c.gif", err)
+        self.assertIn("PNG", err)
+        self.assertEqual(self.requests, [])
+
+    def test_an_image_with_no_prompt_on_a_terminal_is_refused(self):
+        self.serve(listing(lite="loaded"))
+        with mock.patch.object(llm.sys, "stdin", Tty("")):
+            code, _, err = self.run_cli("chat", "--image", str(self.dir / "a.png"), "lite")
+        self.assertEqual(code, 1)
+        self.assertIn("--image needs a prompt", err)
 
 
 class InterruptedStream(FakeResponse):

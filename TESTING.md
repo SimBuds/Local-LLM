@@ -1490,6 +1490,13 @@ request each, thinking off. About 1.1 GB of the card was held by other processes
   14,531 MiB after the image, about 0.4 GB more. In that run the CPU encode of
   the large image took 20.6 s and the GPU encode 1.5 s.
 
+**The gateway sends images since 2026-12-07.** `chat()` and `generate()` take
+`images` (PNG or JPEG, as bytes or a path) and put them on the last user message
+as `image_url` parts with a base64 data URI, after the text. One real call sent
+two images with a schema to `gemma` plus projector on port 8081, and the reply
+named the bands of both in order (`{"first": ["red", "blue"], "second":
+["green", "yellow", "black"]}`, 207 prompt tokens).
+
 **The measurement took the workstation down.** At 22:56 EST a client request
 loaded `qwen4` on the live service (about 20 GB of shared memory) while the
 second router was loading `gemma` (about 14 GB). The box has 32 GB. The kernel
