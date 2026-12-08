@@ -227,7 +227,7 @@ def evaluate(task: VisionTask, text: str) -> dict:
 
 
 # chart_5_s11 is the easy anchor: qwen4 read it 2 of 2 in the first run
-# (TESTING.md, *Image benchmark: the first task*).
+# (TESTING-HISTORY.md, *Image benchmark: the first task*).
 TASKS = {t.key: t for t in (
     chart_task(11, 5),
     chart_task(21, 8, grid=20),

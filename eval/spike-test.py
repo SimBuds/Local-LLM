@@ -12,7 +12,7 @@ needs every cycle to answer and no out-of-memory line in the router log. It
 prints the rows TESTING.md records and exits 1 on FAIL.
 
 Why it exists: AGENTS.md requires this test for every new pinned split, and it
-was written from scratch twice (TESTING.md, *Spike test at 131072 context* and
+was written from scratch twice (TESTING-HISTORY.md, *Spike test at 131072 context* and
 *Spike test of freedom*). Nothing here touches the live service: it refuses to
 start while the service has a model loaded, never uses port 8080, writes only
 to a temp folder, and stops everything it started.

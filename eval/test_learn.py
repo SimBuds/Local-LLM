@@ -6,7 +6,7 @@ judge's generate call is patched. Run with:
     python3 -m unittest eval/test_learn.py -v
 
 Why this exists: the default and the old strict rubric both scored every
-code-passing answer 9.8 to 10.0 (TESTING.md, *Strict-rubric learn run*), so
+code-passing answer 9.8 to 10.0 (TESTING-HISTORY.md, *Strict-rubric learn run*), so
 qwen and gemma could not be told apart. Strict now scores each dimension 0 to 4
 and scales to /10. The default must not move.
 """

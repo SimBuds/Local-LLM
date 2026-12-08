@@ -74,7 +74,7 @@ CLOSE_PTS = 0.05  # score gaps within 5 points are a tie, not a quality win
 # 51307 prompt tokens across the tasks, about 14k under the 65536 context served
 # then. Served context is 131072 since 2026-10-30, so high now fills about 40%.
 # It was 6.0 (21016 to 27067), sized for the 32k context served until 2026-09-16.
-# max (2026-11-14) fills most of the 131072 context, measured in TESTING.md, *JSON
+# max (2026-11-14) fills most of the 131072 context, measured in TESTING-HISTORY.md, *JSON
 # max pressure*. A new level rather than a bigger high keeps past high runs comparable.
 PRESSURE = {"normal": 1.0, "medium": 4.0, "high": 12.0, "max": 28.0}
 # Longest document, in words, measured to fit 131072 at max with the prompt stack

@@ -15,7 +15,7 @@ BASE_MODEL="Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
 # carries the updated MTP layer. UD-IQ4_XS was served for a few hours that day
 # to give RAM back and was dropped: after an empty tool result or a tool error
 # it called the tool again and did not report it (6 of 20 on those two tasks,
-# against 18 of 20 for this file). TESTING.md, *qwen4 moved to the UD-IQ4_XS
+# against 18 of 20 for this file). TESTING-HISTORY.md, *qwen4 moved to the UD-IQ4_XS
 # file* and *qwen4 back on UD-Q4_K_M*.
 #
 # Split pinned at 40, not the 39 the fitter chose on 2026-12-07 with 715 MiB
@@ -32,7 +32,7 @@ BASE_MODEL="Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
 # Vision projector added 2026-12-07, kept on the CPU. There it costs about
 # 110 MiB of VRAM and 1.3 GB of RAM, and a 1280x960 image takes about 10 s to
 # read. On the GPU it read the same image in 2 s but took about 1.3 GB of VRAM,
-# which the split does not have under a 3 GB spike (TESTING.md, *Image input*).
+# which the split does not have under a 3 GB spike (TESTING-HISTORY.md, *Image input*).
 # Moving it to the GPU means dropping no-mmproj-offload and re-deriving the
 # split with ./add-model --refit qwen4, which loads the projector too.
 LOAD=(

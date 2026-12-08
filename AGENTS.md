@@ -1102,96 +1102,44 @@ repos, and one ended in a colon with no template after it.)
   benchmark's offload between runs, the same class of confound as the 2026-07-28
   co-residency problem. Re-derive a value with `./add-model --refit NAME` (README,
   *Re-deriving a split*) after a model or hardware change. Never turn fitting back on for benchmark runs. (2026-09-14)
-- **Locked: pinned splits keep a 2 GB fit margin (gemma 26, qwen 38 at
-  131072 context).** Values fit at llama.cpp's default 1 GB margin (gemma 18, qwen 32)
-  crashed with CUDA out of memory under normal desktop use plus a spike, and the
-  coding runner scored that crash as a model failure. A new value is derived with
-  `--fit-target 2048` and must pass load-and-request cycles while about 3.0 GB of
-  the card is held by other processes (`./eval/spike-test.py NAME`, tracked since
-  2026-11-14, after two hand-written runs). Lowering a value for speed needs Casey's
-  approval, which he gave for the roughly 13% (gemma) and 9% (qwen) cost of this
-  margin. (2026-09-14)
-  The values were 21 and 34 at 32768 context, which passed that spike test. The
-  context rose to 65536 on 2026-09-16, the KV cache roughly doubled, and the
-  fitter then chose 22 and 35. Casey approved the new values without the spike
-  test: 22 and 35 were checked only with one load-and-request each at about
-  1.1 GB held (7.1 GB used, no out-of-memory), and were replaced on 2026-10-30
-  before a spike test ran.
-  The values live in the tracked `build-gemma` and `build-qwen`, whose comments
-  carry the fit lines. (2026-09-16)
-  Accepted exception: `lite` runs all 34 layers on the GPU with about 1.7 GB
-  spare at 65536 context, short of the 2 GB margin (the fitter would keep 29 of
-  34 on the GPU). Casey chose to keep it all-GPU for its speed on 2026-10-09. Do
-  not pin layers to the CPU to restore the margin without asking. (2026-10-09)
-  Context rose to 131072 on 2026-10-30 (build 12009), and the fitter chose 24
-  and 37 at the 2 GB margin. Casey accepted gemma's cost of about 5 to 8%
-  generation speed. qwen showed none. `lite` stays all-GPU at 131072 by Casey's
-  choice, with only about 0.4 GB free (the margin would keep 22 of 34 layers on
-  the GPU at about 42 tok/s instead of 130), so a desktop VRAM spike can crash it
-  with out of memory. (2026-10-30)
-  24 and 37 passed the spike test on 2026-10-31: 5 of 5 load-and-request cycles
-  each at 2979 to 2981 MiB of other GPU use, with 1.1 GB (gemma) and 1.2 GB
-  (qwen) still free at peak. `lite` failed to load at 2837 MiB, as expected.
-  A step test then put `lite`'s limit at about 1.7 GB of other GPU use: 3 of 3
-  at 1705 MiB, while at 1805 MiB it loaded and then crashed with CUDA out of
-  memory on its first request. Details in `TESTING.md`, *Spike test at 131072
-  context*. (2026-10-31)
-  `freedom` (no MTP heads) was fitted at 34 by `./add-model` on 2026-11-08 and
-  passed the spike test on 2026-11-09: 5 of 5 cycles at 2961 to 3002 MiB of other
-  GPU use, about 1.07 GB still free at peak. Details in `TESTING.md`, *Spike test
-  of freedom*. (2026-11-09)
-  `nemotron` is pinned at 52, not the 48 the fitter chose, by Casey's decision
-  on 2026-11-19. At 48 it failed the spike test 0 of 5, because the fitter left
-  no room for the MTP draft context. At 52 it passed 5 of 5 with about 2.3 GB
-  free at peak. Details in `TESTING.md`, *nemotron added*. (2026-11-19)
-  Casey moved it to 50 on 2026-11-20 to give RAM back, about 1 GB. 50 passed the
-  same spike test 5 of 5 with about 1.2 GB free at peak, and coding and agent
-  scores did not change. 48 stays ruled out. (2026-11-20)
-  `gemma` moved to a Q4_K_M file on 2026-11-20 by Casey's decision, and the
-  fitter chose 26 for it. Every `gemma` value above is for the QAT Q4_0 file it
-  replaced. 26 passed the spike test 5 of 5 at about 3.0 GB of other GPU use,
-  with about 1.3 GB free at peak. Details in `TESTING.md`, *gemma moved to the
-  Q4_K_M file*. (2026-11-20)
-  `freedom` left the lineup on 2026-11-20 by Casey's decision, so its 34 is a
-  record only. (2026-11-20)
-  `qwen` moved to unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf` on 2026-11-20, and
-  every `qwen` value above is for the Ollama-era file it replaced. The fitter
-  still chose 37, which failed the spike test 2 of 5 with CUDA out of memory,
-  because the new file puts about 600 MiB more on the card at the same split.
-  Casey pinned 38, which passed 5 of 5 with about 1.1 GB free at peak. 37 is
-  ruled out for this file. Details in `TESTING.md`, *qwen moved to the unsloth
-  file*. (2026-11-20)
-  `nemotron` left the lineup on 2026-11-20 by Casey's decision, so its 50 is a
-  record only. (2026-11-20)
-  `qwen4` (Qwen4 35B A3B, unsloth UD-Q4_K_M, two files) was fitted at 40 by
-  `./add-model` on 2026-12-04, on build 12992. It passed the spike test 5 of 5 at
-  about 3.0 GB of other GPU use, with 790 MiB free at the worst peak, less than
-  `gemma` and `qwen` keep. It holds about 20.4 GiB of RAM and leaves about
-  3 GiB available on the box, so RAM is its tighter limit. Details in
-  `TESTING.md`, *Qwen4 first load*. (2026-12-04)
-  `qwen4` loads a vision projector since 2026-12-07, kept on the CPU with
-  `no-mmproj-offload = true`, by Casey's decision, so Auto-Agent's Hermes bot
-  can read photos under the name it already calls. The fitter still chose 40
-  with the projector loaded, and 40 passed the spike test 5 of 5 with 854 MiB
-  free at the worst peak. On the GPU the projector took about 1.3 GB of VRAM,
-  which 40 does not have. Moving it to the GPU needs Casey's approval, a refit
-  and a new spike test. Details in `TESTING.md`, *Image input*. (2026-12-07)
-  `qwen4` moved to the UD-IQ4_XS file on 2026-12-07 by Casey's decision, to
-  give RAM back, and every `qwen4` value above is for the UD-Q4_K_M file it
-  replaced. The fitter chose 38 and Casey pinned it. 38 passed the spike test
-  5 of 5 with 493 MiB free at the worst peak, the thinnest margin of any pinned
-  split. 39 kept 909 MiB and 40 kept 1301 MiB at the same speed, so those are
-  the values to move to if it ever runs out of memory. It holds about 18.2 GiB
-  of RAM and leaves about 5.7 GB available. Details in `TESTING.md`, *qwen4
-  moved to the UD-IQ4_XS file*. (2026-12-07)
-  `qwen4` went back to UD-Q4_K_M the same evening, by Casey's decision, on
-  unsloth's first file of 2026-12-07 (updated MTP layer). UD-IQ4_XS retried
-  tools after an empty result or a tool error (6 of 20 on those two tasks,
-  against 18 of 20 for this file), so its 38 is a record only. The fitter chose
-  39 for this file, which failed the spike test 0 of 5 with CUDA out of
-  memory. 40 passed 5 of 5 with 866 MiB free at the worst peak and is pinned.
-  39 is ruled out for this file. It holds about 21.1 GiB of RAM. Details in
-  `TESTING.md`, *qwen4 back on UD-Q4_K_M*. (2026-12-07)
+- **Locked: pinned splits keep a 2 GB fit margin (gemma 26, qwen 38, qwen4 40
+  at 131072 context).** Values fit at llama.cpp's default 1 GB margin crashed
+  with CUDA out of memory under normal desktop use plus a spike, and the coding
+  runner scored that crash as a model failure. A new value is derived with
+  `--fit-target 2048` and must pass load-and-request cycles while about 3.0 GB
+  of the card is held by other processes (`./eval/spike-test.py NAME`). The
+  fitter's value is a starting point, not the answer: three times it chose a
+  value that then failed the spike test. Lowering a value for speed needs
+  Casey's approval. The values live in the tracked `build-*` files, whose
+  comments carry the fit lines. (2026-09-14, shortened 2026-12-08)
+  - `gemma` 26, for the bartowski Q4_K_M file since 2026-11-20. Spike test 5 of
+    5 with about 1.3 GB free at peak.
+  - `qwen` 38, for the unsloth UD-Q4_K_M file since 2026-11-20. 37, the
+    fitter's value, is ruled out for this file: it passed 2 of 5, then failed with CUDA
+    out of memory. 38 passed 5 of 5 with about 1.1 GB free at peak.
+  - `qwen4` 40, for the UD-Q4_K_M release of 2026-12-07. 39, the fitter's
+    value, is ruled out for this file: it passed 0 of 5. 40 passed 5 of 5 with
+    866 MiB free at the worst peak, less than `gemma` and `qwen` keep. It holds
+    about 21.1 GiB of RAM, so RAM is its tighter limit.
+  - `qwen4` loads a vision projector kept on the CPU with
+    `no-mmproj-offload = true`, by Casey's decision of 2026-12-07, so
+    Auto-Agent's Hermes bot can read photos under the name it already calls.
+    On the GPU the projector took about 1.3 GB of VRAM, which 40 does not
+    have. Moving it to the GPU needs Casey's approval, a refit and a new spike
+    test.
+  - Accepted exception: `lite` runs all 34 layers on the GPU, short of the
+    margin, with only about 0.4 GB free at 131072 context. Casey chose its
+    speed on 2026-10-09 and again on 2026-10-30 (about 130 tok/s against about
+    42 at the margin). It crashes with CUDA out of memory once other GPU use
+    passes about 1.7 GB. Do not pin layers to the CPU to restore the margin
+    without asking.
+  - Records only, for names and files no longer served: `freedom` 34,
+    `nemotron` 50 (48, the fitter's value, passed 0 of 5), `qwen4` 38 on the
+    UD-IQ4_XS file (dropped because it retried tools after an empty result or
+    a tool error).
+  - Every earlier value, each spike result and the reasons are in
+    `TESTING-HISTORY.md`: *Pinned split history*, *Split lock as it stood
+    until 2026-12-08*, and the section for each file change.
 - **Locked: `load-mode = none` and `ubatch-size = 1024` in `server.ini`, with
   `lite` held at `ubatch-size = 512` in `build-lite`.** Measured on build 11022:
   prompt ingest 2.4× and 2.7× for gemma and qwen, with generation unchanged and

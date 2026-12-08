@@ -12,7 +12,8 @@ model builder's context and offload settings.
   calling, learning, and leak-gated tutoring.
 
 This README covers what the project is and how to run it. Runner docs, safety
-notes, history and detailed results are in [`TESTING.md`](TESTING.md).
+notes and current results are in [`TESTING.md`](TESTING.md), and the dated history
+is in [`TESTING-HISTORY.md`](TESTING-HISTORY.md).
 
 ## Models
 
@@ -22,7 +23,7 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | 128K | 26 MoE layers on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` (two files) | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING.md`, *qwen4 moved to the UD-IQ4_XS file*). |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` (two files) | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma` and `qwen` activate few
@@ -37,11 +38,11 @@ The lineup, on llama.cpp since 2026-09-14:
   does not load in llama.cpp, so `lite` is unsloth's MTP build at the same Q4_K_M
   quant, with its own history from 2026-09-14.
 - **`freedom` was removed on 2026-11-20.** It was the uncensored tune that
-  Friends-Hermes called. Its results stay in [`TESTING.md`](TESTING.md), and
+  Friends-Hermes called. Its results stay in [`TESTING-HISTORY.md`](TESTING-HISTORY.md), and
   `add-model` still refuses the name so no other model can answer to it.
 - **`nemotron` was removed on 2026-11-20.** NVIDIA's Nemotron 3.5 Lightning
   30B-A3B was served from 2026-11-19 and earned no role in two passes. Its
-  results stay in [`TESTING.md`](TESTING.md), *Five-model pass with nemotron* and
+  results stay in [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Five-model pass with nemotron* and
   *Four-model pass on the new gemma and qwen files*.
 - **`lite` is also a judge.** The learn and tutor suites grade with a
   leave-one-out judge panel. With two models each response had one judge and no
@@ -120,8 +121,11 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/qwen3.5-9b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf`.
 - `qwen` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`.
-- `qwen4` downloads again with `./add-model unsloth/Qwen4-35B-A3B-GGUF`, which
-  prints the `curl` and checksum lines for both files of the quant you pick.
+- `qwen4` downloads again from the `UD-Q4_K_M` folder of
+  `unsloth/Qwen4-35B-A3B-GGUF`, both files, checked against the sums above.
+  `./add-model unsloth/Qwen4-35B-A3B-GGUF` does not list them: on 2026-12-07 it
+  stopped with "only projectors", because that repo keeps each quant in a
+  folder and the listing reads only the top level.
   Its vision projector is that repo's `mmproj-F16.gguf`, staged as
   `mmproj-Qwen4-35B-A3B-F16.gguf`:
   `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
@@ -133,7 +137,7 @@ EOF
   starts a new baseline for its model.
 - `~/models/gguf` holds only the lineup. Four other GGUFs copied from Ollama were
   deleted on 2026-11-09. Their 2026-10-09 load checks are in
-  [`TESTING.md`](TESTING.md), *Other GGUFs on disk*.
+  [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Other GGUFs on disk*.
 
 ## Structure
 
@@ -150,14 +154,15 @@ EOF
 ├── models/models.ini     # generated router preset: server.ini + every preset.ini
 ├── server.ini            # llama-server settings shared by every model
 ├── build-common.sh       # shared assembly of the prompt stack and presets
-├── build-*               # one per model (gemma, qwen, lite), discovered by make
+├── build-*               # one per model (gemma, qwen, qwen4, lite), discovered by make
 ├── add-model             # scaffolds a new build-* from a staged or remote GGUF
 ├── apply-universal.py    # ports the portable half of AGENTS.md between repos
 ├── check-agents.py       # read-only size and repeated-rule report for AGENTS.md
 ├── Makefile              # see the target table below
 ├── AGENTS.md             # working rules for AI agents in this repo
 ├── PLAN.md               # the blueprint and the reasoning behind decisions
-└── TESTING.md            # testing source of truth and benchmark history
+├── TESTING.md            # testing source of truth and current results
+└── TESTING-HISTORY.md    # dated notes on past passes, builds and decisions
 ```
 
 The prompt is assembled from `memory/`, then `prompts/`, each sorted by filename,
@@ -301,13 +306,13 @@ margin crashed with CUDA out of memory under normal desktop use. At 131072
 context the values are gemma 26 and qwen 38, each spike-tested with
 about 3.0 GB of the card held by other processes. `lite` stays all-GPU by Casey's
 choice, so a desktop VRAM spike can crash it. The measurements are in
-[`TESTING.md`](TESTING.md), *Pinned split history*.
+[`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Pinned split history*.
 
 **`server.ini` reads weights into RAM and uses a 1024-token physical batch.**
 `load-mode = none` keeps the CPU expert weights in page cache, and
 `ubatch-size = 1024` more than doubled prompt ingest for the models that spill.
 `lite` keeps `ubatch-size = 512` in its `LOAD` to stay all-GPU. Numbers:
-[`TESTING.md`](TESTING.md), *Pinned split history* and *Preset tuning on build
+[`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Pinned split history* and *Preset tuning on build
 11022*.
 
 ### Re-deriving a split
@@ -418,7 +423,7 @@ with Qwen4 support. The leaderboard's `standard` and agent rows were measured on
 it that day. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
 load `qwen4`. llama.cpp is built
 from source because the AUR `llama.cpp-cuda` package was reported stale. Earlier
-builds and the 2026-09 compiler fixes are in [`TESTING.md`](TESTING.md),
+builds and the 2026-09 compiler fixes are in [`TESTING-HISTORY.md`](TESTING-HISTORY.md),
 *llama.cpp build history*.
 
 First install (updates go through `scripts/llama-update`, below):
@@ -523,7 +528,7 @@ override:
 | `OLLAMA_MAX_LOADED_MODELS=1` | `--models-max 1` | service unit, `make serve` |
 | `OLLAMA_KEEP_ALIVE=10m` | `sleep-idle-seconds = 600`: an idle model sleeps and frees its VRAM, and the next request wakes it | `server.ini` |
 | automatic GPU/CPU split | `fit = off` plus each builder's `LOAD` | `server.ini`, `build-*` |
-| (no equivalent) | `cache-ram = 0`: the server's host-RAM prompt cache is off, because its 8192 MiB default grew `qwen` toward the 2026-11-04 out-of-memory kill ([`TESTING.md`](TESTING.md), *Host RAM held by the prompt cache*) | `server.ini` |
+| (no equivalent) | `cache-ram = 0`: the server's host-RAM prompt cache is off, because its 8192 MiB default grew `qwen` toward the 2026-11-04 out-of-memory kill ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Host RAM held by the prompt cache*) | `server.ini` |
 | (no equivalent) | `reasoning-preserve = true`: the build default, pinned so a build update cannot change how `qwen` sees earlier turns' reasoning | `server.ini` |
 
 - **`--models-max 1` keeps benchmarks clean.** Two resident models would share
@@ -687,7 +692,7 @@ repos:
   reports `sleeping`. The next request wakes it with no client change. `lite`
   answered in about 1 to 2 seconds. `gemma` took 11.0 s and `qwen` 17.6 s for a
   request that takes 2.4 s and 3.1 s awake, about the cost of a cold load
-  (2026-10-31, see [`TESTING.md`](TESTING.md)).
+  (2026-10-31, see [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Wake from sleep*).
 
 ## Use In VSCode (Continue / Cline)
 
@@ -764,20 +769,21 @@ shell command, and recommend a container or VM.
   the host, `10.0.2.2:8080`, gets a 403 from the router (*Serving other apps*).
   Log in with `ssh -p 22222 -R 8080:localhost:8080` and the guest's own
   `localhost:8080` is the host's router, with a `Host` header it accepts.
-- **All three models are listed, and `qwen` is the default,** as the pick for
-  agent work and tool calling. Choose another with `--model local-llm/gemma` or
-  `--model local-llm/lite`. Each passed the same tool-loop smoke test on
-  2026-11-21.
+- **All four models are listed, and `qwen` is the default,** as the pick for
+  agent work and tool calling. Choose another with `--model local-llm/gemma`,
+  `--model local-llm/qwen4` or `--model local-llm/lite`. `gemma`, `qwen` and
+  `lite` passed the same tool-loop smoke test on 2026-11-21. `qwen4` has not
+  been run under Pi.
 - **`eval/test_pi_config.py` keeps the copy honest.** It fails if the listed
   models are not exactly the `build-*` lineup, or if the context size differs
   from `server.ini`.
 - **Smoke tested on 2026-11-21** with Pi 1.6.0 and `qwen` on build 12605: Pi
   listed the model, answered a prompt, and wrote and read back a file through
   its tools. Its only network connection was the router. Details in
-  `TESTING.md`, *Pi smoke test with qwen*.
+  `TESTING-HISTORY.md`, *Pi smoke test with qwen*.
 - **Scored on 2026-11-21** with `./eval/run-pi.py`: on the 8 shell agent tasks
   Pi passed 16 of 16 with `qwen` and 15 of 16 with `gemma` and with `lite`, the
-  same counts as the repo's own agent loop. Details in `TESTING.md`, *Pi on the
+  same counts as the repo's own agent loop. Details in `TESTING-HISTORY.md`, *Pi on the
   shell agent tasks*.
 - **Pi sends no sampler and no thinking flag.** The `server.ini` samplers
   apply, and `qwen` thinks before each reply. Pi also leaves prompt caching at
@@ -897,7 +903,7 @@ Single runners, for targeted sweeps:
   for a model served with a vision projector, which is `qwen4` today, through
   its own profile: `./eval/run-profile.py vision --models qwen4`. In its first
   pass `qwen4` read every number and bar and miscounted the squares
-  ([`TESTING.md`](TESTING.md), *Image benchmark*).
+  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image benchmark*).
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried
@@ -914,7 +920,8 @@ Single runners, for targeted sweeps:
   rules written for this repo (`split_bill`, `paid_minutes`, `irv_winner`,
   `sort_versions`, `meeting_room`, `tally_stock`), so a pass shows the model
   worked the rule out. In their first measurement they spread the models far
-  more than the classics do ([`TESTING.md`](TESTING.md)).
+  more than the classics do ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Fresh
+  coding tasks, first measurement*).
 - **`run-tutor.py`** asks each model to teach a problem without giving the
   answer. A response whose code passes the hidden tests is a leak and scores 0,
   and the rest are graded by the other models as judges. After the first
@@ -953,7 +960,7 @@ newest one, so a pass that runs through midnight UTC still counts as one pass.
 `gemma`, `qwen`, `qwen4` and `lite`, then the agent suite for `qwen` and `qwen4`
 only, with pinned offload gemma 26, qwen 38 and qwen4 40, 131072 context,
 `load-mode = none`, `ubatch-size = 1024`, prompt caching off). No suite was rerun
-and no GPU fault occurred. [`TESTING.md`](TESTING.md), *Four-model pass with
+and no GPU fault occurred. [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Four-model pass with
 Qwen4*, has the per-task detail.
 
 - **The Learning and Tutor rows are older.** They are from 2026-11-20 on build
@@ -965,15 +972,16 @@ Qwen4*, has the per-task detail.
   `quality` profile was built for that between 2026-12-05 and 2026-12-06:
   grounded writing, rule-heavy coding with thinking off and on, long context and
   one repo-scale agent task. Each part has been measured once in a scratch run
-  (`TESTING.md`, *Interpreting Results*). No full pass has been published yet,
-  so the leaderboard above has no `quality` rows.
+  (`TESTING.md`, *Interpreting Results*). `qwen4` and `lite` each ran the whole
+  profile once on 2026-12-08, and reasoning and long context separated them.
+  No four-model pass has run, so the leaderboard above has no `quality` rows.
 
 - **Read close rows as ties.** Between two identical 12009 passes `lite` moved 3
   points on coding and on tool calling, and the persona suite's spread at low attempt
   counts (*Interpreting Results*) is wider than the gaps here. Failures are
   strong signal, close wins weak, and speed breaks quality ties.
 - **Timing includes re-processing the full prompt** on every call, so it runs
-  slower than the Ollama-era figures, which are in [`TESTING.md`](TESTING.md)
+  slower than the Ollama-era figures, which are in [`TESTING-HISTORY.md`](TESTING-HISTORY.md)
   under Historical Notes.
 - **The block is generated.** `./eval/promote.py` rewrites it from `eval/runs/`,
   so it cannot drift the way the hand-kept 2026-06-14 tables did.
@@ -1073,8 +1081,9 @@ agent rows above were measured on it.
 - [`PLAN.md`](PLAN.md): the blueprint. Scope, architecture decisions and their
   reasons, locked decisions with dates, and open questions. Read it before any
   structural change.
-- [`TESTING.md`](TESTING.md): runner docs, safety notes, benchmark history and
-  detailed results.
+- [`TESTING.md`](TESTING.md): runner docs, safety notes and current results.
+- [`TESTING-HISTORY.md`](TESTING-HISTORY.md): dated notes on past passes,
+  builds, spike tests and decisions, moved out of `TESTING.md` on 2026-12-08.
 - [`AGENTS.md`](AGENTS.md): the rules an AI coding agent follows here.
   Everything above `## Project-specific rules` is portable, and this repo's copy
   is the master. `apply-universal.py` copies the portable half into every other

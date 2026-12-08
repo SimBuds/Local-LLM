@@ -424,7 +424,7 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
     ctx, ub, spec = settings["ctx-size"], settings.get("ubatch-size"), settings.get("spec-type")
 
     # Load the projector the router will load, where it will load it. On the GPU
-    # it took about 1.1 to 1.3 GB (TESTING.md, *Image input*), which a split
+    # it took about 1.1 to 1.3 GB (TESTING-HISTORY.md, *Image input*), which a split
     # fitted without it does not leave room for.
     mmproj = settings.get("mmproj")
     if mmproj and not Path(mmproj).is_file():

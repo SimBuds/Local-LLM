@@ -2,7 +2,8 @@
 
 The blueprint: what this repo is, how it is put together, and why each load
 bearing decision was made. `README.md` says how to run it, `TESTING.md` is the
-testing source of truth, and `AGENTS.md` holds the working rules. This file is
+testing source of truth, `TESTING-HISTORY.md` keeps its dated notes, and
+`AGENTS.md` holds the working rules. This file is
 the *why*, and it is the place a decision gets reconciled when the other three
 each mention a piece of it.
 
@@ -95,21 +96,23 @@ new builder was silently ignored until someone edited it.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M` | 26B A4B MoE at Q4_K_M since 2026-11-20. It replaced the QAT Q4_0 file from the Ollama era, which crashed with Xid 31 far more often than the Q4_K_M models. |
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M` (two files) | Qwen4 35B A3B MoE, served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The one model with a vision projector, kept on the CPU, and the model Auto-Agent's Hermes bot is pinned to. It holds about 21.1 GiB of RAM, so RAM is its tighter limit. |
 | `lite` | `qwen3.5-9b-mtp` | Dense 9B, the only one that fits entirely in 10 GB. Speed anchor and third judge. |
 
-`gemma` and `qwen` are mixture-of-experts: few parameters are active
-per token, so spilling experts to system RAM stays usable even though neither
+`gemma`, `qwen` and `qwen4` are mixture-of-experts: few parameters are active
+per token, so spilling experts to system RAM stays usable even though none
 fits fully in VRAM. `lite` is dense but small enough to avoid spillover,
 which is what makes it the baseline the other three are measured against.
 
 `lite` also exists for a measurement reason. The learn and tutor suites grade
 with a leave-one-out judge panel. With two models that leaves exactly one judge
 per response and inter-judge disagreement can never be computed. Three models
-means two judges per response and a real disagreement number. The current three
-models give exactly that. Passes from 2026-11-09 to 2026-11-20 had a fourth
-model in the lineup, which put up to three judges on a response.
+means two judges per response and a real disagreement number. The judged
+suites last ran on 2026-11-20 with `gemma`, `qwen` and `lite` as judges, and
+have not been run with `qwen4`. Passes from 2026-11-09 to 2026-11-20 had a
+fourth model in the lineup, which put up to three judges on a response.
 
-A fourth model, `nemotron` (NVIDIA Nemotron 3.5 Lightning 30B-A3B), was served
+An earlier fourth model, `nemotron` (NVIDIA Nemotron 3.5 Lightning 30B-A3B), was served
 from 2026-11-19 and removed on 2026-11-20. After two passes it was last or near
 last wherever the models separated (TESTING.md, *Four-model pass on the new
 gemma and qwen files*), so it earned no role. A candidate has to generate at 20 tok/s
@@ -119,12 +122,13 @@ tried ran at 3 and 7 tok/s.
 The roles as of 2026-11-20, Casey's picks from that pass: `gemma` for coding,
 content and the teacher bot, `qwen` for agent work and tool calling, and `lite`
 for anything speed-shaped. The basis for each is in the README, *Current picks*.
+The picks predate `qwen4` and have not been revisited.
 
 `freedom`, an uncensored tune of `qwen`'s base, was in the lineup from 2026-11-08
 to 2026-11-20 for Friends-Hermes, and Casey removed it. The same tune was tried
 as `qwen` on 2026-07-27 and reverted the next day, because under the shared
 stack `prompts/safety.md` spends tokens every turn fighting the model's own
-tuning. Its results stay in TESTING.md. `add-model` still refuses the name, so
+tuning. Its results stay in `TESTING-HISTORY.md`. `add-model` still refuses the name, so
 no other model can answer to it while Friends-Hermes calls it.
 
 `lite`'s weights are not the Ollama-era ones: that build does not load in
@@ -252,7 +256,7 @@ Each of these is recorded in the `## Project-specific rules` section of
 | Decision | Date | Why |
 |---|---|---|
 | `fit = off`, splits pinned per model | 2026-09-14 | Automatic fitting sizes the GPU/CPU split from VRAM free at load time, so a desktop app would change a benchmark's offload between runs. |
-| 2 GB fit margin (`gemma` 26, `qwen` 38 at 131072 context) | 2026-09-14, values updated 2026-09-16, 2026-10-30 and 2026-11-20, `freedom` added 2026-11-09 | The earlier values fit at llama.cpp's default 1 GB margin crashed with CUDA out of memory under normal desktop use plus a spike. Costs about 13% and 9% generation speed respectively, which Casey accepted. The 2026-09-14 values were 21 and 34 at 32768 context. `lite` is the accepted exception (2026-10-09, extended 2026-10-30): all-GPU, kept for speed, with about 1.7 GB spare at 65536 and only about 0.4 GB at 131072. `qwen` sits above the fitter's value of 37, because it failed the spike test there. `nemotron` was pinned at 50 until it left the lineup on 2026-11-20. |
+| 2 GB fit margin (`gemma` 26, `qwen` 38, `qwen4` 40 at 131072 context) | 2026-09-14, values updated 2026-09-16, 2026-10-30 and 2026-11-20, `qwen4` added 2026-12-04 and re-pinned 2026-12-07 | The earlier values fit at llama.cpp's default 1 GB margin crashed with CUDA out of memory under normal desktop use plus a spike. Costs about 13% and 9% generation speed respectively, which Casey accepted. The 2026-09-14 values were 21 and 34 at 32768 context. `lite` is the accepted exception (2026-10-09, extended 2026-10-30): all-GPU, kept for speed, with about 1.7 GB spare at 65536 and only about 0.4 GB at 131072. `qwen` sits above the fitter's value of 37, because it failed the spike test there. `nemotron` was pinned at 50 until it left the lineup on 2026-11-20. |
 | `CACHE_PROMPT = False` | 2026-09-14 | Cached prompt prefixes make logits not bit-identical, and seed reproducibility is already unresolved. |
 | JSON schema sent as `response_format.json_schema.schema` | 2026-09-14 | The top-level `schema` shape shown in the llama-server README was accepted and silently ignored on build 10968, returning `{}`. |
 | `PARAMS` identical across builders | 2026-06-14 | The tables that mistake invalidated. |
@@ -304,5 +308,13 @@ so the durable detail is in `TESTING.md`.
   rather than a cut, because deleting them would cost a model a rule it does
   obey.
 - The learn rubric is saturated. A stricter 0 to 4 rubric was run on 2026-11-14
-  and `qwen`, `gemma` and `freedom` still tied (`TESTING.md`, *Learn rubric at 0
-  to 4*), so the suite cannot order them.
+  and `qwen`, `gemma` and `freedom` (since removed) still tied
+  (`TESTING-HISTORY.md`, *Learn rubric at 0 to 4*), so the suite cannot order
+  them.
+- No pass of the `quality` profile has run with all four models. `qwen4` and
+  `lite` ran it once each on 2026-12-08, and reasoning and long context
+  separated them (`TESTING.md`, *`quality` for `qwen4` and `lite`, one pass
+  each*). The README picks predate `qwen4`.
+- The box went down without a clean shutdown on 2026-12-08, during a long
+  thinking-on run of `lite`, with nothing in the journal before it. The cause
+  is not known.

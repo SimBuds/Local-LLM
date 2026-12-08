@@ -344,7 +344,7 @@ class ChatTests(GatewayCase):
 
 class ImageTests(GatewayCase):
     """Images ride on the last user message as OpenAI `image_url` parts with a
-    base64 data URI, the shape llama-server answered on 2026-12-06 (TESTING.md,
+    base64 data URI, the shape llama-server answered on 2026-12-06 (TESTING-HISTORY.md,
     *Image input, first measurement*)."""
 
     PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"

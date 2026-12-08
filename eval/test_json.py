@@ -85,7 +85,7 @@ class PressureTests(unittest.TestCase):
                 rj.require_ctx(["lite"], rj.min_ctx("max"))
 
     def test_largest_max_document_stays_under_the_measured_word_bound(self):
-        # MAX_WORDS is the largest document measured to fit (TESTING.md,
+        # MAX_WORDS is the largest document measured to fit (TESTING-HISTORY.md,
         # *JSON max pressure*). A higher multiplier or a longer task fails here
         # before a live run truncates against the context.
         tasks = rj.resolve_tasks(list(rj.TASKS.values()), "max", "default")
@@ -234,7 +234,7 @@ class LedgerMatchTests(unittest.TestCase):
 
 
 class MultiHopRegistrationTests(unittest.TestCase):
-    """Sizes chosen from the 2026-11-19 sweep (TESTING.md, *Multi-hop JSON task
+    """Sizes chosen from the 2026-11-19 sweep (TESTING-HISTORY.md, *Multi-hop JSON task
     sweep*). A size change is a different task, so the size is in the key."""
 
     ORIGINAL = ["jd_extract", "needle_recall", "decline_guard", "conflicting_correction",

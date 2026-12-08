@@ -505,7 +505,7 @@ def ledger_match_task(records: int, distractors: int) -> JsonTask:
     lists a wrong record. The answer is the list of record numbers. An earlier
     version asked for a count and a total, and the 2026-11-19 sweep showed the
     models finding the records and then adding them up wrong, which scored
-    arithmetic and not recall (TESTING.md, *Multi-hop JSON task sweep*).
+    arithmetic and not recall (TESTING-HISTORY.md, *Multi-hop JSON task sweep*).
     """
     if records < 1 or distractors < 0:
         raise ValueError("ledger_match needs at least 1 record and no fewer than 0 distractors")
@@ -603,7 +603,7 @@ TASKS: dict[str, JsonTask] = {
     t.key: t for t in (
         JD_EXTRACT, NEEDLE_RECALL, DECLINE_GUARD,
         CONFLICTING_CORRECTION, ENUM_CLASSIFY, MULTI_EXTRACT, NO_INFER,
-        # Sizes from the 2026-11-19 sweep (TESTING.md, *Multi-hop JSON task
+        # Sizes from the 2026-11-19 sweep (TESTING-HISTORY.md, *Multi-hop JSON task
         # sweep*). chain 2x3 and 3x3 split the models at normal length. The
         # ledger reads 100% at normal length and splits them at high pressure.
         chain_trace_task(2, 3), chain_trace_task(3, 3), ledger_match_task(12, 24),
