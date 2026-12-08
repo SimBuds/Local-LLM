@@ -34,8 +34,8 @@ from pathlib import Path
 EVAL = Path(__file__).resolve().parent
 REPO = EVAL.parent
 sys.path.insert(0, str(REPO / "scripts"))
-from _probe import (RouterUnreadable, free_port, read_preset,  # noqa: E402
-                    service_busy, stop)
+from _probe import (RouterUnreadable, free_port, no_core_dump,  # noqa: E402
+                    read_preset, service_busy, stop)
 
 LIVE_URL = "http://localhost:8080"
 SAMPLE_S = 0.25
@@ -244,7 +244,8 @@ def main() -> int:
         with open(router_log, "w", encoding="utf-8") as log:
             router = subprocess.Popen([binary, "--models-preset", str(args.preset),
                                        "--models-max", "1", "--port", str(port)],
-                                      stdout=log, stderr=subprocess.STDOUT)
+                                      stdout=log, stderr=subprocess.STDOUT,
+                                      preexec_fn=no_core_dump)
         wait_for_router(url, router, router_log)
         print(f"holding {hold} MiB, router on {port}, log {router_log}", flush=True)
         cycles = []

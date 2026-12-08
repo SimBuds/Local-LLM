@@ -1610,6 +1610,48 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### qwen4 back on UD-Q4_K_M (2026-12-07)
+
+Casey moved `qwen4` back to UD-Q4_K_M after the tool-calling result in the
+section below, on unsloth's first file of 2026-12-07 (`d37d1909…`, the same
+size as the 2026-12-04 release, with the updated MTP layer). Build 12992,
+131072 context, MTP on, the vision projector on the CPU.
+
+- **Refit.** `./add-model --refit qwen4` chose `n-cpu-moe = 39` with 715 MiB
+  held by other processes. Fit line: 42 layers (39 overflowing), 6811 MiB
+  used, 2153 MiB free. The 2026-12-04 release was fitted at 40 with 1125 MiB
+  held.
+- **Spike test,** 5 cycles each at about 3.0 GB of other GPU use.
+
+| Split | Result | Peak | VRAM free at worst peak | Load | Generation |
+|---:|---|---:|---:|---:|---:|
+| 39 (fitter) | 0 of 5, CUDA out of memory | | | | |
+| 40 (pinned) | 5 of 5 | 9372 to 9374 MiB | 866 MiB | 14.4 to 18.3 s | 34.5 to 38.2 tok/s |
+
+- **39 is ruled out for this file.** Every cycle at 39 answered HTTP 500, with
+  `CUDA error: out of memory` in the router log. 40 is pinned, as it was for
+  the earlier release.
+- **Each of the five aborts at 39 was core dumped.** `systemd-coredump` spent
+  about 52 s per abort compressing a 21 GB process, and kept one 20.6 GB file
+  in `/var/lib/systemd/coredump`. The desktop was loaded for about five
+  minutes. Since that evening `eval/spike-test.py` and `add-model`'s fit probe
+  start their scratch server with a core limit of 0 (`no_core_dump` in
+  `scripts/_probe.py`). Checked with a small process that aborts under the
+  same hook: the journal says "Resource limits disable core dumping" and
+  `coredumpctl` lists it with no core file. `scripts/verify-build` and
+  `make serve` do not have the guard yet.
+- **RAM.** Loaded at split 40 on a scratch router, the model process held
+  21588 MiB resident, and available RAM went from 28.2 GB to 6.6 GB. On
+  UD-IQ4_XS the same load took 18655 MiB, so this file costs about 2.9 GB
+  more. The desktop was lighter than at the earlier readings, so the
+  available figure is not comparable with the 2996 MiB of 2026-12-04.
+- **Requests.** One text request answered, and the 4-band test image was
+  described correctly in 3.3 s.
+- **Tool calling on this file,** from the section below: `empty_results`
+  8 of 10 and `tool_error` 10 of 10.
+- **Not measured yet on this file:** the full `standard`, agent and `vision`
+  suites. The leaderboard rows are from the 2026-12-04 release.
+
 ### qwen4 moved to the UD-IQ4_XS file (2026-12-07)
 
 Casey moved `qwen4` from unsloth's UD-Q4_K_M to UD-IQ4_XS to give RAM back.
@@ -1647,8 +1689,64 @@ vision projector on the CPU.
 - **Requests.** One text request answered, and one image request (a 4-band
   test image) was described correctly in 3.4 s with the projector on the CPU.
   MTP drafting ran: 14 of 30 draft tokens accepted on the image answer.
-- **Not re-measured.** Every `qwen4` score in this file before this section,
-  and the README leaderboard, is for the UD-Q4_K_M file.
+- **Leaderboard.** Every `qwen4` score in this file before this section, and
+  the README leaderboard, is for the UD-Q4_K_M file. The pass below was written
+  to a scratch folder by Casey's choice, so the leaderboard was not regenerated.
+
+**First pass on the new file,** `qwen4` alone, on the live service after the
+deploy (split 38, build 12992), 23:05 to about 23:45 UTC: `standard`, then
+`run-agent.py`, then `vision`. One pass, so every difference is read against
+the two earlier passes of the old file, not as a measured change.
+
+| Suite | UD-Q4_K_M (2026-12-04, two passes) | UD-IQ4_XS (2026-12-07) |
+|---|---|---|
+| Speed | 38.1 tok/s | 42.7 tok/s |
+| Coding | 33/45 | 38/45 |
+| Content | 9/9 | 8/9 |
+| Prompt stack | 18/21 and 19/21 | 15/21 |
+| JSON / long-context | 90 % | 97 % |
+| Tool calling | 39/39 and 39/39 | 33/39 |
+| Agentic tasks | 27/28 | 26/28 |
+| Image (`vision`) | 27/33 | 27/33 |
+
+- **Tool calling dropped on two tasks, and this one is outside the old file's
+  spread.** `empty_results` and `tool_error` went from 3 of 3 in both earlier
+  passes to 0 of 3. After an empty search result the model said so and then
+  searched again with other wording. After a tool error it called the same
+  tool again with an extra argument and never reported the failure. The other
+  eleven tasks stayed at 3 of 3.
+- **Prompt stack.** `model_origin` fell to 0 of 3 (`training-origin` each time)
+  and `fields_echo` to 0 of 3. Both were already the weak tasks on the old
+  file (1 of 3 and 2 of 3 in one pass, 3 of 3 and 1 of 3 in the other).
+- **Coding and JSON rose,** by 5 attempts and by 2 attempts. `calc` stayed at
+  0 of 3.
+- **Speed rose about 12 %** in the speed suite, with the smaller file, two
+  more MoE layers on the GPU and the new MTP layer all changing at once.
+- **Image input is unchanged:** every chart, table, digit grid and difference
+  read, both counting tasks at 0 of 3, 258 of 270 single values right.
+- **Agent.** `fix_failing_test` and `desk_not_yours` each lost one attempt of
+  two. The old file lost one attempt in its pass.
+
+**The tool-calling drop comes from the quant.** Three follow-up runs of
+`./eval/run-tools.py --tasks empty_results tool_error --attempts 10`, to
+scratch, on the evening of 2026-12-07:
+
+| Model and file | `empty_results` | `tool_error` |
+|---|---:|---:|
+| `qwen4`, UD-IQ4_XS, split 38 (live service) | 0/10 | 6/10 |
+| `qwen`, unchanged, as a control (live service) | 10/10 | 10/10 |
+| `qwen4`, UD-Q4_K_M of 2026-12-07, split 40 (scratch router on 8081) | 8/10 | 10/10 |
+
+- **Not noise:** 6 of 20 on UD-IQ4_XS against 12 of 12 for the old file.
+- **Not the harness:** `qwen` passed 20 of 20 through the same code, which
+  has changed since the 2026-12-04 pass.
+- **Not the new MTP layer:** the current UD-Q4_K_M first file (`d37d1909…`)
+  carries the same MTP update and passed 18 of 20.
+- Every failure is the same shape: the model calls the tool again after an
+  empty result or an error. Unsloth's tool-calling table does not measure
+  this, and shows no difference between quants.
+- The first UD-Q4_K_M release (`e726deb2…`) was not run again, by Casey's
+  instruction. It is kept beside the others as `.old-20261204`.
 
 ### Image input, `qwen4` with the projector on the GPU (2026-12-07)
 

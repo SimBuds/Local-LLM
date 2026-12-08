@@ -40,8 +40,8 @@ from pathlib import Path
 
 AI_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(AI_ROOT / "scripts"))
-from _probe import (RouterUnreadable, free_port, read_defaults,  # noqa: E402
-                    read_preset, service_busy, stop)
+from _probe import (RouterUnreadable, free_port, no_core_dump,  # noqa: E402
+                    read_defaults, read_preset, service_busy, stop)
 
 GGUF_DIR = Path(os.environ.get("GGUF_DIR") or Path.home() / "models/gguf")
 
@@ -459,7 +459,8 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
     offload_re = re.compile(r"offloaded ([0-9]+)/([0-9]+) layers to GPU")
     with os.fdopen(fd, "w") as out:
         try:
-            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT,
+                                    preexec_fn=no_core_dump)
         except OSError as e:
             die(f"could not start llama-server ({e}). Is it on PATH?")
     try:

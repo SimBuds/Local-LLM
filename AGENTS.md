@@ -1184,6 +1184,14 @@ repos, and one ended in a colon with no template after it.)
   the values to move to if it ever runs out of memory. It holds about 18.2 GiB
   of RAM and leaves about 5.7 GB available. Details in `TESTING.md`, *qwen4
   moved to the UD-IQ4_XS file*. (2026-12-07)
+  `qwen4` went back to UD-Q4_K_M the same evening, by Casey's decision, on
+  unsloth's first file of 2026-12-07 (updated MTP layer). UD-IQ4_XS retried
+  tools after an empty result or a tool error (6 of 20 on those two tasks,
+  against 18 of 20 for this file), so its 38 is a record only. The fitter chose
+  39 for this file, which failed the spike test 0 of 5 with CUDA out of
+  memory. 40 passed 5 of 5 with 866 MiB free at the worst peak and is pinned.
+  39 is ruled out for this file. It holds about 21.1 GiB of RAM. Details in
+  `TESTING.md`, *qwen4 back on UD-Q4_K_M*. (2026-12-07)
 - **Locked: `load-mode = none` and `ubatch-size = 1024` in `server.ini`, with
   `lite` held at `ubatch-size = 512` in `build-lite`.** Measured on build 11022:
   prompt ingest 2.4× and 2.7× for gemma and qwen, with generation unchanged and

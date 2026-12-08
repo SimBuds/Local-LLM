@@ -22,7 +22,7 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | 128K | 26 MoE layers on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (two files) | 128K | 38 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04 and moved from UD-Q4_K_M to UD-IQ4_XS on 2026-12-07 to give RAM back. It now leaves about 5.7 GB of RAM free while loaded. Its scores here were measured on the UD-Q4_K_M file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` (two files) | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING.md`, *qwen4 moved to the UD-IQ4_XS file*). |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma` and `qwen` activate few
@@ -97,7 +97,7 @@ and names the path if its file is missing.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | `bartowski/google_gemma-4-26B-A4B-it-GGUF`, staged 2026-11-20. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
-| `qwen4` | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` and `-00002-of-00002.gguf` | `unsloth/Qwen4-35B-A3B-GGUF`, folder `UD-IQ4_XS`, staged 2026-12-07. The second file holds only the per-layer n-gram table, and llama.cpp finds it by name, so keep both names. It is the same bytes in every quant up to UD-Q4_K_XL, so the copy staged on 2026-12-04 is hard linked under the new name. |
+| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` and `-00002-of-00002.gguf` | `unsloth/Qwen4-35B-A3B-GGUF`, folder `UD-Q4_K_M`. The first file is the release of 2026-12-07, which replaced the one staged on 2026-12-04. The second file holds only the per-layer n-gram table, and llama.cpp finds it by name, so keep both names. It is the same bytes in every quant up to UD-Q4_K_XL. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
 
 Check the files against the checksums the benchmarks used. Each line must print
@@ -109,8 +109,8 @@ cd ~/models/gguf && sha256sum -c <<'EOF'
 a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a  google_gemma-4-26B-A4B-it-Q4_K_M.gguf
 0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b  qwen3.6-35b-a3b-mtp-q4_K_M.gguf
 e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp-q4_K_M.gguf
-9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832  Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433  Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf
 EOF
 ```
 

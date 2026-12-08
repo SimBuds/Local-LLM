@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODEL_NAME="qwen4"
 # Added 2026-12-04 by ./add-model.
-BASE_MODEL="Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+BASE_MODEL="Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
 
 # Per-model load params. The shared sampler baseline lives in server.ini [*],
 # identical for every model, so PARAMS is deliberately absent here.
@@ -11,23 +11,23 @@ BASE_MODEL="Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 # is on. Keep spec-type when re-deriving n-cpu-moe: the MTP layer needs VRAM
 # of its own, and fitting without it gives a split that is too generous.
 #
-# File moved from UD-Q4_K_M to UD-IQ4_XS on 2026-12-07 by Casey's decision, to
-# give RAM back (the first file is 3.1 GB smaller). The second file is the same
-# bytes in both quants. This first file carries the 2026-12-07 MTP layer.
+# First file re-staged on 2026-12-07 as unsloth's release of that day, which
+# carries the updated MTP layer. UD-IQ4_XS was served for a few hours that day
+# to give RAM back and was dropped: after an empty tool result or a tool error
+# it called the tool again and did not report it (6 of 20 on those two tasks,
+# against 18 of 20 for this file). TESTING.md, *qwen4 moved to the UD-IQ4_XS
+# file* and *qwen4 back on UD-Q4_K_M*.
 #
-# Split pinned from --fit-target 2048 on 2026-12-07, with
-# 1142 MiB held by other processes at probe time.
-# Fit line: CUDA0 (NVIDIA GeForce RTX 3080): 42 layers (38 overflowing),   6428 MiB used,   2097 MiB free
+# Split pinned at 40, not the 39 the fitter chose on 2026-12-07 with 715 MiB
+# held by other processes at probe time.
+# Fit line: CUDA0 (NVIDIA GeForce RTX 3080): 42 layers (39 overflowing),   6811 MiB used,   2153 MiB free
+# 39 failed the spike test 0 of 5 with CUDA out of memory. 40 passed 5 of 5
+# with 866 MiB free at the worst peak. 39 is ruled out for this file.
 # server.ini pins fit = off, so this is the split every load uses. Re-derive it
 # with ./add-model --refit qwen4 after a model or hardware change. Do not
 # turn automatic fitting back on: it would resize the split from whatever
 # VRAM happens to be free per run.
-# Spike test at 38: 5 of 5 with 493 MiB free at the worst peak, the thinnest
-# margin of any pinned split. 39 kept 909 MiB and 40 kept 1301 MiB at the same
-# speed, so raise the value first if this model ever runs out of memory.
-# Speed in the spike test: 34.6 to 40.0 tok/s generation, thinking off.
-# RAM when loaded on 2026-12-07: 18655 MiB resident, 0 MiB swapped, about 5.7 GB
-# still available on the box (the Q4_K_M file held 20356 MiB and left 2996 MiB).
+# Speed in the spike test: 34.5 to 38.2 tok/s generation, thinking off.
 #
 # Vision projector added 2026-12-07, kept on the CPU. There it costs about
 # 110 MiB of VRAM and 1.3 GB of RAM, and a 1280x960 image takes about 10 s to
@@ -36,7 +36,7 @@ BASE_MODEL="Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 # Moving it to the GPU means dropping no-mmproj-offload and re-deriving the
 # split with ./add-model --refit qwen4, which loads the projector too.
 LOAD=(
-  'n-cpu-moe = 38'
+  'n-cpu-moe = 40'
   'spec-type = draft-mtp'
   "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen4-35B-A3B-F16.gguf"
   'no-mmproj-offload = true'

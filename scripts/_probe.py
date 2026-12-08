@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import configparser
 import json
+import resource
 import socket
 import subprocess
 import urllib.error
@@ -84,6 +85,17 @@ def free_port(start: int = 8090, stop: int = 8130) -> int:
         if port_free(p):
             return p
     raise SystemExit("no free port between 8090 and 8130 for the fit probe")
+
+
+def no_core_dump() -> None:
+    """`preexec_fn` for a scratch llama-server that may die on purpose.
+
+    A spike test at a split that does not fit aborts with CUDA out of memory,
+    and systemd-coredump then compresses the whole process to disk: 21 GB and
+    about a minute per abort on 2026-12-07. A core limit of 0 makes it skip the
+    dump. The limit is inherited, so it covers the model instances a router
+    starts, and it is set in the child only."""
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 def stop(proc: subprocess.Popen) -> None:
