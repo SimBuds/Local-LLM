@@ -181,7 +181,38 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
-### gemma with MTP, and the QAT file it beat (2026-12-10)
+### Four-model pass on the MTP lineup (2026-12-10)
+
+The `standard` profile for `gemma`, `qwen`, `qwen4` and `lite` on the live
+service, build 12992, one pass, with the bot's VM off. It is the first
+leaderboard pass with `gemma` on its MTP file at split 28, and with `qwen4` on
+the dealignai file at draft length 2. No suite aborted and the kernel log showed
+no Xid line. Run folders: `eval/runs/20261210T181908Z` to `20261210T190608Z`.
+
+| Suite | `gemma` | `qwen` | `qwen4` | `lite` |
+|---|---:|---:|---:|---:|
+| Speed, tok/s | 43.1 | 52.5 | 42.8 | 149.2 |
+| Coding | 38/45 | 35/45 | 31/45 | 26/45 |
+| Content | 9/9 | 8/9 | 8/9 | 8/9 |
+| Prompt stack | 18/21 | 20/21 | 15/21 | 12/21 |
+| JSON | 90% | 90% | 100% | 90% |
+| Tools | 33/39 | 39/39 | 33/39 | 33/39 |
+
+- **`gemma`** is the fastest it has been on a leaderboard pass (40.2 tok/s on
+  2026-12-04 without MTP). Its coding score of 38 is inside the 38 to 44 range
+  the same file gave in three passes earlier that day. It missed `unverified`
+  0 of 3 and `chain_trace_3x3` 0 of 3, both of which it passed 3 of 3 in every
+  scratch pass that morning, with and without MTP. One pass does not say
+  whether that is noise.
+- **`qwen4`** is the only model to pass `chain_trace_3x3`. Its prompt stack
+  score is the lowest of its three files (86% on unsloth, 76% on
+  OpenUncensored, 71% here): it named its maker and put the `Fields:` line
+  after the block. Tools 33 of 39: `empty_results` and `grounded_answer` 0 of
+  3 each.
+- **`qwen`** ran at 52.5 tok/s against 61.0 on 2026-12-04, with no change to
+  its file or settings. Not explained.
+- `chain_trace_3x3` was 0 of 3 for three of the four models.
+
 
 Casey set out to replace `gemma` with unsloth's
 `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (14.2 GB, QAT weights). The tests

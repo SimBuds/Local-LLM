@@ -21,9 +21,9 @@ The lineup, on llama.cpp since 2026-09-14:
 
 | Model | GGUF (`~/models/gguf/`) | ctx | Offload | Role |
 |---|---|--:|---|---|
-| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). Every `gemma` score in this README was measured without it. |
+| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` rows of the leaderboard are measured with it. The agent, learning and tutor rows are not. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. It has no scored pass yet: on the fit, spike, image and tool checks it was level with the OpenUncensored file it replaced (`TESTING-HISTORY.md`, *qwen4 moved to the dealignai file*). Every score in this README for `qwen4` was measured on the unsloth file used until 2026-12-09. History of the OpenUncensored file (bartowski's Q4_K_M, 2026-12-09 to 2026-12-10): in its one scored pass it was level on speed, coding, content and JSON, and behind on tool calling (33 of 39 against 39 of 39) and the agent suite (24 of 28 against 27 of 28): it searches again after an empty tool result, and in two desk tasks it did what the shop policy forbids (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The `standard` rows of the leaderboard are measured on it (`TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*). The agent row is from the unsloth file used until 2026-12-09. History of the OpenUncensored file (bartowski's Q4_K_M, 2026-12-09 to 2026-12-10): in its one scored pass it was level on speed, coding, content and JSON, and behind on tool calling (33 of 39 against 39 of 39) and the agent suite (24 of 28 against 27 of 28): it searches again after an empty tool result, and in two desk tasks it did what the shop policy forbids (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma` and `qwen` activate few
@@ -972,18 +972,20 @@ newest one, so a pass that runs through midnight UTC still counts as one pass.
 
 ## Benchmark Leaderboard
 
-**Measured on llama.cpp build 12992, 2026-12-04** (`standard` profile for
-`gemma`, `qwen`, `qwen4` and `lite`, then the agent suite for `qwen` and `qwen4`
-only, with pinned offload gemma 26, qwen 38 and qwen4 40, 131072 context,
-`load-mode = none`, `ubatch-size = 1024`, prompt caching off). No suite was rerun
-and no GPU fault occurred. [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Four-model pass with
-Qwen4*, has the per-task detail.
+**Measured on llama.cpp build 12992, 2026-12-10** (`standard` profile for
+`gemma`, `qwen`, `qwen4` and `lite`, with pinned offload gemma 28, qwen 38 and
+qwen4 40, MTP on for all four, 131072 context, `load-mode = none`,
+`ubatch-size = 1024`, prompt caching off). No suite was rerun and no GPU fault
+occurred. [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Four-model pass on the MTP
+lineup*, has the per-task detail.
 
 - **The Learning and Tutor rows are older.** They are from 2026-11-20 on build
   12439, with `nemotron` and without `qwen4`. The `nemotron` column exists only
   for those two rows.
-- **The agent row has two models.** `gemma` and `lite` were not run on
-  2026-12-04. Their last agent scores, 25 of 28 each, are from 2026-11-20.
+- **The agent row is older, from 2026-12-04.** It predates `gemma`'s MTP file
+  and both later `qwen4` files: its `qwen4` score is the unsloth file's. The
+  OpenUncensored file that followed scored 24 of 28 in a scratch pass, and the
+  dealignai file now served has no agent run.
 - **These suites do not separate the models well** (Casey, 2026-12-04). The
   `quality` profile was built for that between 2026-12-05 and 2026-12-06:
   grounded writing, rule-heavy coding with thinking off and on, long context and
@@ -1004,33 +1006,33 @@ Qwen4*, has the per-task detail.
 
 <!-- BENCH:START -->
 
-_Generated by `./eval/promote.py` from 9 runs, 20261120T214837Z–20261204T222659Z (`eval/runs/`). Do not hand-edit: re-run the script._
+_Generated by `./eval/promote.py` from 9 runs, 20261120T214837Z–20261210T190608Z (`eval/runs/`). Do not hand-edit: re-run the script._
 
-> ⚠ **Mixed run dates.** 2 suite(s) below (_Learning, Tutor (leak-gated)_) come from a run that began more than 12 hours before the newest run and may describe a different base or lineup. Rows marked ⚠ are not comparable with the rest; rerun `./eval/run-profile.py standard` and `judged` to refresh them.
+> ⚠ **Mixed run dates.** 3 suite(s) below (_Agentic tasks, Learning, Tutor (leak-gated)_) come from a run that began more than 12 hours before the newest run and may describe a different base or lineup. Rows marked ⚠ are not comparable with the rest; rerun `./eval/run-profile.py standard` and `judged` to refresh them.
 
 | Suite | Winner | `lite` | `qwen` | `gemma` | `qwen4` | `nemotron` |
 |---|---|---|---|---|---|---|
-| Speed | `lite` | 145.2, all GPU, MTP | 61.0, GPU + 38 MoE layers on CPU, MTP | 40.2, GPU + 26 MoE layers on CPU | 38.1, GPU + 40 MoE layers on CPU, MTP | — |
-| Coding | `gemma` | 26/45 | 32/45 | 43/45 | 33/45 | — |
-| Content | tie | 6/9 | 7/9 | 9/9 | 9/9 | — |
+| Speed | `lite` | 149.2, all GPU, MTP | 52.5, GPU + 38 MoE layers on CPU, MTP | 43.1, GPU + 28 MoE layers on CPU, MTP | 42.8, GPU + 40 MoE layers on CPU, MTP | — |
+| Coding | `gemma` | 26/45 | 35/45 | 38/45 | 31/45 | — |
+| Content | `gemma` | 8/9 | 8/9 | 9/9 | 8/9 | — |
 | Learning | ⚠ tie | 7.4, 9/12 | 9.9, 12/12 | 9.8, 12/12 | — | 9.9, 12/12 |
 | Tutor (leak-gated) | ⚠ `gemma` | 4.1, 8/15 | 5.1, 7/15 | 7.4, 3/15 | — | 6.6, 4/15 |
-| JSON / long-context | `gemma` | 90%, 2.2 | 90%, 7.1 | 100%, 6.2 | 90%, 7.8 | — |
-| Prompt stack | `gemma` | 62% | 90% | 100% | 86% | — |
-| Tool calling | tie | 33/39, 85% | 39/39, 100% | 30/39, 77% | 39/39, 100% | — |
-| Agentic tasks | `qwen4` | 24/28, 8.5 | 24/28, 7.6 | 23/28, 7.2 | 27/28, 6.1 | — |
+| JSON / long-context | `qwen4` | 90%, 2.2 | 90%, 7.2 | 90%, 6.4 | 100%, 8.3 | — |
+| Prompt stack | `qwen` | 57% | 95% | 86% | 71% | — |
+| Tool calling | `qwen` | 33/39, 85% | 39/39, 100% | 33/39, 85% | 33/39, 85% | — |
+| Agentic tasks | ⚠ `qwen4` | 24/28, 8.5 | 24/28, 7.6 | 23/28, 7.2 | 27/28, 6.1 | — |
 
 Winner is `tie` where the runner flagged the margin as within its close-result threshold — those rows should break on speed, not the headline metric. Per-suite run directories:
 
-- Speed: `eval/runs/20261204T204651Z/speed/summary.md` — 145 tok/s (all GPU, MTP, thinking OFF)
-- Coding: `eval/runs/20261204T204823Z/code/summary.md` — 43/45 (96%) @ 41 tok/s
-- Content: `eval/runs/20261204T210855Z/content/summary.md` — 9/9 clean (100%) @ 40 tok/s
+- Speed: `eval/runs/20261210T181908Z/speed/summary.md` — 149 tok/s (all GPU, MTP, thinking OFF)
+- Coding: `eval/runs/20261210T182056Z/code/summary.md` — 38/45 (84%) @ 57 tok/s
+- Content: `eval/runs/20261210T184052Z/content/summary.md` — 9/9 clean (100%) @ 37 tok/s
 - Learning: `eval/runs/20261120T214837Z/learn/summary.md` ⚠ older run — teach 9.9/10 (code 12/12, explanation 9.9/10)
 - Tutor (leak-gated): `eval/runs/20261120T220550Z/tutor/summary.md` ⚠ older run — teach 7.4/10 (leaks 3/15, explanation 9.2/10, non-leak explanation 9.3/10)
-- JSON / long-context: `eval/runs/20261204T212126Z/json/summary.md` — score 100% (schema 100%, facts 100%)
-- Prompt stack: `eval/runs/20261204T211430Z/persona/summary.md` — 21/21 clean (100%)
-- Tool calling: `eval/runs/20261204T213305Z/tools/summary.md` — 39/39 (100%)
-- Agentic tasks: `eval/runs/20261204T222659Z/agent/summary.md` — 27/28 (96%) in 6.1 steps
+- JSON / long-context: `eval/runs/20261210T185403Z/json/summary.md` — score 100% (schema 100%, facts 100%)
+- Prompt stack: `eval/runs/20261210T184633Z/persona/summary.md` — 20/21 clean (95%)
+- Tool calling: `eval/runs/20261210T190608Z/tools/summary.md` — 39/39 (100%)
+- Agentic tasks: `eval/runs/20261204T222659Z/agent/summary.md` ⚠ older run — 27/28 (96%) in 6.1 steps
 
 <!-- BENCH:END -->
 
