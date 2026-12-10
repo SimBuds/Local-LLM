@@ -23,7 +23,7 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | 128K | 26 MoE layers on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` (two files) | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
+| `qwen4` | `OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-09 the file is OpenUncensored's edit with the refusals removed, in bartowski's Q4_K_M, by Casey's decision. Every score in this README for `qwen4` was measured on the unsloth file it replaced. The new file scored 36 of 39 on the tool suite against 39 of 39: after an empty tool result it searches again (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma` and `qwen` activate few
@@ -98,7 +98,7 @@ and names the path if its file is missing.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | `bartowski/google_gemma-4-26B-A4B-it-GGUF`, staged 2026-11-20. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
-| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` and `-00002-of-00002.gguf` | `unsloth/Qwen4-35B-A3B-GGUF`, folder `UD-Q4_K_M`. The first file is the release of 2026-12-07, which replaced the one staged on 2026-12-04. The second file holds only the per-layer n-gram table, and llama.cpp finds it by name, so keep both names. It is the same bytes in every quant up to UD-Q4_K_XL. |
+| `qwen4` | `OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` | `bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF`, staged 2026-12-09. One file, with the MTP layers inside. It replaced the two-file UD-Q4_K_M from `unsloth/Qwen4-35B-A3B-GGUF`. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
 
 Check the files against the checksums the benchmarks used. Each line must print
@@ -110,8 +110,7 @@ cd ~/models/gguf && sha256sum -c <<'EOF'
 a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a  google_gemma-4-26B-A4B-it-Q4_K_M.gguf
 0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b  qwen3.6-35b-a3b-mtp-q4_K_M.gguf
 e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp-q4_K_M.gguf
-d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433  Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
-419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf
+c848774f675be4e90a964f8734d670389c8bee0acc63ff0620a5265be4551d20  OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf
 EOF
 ```
 
@@ -121,12 +120,12 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/qwen3.5-9b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf`.
 - `qwen` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`.
-- `qwen4` downloads again from the `UD-Q4_K_M` folder of
-  `unsloth/Qwen4-35B-A3B-GGUF`, both files, checked against the sums above.
-  `./add-model unsloth/Qwen4-35B-A3B-GGUF` does not list them: on 2026-12-07 it
-  stopped with "only projectors", because that repo keeps each quant in a
-  folder and the listing reads only the top level.
-  Its vision projector is that repo's `mmproj-F16.gguf`, staged as
+- `qwen4` downloads again with
+  `curl -L --fail -C - -o ~/models/gguf/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf https://huggingface.co/bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`.
+  `./add-model unsloth/Qwen4-35B-A3B-GGUF` does not list that repo's models: on
+  2026-12-07 it stopped with "only projectors", because the repo keeps each
+  quant in a folder and the listing reads only the top level.
+  Its vision projector is still the unsloth repo's `mmproj-F16.gguf`, staged as
   `mmproj-Qwen4-35B-A3B-F16.gguf`:
   `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
   `build-qwen4` names it, so the build fails to load without it.

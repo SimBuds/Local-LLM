@@ -181,6 +181,40 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### qwen4 moved to the OpenUncensored file (2026-12-09)
+
+Casey replaced the file behind `qwen4` with an uncensored edit of Qwen4 35B
+A3B. Two files were tried, both on build 12992 at 131072 context, MTP on, the
+unsloth vision projector on the CPU, with the bot's VM off.
+
+- **AtomicChat `Qwen4-35B-A3B-Uncensored-AD-Q4_K_M`** (two files, 38.6 GB, a
+  "scale 1.8" edit by its card). Dropped for its tool behaviour and deleted.
+- **bartowski `OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`** (one file, 37.3 GB, sha256 `c848774f…`), a quant of
+  OpenUncensored's Qwen4-35B-A3B-Uncensored. Kept.
+
+| Check | AtomicChat AD-Q4_K_M | bartowski Q4_K_M |
+|---|---|---|
+| Fitter at `--fit-target 2048` | 39 (6876 MiB used, 2128 MiB free) | 39 (6872 MiB used, 2178 MiB free) |
+| Spike test at 39 | 0 of 5, CUDA out of memory | 0 of 5, CUDA out of memory |
+| Spike test at 40 | 5 of 5, 703 MiB free at worst peak, 28.7 to 32.5 tok/s | 5 of 5, 1060 MiB free at worst peak, 30.2 to 33.6 tok/s |
+| Image suite, 1 attempt | 9 of 11 images | 9 of 11 images, 87 of 90 values |
+| Resident RAM, available RAM with no VM | 21.9 GiB, 4.8 GiB | 21.5 GiB, 5.3 GiB |
+| Tool suite | 10 of 13 at 1 attempt | 36 of 39 at 3 attempts |
+
+- **Tool behaviour.** The unsloth file scored 39 of 39. The AtomicChat file
+  called the tool again on `empty_results`, `tool_error` and `grounded_answer`
+  in 9 of 9 repeat attempts, the last of these with the answer already in the
+  result. The bartowski file fails only `empty_results`, 0 of 3: after an empty
+  search it searches again with a wider query and writes no text. Temperature
+  0, so the three attempts are one reading.
+- **Templates.** The chat template stored in the AtomicChat file differs from
+  the unsloth one only in how the assistant turn's `<think>` block is
+  prefilled. Whether that or the weights caused its fault was not tested.
+- **Image misses.** Both files missed the two square-counting images, as the
+  unsloth file did in its first pass.
+- **Not measured.** No scored pass on the new file. Every published `qwen4`
+  number is from the unsloth file.
+
 ### qwen4 back on UD-Q4_K_M (2026-12-07)
 
 Casey moved `qwen4` back to UD-Q4_K_M after the tool-calling result in the

@@ -96,7 +96,7 @@ new builder was silently ignored until someone edited it.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M` | 26B A4B MoE at Q4_K_M since 2026-11-20. It replaced the QAT Q4_0 file from the Ollama era, which crashed with Xid 31 far more often than the Q4_K_M models. |
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
-| `qwen4` | `Qwen4-35B-A3B-UD-Q4_K_M` (two files) | Qwen4 35B A3B MoE, served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The one model with a vision projector, kept on the CPU, and the model Auto-Agent's Hermes bot is pinned to. It holds about 21.1 GiB of RAM, so RAM is its tighter limit. |
+| `qwen4` | `OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-09 in OpenUncensored's edit with the refusals removed, by Casey's decision. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The one model with a vision projector, kept on the CPU, and the model Auto-Agent's Hermes bot is pinned to. It holds about 21.1 GiB of RAM, so RAM is its tighter limit. |
 | `lite` | `qwen3.5-9b-mtp` | Dense 9B, the only one that fits entirely in 10 GB. Speed anchor and third judge. |
 
 `gemma`, `qwen` and `qwen4` are mixture-of-experts: few parameters are active
