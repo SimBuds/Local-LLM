@@ -109,7 +109,7 @@ with a leave-one-out judge panel. With two models that leaves exactly one judge
 per response and inter-judge disagreement can never be computed. Three models
 means two judges per response and a real disagreement number. The judged
 suites last ran on 2026-11-20 with `gemma`, `qwen` and `lite` as judges, and
-have not been run with `qwen4`. Passes from 2026-11-09 to 2026-11-20 had a
+have not been run with `qwen4`, which would make four. Passes from 2026-11-09 to 2026-11-20 had a
 fourth model in the lineup, which put up to three judges on a response.
 
 An earlier fourth model, `nemotron` (NVIDIA Nemotron 3.5 Lightning 30B-A3B), was served
@@ -128,7 +128,10 @@ The picks predate `qwen4` and have not been revisited.
 to 2026-11-20 for Friends-Hermes, and Casey removed it. The same tune was tried
 as `qwen` on 2026-07-27 and reverted the next day, because under the shared
 stack `prompts/safety.md` spends tokens every turn fighting the model's own
-tuning. Its results stay in `TESTING-HISTORY.md`. `add-model` still refuses the name, so
+tuning. `qwen4` has served an uncensored edit under that same stack since
+2026-12-09, by Casey's decision. Its prompt-stack score was 86% on the unsloth
+file, 76% on the first edit and 71% on the current one.
+`freedom`'s results stay in `TESTING-HISTORY.md`. `add-model` still refuses the name, so
 no other model can answer to it while Friends-Hermes calls it.
 
 `lite`'s weights are not the Ollama-era ones: that build does not load in
@@ -222,7 +225,7 @@ Speed is tracked separately, because a better model that is too slow is not a
 usable local default.
 
 The suites run through three profiles, split by cost (2026-11-20). `standard` is
-the six deterministic suites, 75 minutes with four models. `judged` is learn and
+the six deterministic suites, 59 minutes with four models (2026-12-10). `judged` is learn and
 tutor at one judge repeat, about an hour. They were part of `standard` until
 they reached about 70% of its runtime, and their cost grows with the square of
 the model count. `deep` keeps three judge repeats, whose median damps judge
@@ -303,8 +306,9 @@ so the durable detail is in `TESTING.md`.
   evaluation.
 - Two persona rules, `unverified` and `fields_echo`, were obeyed by `qwen` and by
   neither of the other two, stacked or not, in every pass up to 2026-11-09. On
-  2026-11-20 the new `gemma` file obeyed both (2 of 3 and 3 of 3) in its one
-  pass, and `lite` still obeyed neither. They are candidates for a rewrite
+  2026-11-20 the new `gemma` file obeyed both (2 of 3 and 3 of 3), and `lite`
+  still obeyed neither. On 2026-12-10 `gemma` obeyed `fields_echo` only, `qwen4`
+  `unverified` only, `qwen` both and `lite` neither. They are candidates for a rewrite
   rather than a cut, because deleting them would cost a model a rule it does
   obey.
 - The learn rubric is saturated. A stricter 0 to 4 rubric was run on 2026-11-14
@@ -312,7 +316,8 @@ so the durable detail is in `TESTING.md`.
   (`TESTING-HISTORY.md`, *Learn rubric at 0 to 4*), so the suite cannot order
   them.
 - No pass of the `quality` profile has run with all four models. `qwen4` and
-  `lite` ran it once each on 2026-12-08, and reasoning and long context
+  `lite` ran it once each on 2026-12-08 (`qwen4` on the unsloth file it used
+  then), and reasoning and long context
   separated them (`TESTING.md`, *`quality` for `qwen4` and `lite`, one pass
   each*). The README picks predate `qwen4`.
 - The box went down without a clean shutdown on 2026-12-08, during a long

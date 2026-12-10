@@ -47,7 +47,8 @@ leave close models tied:
   written spec, and hidden tests.
 
 Each part has been measured in scratch runs, recorded under *Interpreting
-Results*. `qwen4` and `lite` ran the whole profile once each on 2026-12-08.
+Results*. `qwen4` (on the unsloth file it used then) and `lite` ran the whole
+profile once each on 2026-12-08.
 No pass with all four models has run (about 5.3 hours), so *Current Picks* and
 the leaderboard rest on `standard`.
 
@@ -285,7 +286,7 @@ The live suites above need the router and real models. The plumbing they depend
 on has stdlib `unittest` tests that need neither, with responses captured from
 the router on 2026-09-14 and `urlopen`, the clock, and `nvidia-smi` patched. The
 tests that run model-written or task code use the real bwrap sandbox and skip,
-visibly, where it cannot start. The suite had 918 tests on 2026-12-08 and takes
+visibly, where it cannot start. The suite had 948 tests on 2026-12-10 and takes
 about 6 minutes:
 
 ```bash
@@ -300,7 +301,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), each task type's drawing (bars at their value, table and digit ink whole, squares by area, two charts differing only where marked), every default task (the right answer passes, one wrong value anywhere fails, the right value as the wrong type fails), the refusal of a text-only model, and the `run-vision.py` summary |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
-| `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
+| `eval/test_add_model.py` | `./add-model` run as a subprocess against synthetic GGUF headers and a fake `llama-server`: the menu, name validation, MTP detection from the header, separate MTP files, the generated builder, the fit probe, dense and MoE offload pinning, fit-line provenance, the load mode and RAM reading, HuggingFace lookup, and the checksum handoff |
 | `eval/test_failure_paths.py` | every runner stops when the model it is calling crashes, records a single failed call and keeps going, leaves no empty run folder after an abort, and ends quietly on Ctrl-C |
 | `eval/test_code.py` | `coding_tasks.py`: each fresh task's and each rule-heavy task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap. `run-code.py`: a rule-heavy run goes to `reasoning/` and states its thinking mode, and the two groups cannot share a run |
 | `eval/test_tools.py` | the `run-tools.py` scorer: expected calls, argument normalization, the no-call tasks, answer checks, tool-error wording and the second round |
@@ -329,6 +330,12 @@ them after any change to `eval/_gateway.py` or the runner helpers.
 
 ## Interpreting Results
 
+**Which file a score belongs to.** The notes below name models by router name,
+and two of those names changed files. A `qwen4` score dated before 2026-12-09 is
+from an unsloth file, and one from 2026-12-09 is OpenUncensored's. A `gemma`
+score from 2026-11-20 to 2026-12-09 is the current file without MTP. *Models
+Tested* lists every file.
+
 These tests are for personal model selection on this workstation, not broad
 public claims about model quality. Treat failures as strong signal: a model that
 misses schema, leaks a full tutoring solution, or fails hidden asserts is risky
@@ -342,7 +349,7 @@ per model, and a close-result warning when the winner's margin is within the tie
 threshold (5 points for rates, 0.5/10 for judge scores). Learn/tutor summaries
 add a judge-reliability section (parse rate, inter-judge disagreement, and a
 warning when a response was scored by fewer than two judges). With the current
-three-model lineup, leave-one-out leaves two judges per response. `lite` was
+four-model lineup, leave-one-out leaves three judges per response. `lite` was
 added as the third model so that disagreement is a real number rather than the
 `n/a` a two-model lineup could only ever print. Tutor ranking breaks
 teach-score ties on leak rate: the model that leaks less wins.
@@ -421,6 +428,10 @@ less on coding (of 45) or agent (of 28), 3 or less on content (of 9), or 1 on
 the prompt stack (of 21, 3 for `lite` by the September runs) is not a result.
 Any gap on JSON or tools is repeatable. Two passes give a lower bound on the
 noise, not its full width.
+
+**Coding noise is wider than that.** On 2026-12-10 the same `gemma` file and
+settings scored 44, 38 and 38 of 45 in three passes (`TESTING-HISTORY.md`, *gemma
+with MTP, and the QAT file it beat*). Read a coding gap of 6 or less as a tie.
 
 ### Head to head: the top two models, task by task
 
@@ -890,7 +901,8 @@ suite is unchanged). The second run used 8192:
 ### `quality` for `qwen4` and `lite`, one pass each (2026-12-08)
 
 The first run of every `quality` step in one sitting, on build 12992 and
-kernel 7.3.7, with the bot's VM off. Each model ran alone, `qwen4` in 95.9
+kernel 7.3.7, with the bot's VM off, and `qwen4` on the unsloth UD-Q4_K_M file
+it served until 2026-12-09. Each model ran alone, `qwen4` in 95.9
 minutes and `lite` in about 40. Casey accepted this as the close of the
 coverage work in place of the two four-model passes, which have not run. The
 run folders are in `.scratch/quality-20261208-small-2/`, not `eval/runs/`, so
@@ -927,20 +939,20 @@ the leaderboard has no `quality` rows.
 individual runners so routine testing doesn't drift across hand-typed flags.
 
 ```bash
-./eval/run-profile.py smoke --models gemma qwen lite      # after a model rebuild
-./eval/run-profile.py standard --models gemma qwen lite   # routine comparison, deterministic suites
-./eval/run-profile.py judged --models gemma qwen lite    # learn and tutor, one judge repeat
-./eval/run-profile.py deep --models gemma qwen lite       # pre-decision confidence run
+./eval/run-profile.py smoke --models gemma qwen qwen4 lite      # after a model rebuild
+./eval/run-profile.py standard --models gemma qwen qwen4 lite   # routine comparison, deterministic suites
+./eval/run-profile.py judged --models gemma qwen qwen4 lite    # learn and tutor, one judge repeat
+./eval/run-profile.py deep --models gemma qwen qwen4 lite       # pre-decision confidence run
 ./eval/run-profile.py quality --models gemma qwen qwen4 lite  # suites built to separate close models
 ./eval/run-profile.py vision --models qwen4               # image suite, models with a projector only
-./eval/run-profile.py standard --models gemma qwen lite --dry-run  # show commands
+./eval/run-profile.py standard --models gemma qwen qwen4 lite --dry-run  # show commands
 ./eval/run-profile.py smoke --models lite --out-root /tmp/check    # results outside eval/runs/
 ```
 
 | Profile | When to run | Runtime | What it does |
 |---|---|---|---|
 | `smoke` | After every `build-*` rebuild or runner change | ~5-10 min | Speed (capped output) + 2 coding tasks + SEO content + 2 persona tasks + 1 JSON task, 2 attempts each, then 2 agent tasks once |
-| `standard` | When picking models or after prompt-stack changes | 75 min with four models (2026-11-20) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
+| `standard` | When picking models or after prompt-stack changes | 59 min with four models (2026-12-10) | The six deterministic suites: speed, code, content, persona, JSON and tools, with code/content/persona trimmed to 3 attempts so the expanded task set stays in budget. No judge is involved. |
 | `judged` | When the teaching or tutoring pick is the question | about 60 min with four models (2026-11-20, three judges) | `run-learn.py` and `run-tutor.py` at `--judge-repeats 1`: each response is graded once per judge, not three times. A close call here is settled by `deep`. |
 | `deep` | Before trusting a close call or promoting a new model | several hours | Full 5-attempt sweeps, both persona system modes, plus medium and high context-pressure JSON runs, the agent suite at its default 2 attempts, and learn and tutor at the default three judge repeats |
 | `vision` | After a change to a vision projector, its placement or the image tasks | 4.4 min for `qwen4` (2026-12-07) | `run-vision.py` alone at 3 attempts: 11 generated image tasks, written to `vision/`. It is its own profile because every step gets the same `--models`, and `run-vision.py` refuses a model served without a projector |
@@ -948,7 +960,7 @@ individual runners so routine testing doesn't drift across hand-typed flags.
 
 Runtime note: the original "under 1 hour" `standard` budget assumed two models at
 54/46.7 tok/s running fully or mostly on GPU. Two things have since inflated it.
-Two of the three current models spill to CPU, and, as the larger factor, the judged
+Three of the four current models spill to CPU, and, as the larger factor, the judged
 suites scale with the **square** of the model count: `run-learn.py` and
 `run-tutor.py` generate `models x tasks x attempts` responses and then grade each
 with `models-1` judges x `--judge-repeats` calls. Going 2 -> 3 models roughly
@@ -1167,8 +1179,9 @@ both contestants and judges here, as in earlier passes.
 ## Current Picks
 
 Casey's picks on 2026-11-20, from the four-model pass on build 12439 (*Four-model
-pass on the new gemma and qwen files*). `gemma` and `qwen` are new files with one
-pass each. The earlier picks, for the old files and with `freedom`, rested on
+pass on the new gemma and qwen files*), so they predate `qwen4` and `gemma`'s MTP
+file. README, *Current picks*, says where the 2026-12-10 pass differs. The earlier
+picks, for the old files and with `freedom`, rested on
 the 2026-11-09 pass (`TESTING-HISTORY.md`, *Build 12155 pass*) and are in this file's git history.
 
 | Use | Pick | Basis |
@@ -1193,7 +1206,7 @@ Benchmarks are for this local machine:
 | CPU | Ryzen 5900x |
 | RAM | 32 GB DDR4-3600 |
 | Ollama | 0.30-era testing for the 2026-07-28 snapshot, 0.33.3 at the switch |
-| llama.cpp | build 12992 (`a274a3948`, version 1.1.1-dev) installed 2026-12-04, passed `verify-build` against 12605 for the three models of that day (VRAM `gemma` +0, `lite` -146, `qwen` -182 MiB, smoke passed, no GPU fault, KL mean 1.28 for `gemma`, 0.0045 for `lite` and 0.0064 for `qwen`: `TESTING-HISTORY.md`, *KL divergence noise floor in verify-build*), benchmarked the same day. It is the first build that loads `qwen4`. Build 12605 (`40b7a546d`, version 1.0.0-dev) installed 2026-11-21, passed `verify-build` (VRAM +0 MiB against 12439 for all three models: `gemma` 5878, `lite` 8072, `qwen` 6010, smoke passed, no GPU fault, KL mean 0.000000 for all three with the same top token on 99.980 % of positions for `gemma` and 100 % for `lite` and `qwen`), not yet benchmarked. Build 12439 (`8bfd64b5a`, version 1.0.0) installed 2026-11-16, passed `verify-build` (VRAM against 12155: `freedom` and `gemma` +0, `qwen` +18, `lite` +34 MiB, smoke passed, no GPU fault, KL skipped because 12155 has no `llama-perplexity`), first benchmarked on 2026-11-19 and 2026-11-20. 1.0 makes `--cors-origins localhost` same-origin only: other origins get 403 before generation (README, *Serving other apps*). Build 12155 (`e30ad80fd`) installed 2026-11-05, passed `verify-build` (VRAM +0 MiB against 12009 for all three models, smoke passed, no GPU fault), benchmarked 2026-11-09. Build 12009 (`e216f4ec8`) installed 2026-10-30, passed `verify-build` (VRAM +4 to +12 MiB against 11768, smoke passed, no GPU fault), benchmarked the same day at 131072 context and again on 2026-10-31 (`TESTING-HISTORY.md`, *Build 12009 passes*), and spike-tested on 2026-10-31 (`TESTING-HISTORY.md`, *Spike test at 131072 context*). Build 11768 (`1ba568c5a`) installed 2026-10-20 and benchmarked the same day (`TESTING-HISTORY.md`, *llama.cpp standard pass on build 11768*). 11537 (from 2026-10-09) and 11188 (from 2026-09-25) were never benchmarked. The previous snapshot and the tuning sweep are from build 11022 (`f172be756`, 2026-09-17, in `TESTING-HISTORY.md`), and everything from 2026-09-14 to 2026-09-16 from build 10968 (`41abbfd59`). |
+| llama.cpp | build 12992 (`a274a3948`, version 1.1.1-dev) installed 2026-12-04, passed `verify-build` against 12605 for the three models of that day (VRAM `gemma` +0, `lite` -146, `qwen` -182 MiB, smoke passed, no GPU fault, KL mean 1.28 for `gemma`, 0.0045 for `lite` and 0.0064 for `qwen`: `TESTING-HISTORY.md`, *KL divergence noise floor in verify-build*), benchmarked the same day and again on 2026-12-10 with the current files. It is the first build that loads `qwen4`. Build 12605 (`40b7a546d`, version 1.0.0-dev) installed 2026-11-21, passed `verify-build` (VRAM +0 MiB against 12439 for all three models: `gemma` 5878, `lite` 8072, `qwen` 6010, smoke passed, no GPU fault, KL mean 0.000000 for all three with the same top token on 99.980 % of positions for `gemma` and 100 % for `lite` and `qwen`), not yet benchmarked. Build 12439 (`8bfd64b5a`, version 1.0.0) installed 2026-11-16, passed `verify-build` (VRAM against 12155: `freedom` and `gemma` +0, `qwen` +18, `lite` +34 MiB, smoke passed, no GPU fault, KL skipped because 12155 has no `llama-perplexity`), first benchmarked on 2026-11-19 and 2026-11-20. 1.0 makes `--cors-origins localhost` same-origin only: other origins get 403 before generation (README, *Serving other apps*). Build 12155 (`e30ad80fd`) installed 2026-11-05, passed `verify-build` (VRAM +0 MiB against 12009 for all three models, smoke passed, no GPU fault), benchmarked 2026-11-09. Build 12009 (`e216f4ec8`) installed 2026-10-30, passed `verify-build` (VRAM +4 to +12 MiB against 11768, smoke passed, no GPU fault), benchmarked the same day at 131072 context and again on 2026-10-31 (`TESTING-HISTORY.md`, *Build 12009 passes*), and spike-tested on 2026-10-31 (`TESTING-HISTORY.md`, *Spike test at 131072 context*). Build 11768 (`1ba568c5a`) installed 2026-10-20 and benchmarked the same day (`TESTING-HISTORY.md`, *llama.cpp standard pass on build 11768*). 11537 (from 2026-10-09) and 11188 (from 2026-09-25) were never benchmarked. The previous snapshot and the tuning sweep are from build 11022 (`f172be756`, 2026-09-17, in `TESTING-HISTORY.md`), and everything from 2026-09-14 to 2026-09-16 from build 10968 (`41abbfd59`). |
 | Desktop VRAM | about 1 GB held by desktop apps at idle, so about 8.6 GB for model plus KV cache |
 
 ### Background use: locked against in use
@@ -1547,9 +1560,12 @@ at once, which it has. No further work on the cause is planned.
 
 | Model | Status | Notes |
 |---|---|---|
-| `gemma` (`google_gemma-4-26B-A4B-it-Q4_K_M.gguf`) | current | Since 2026-11-20. 26B A4B MoE, standard weights at Q4_K_M, 17.0 GB file from `bartowski/google_gemma-4-26B-A4B-it-GGUF` (sha256 `a07f7222…`). 28 MoE layers on CPU and MTP from the separate `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` since 2026-12-10, 26 and no MTP before (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). First results: *Four-model pass on the new gemma and qwen files*. |
+| `gemma` (`google_gemma-4-26B-A4B-it-Q4_K_M.gguf` with `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`) | current | Since 2026-11-20. 26B A4B MoE, standard weights at Q4_K_M, 17.0 GB file from `bartowski/google_gemma-4-26B-A4B-it-GGUF` (sha256 `a07f7222…`). MTP from the separate file since 2026-12-10, with 28 MoE layers on CPU. Before that it had no MTP and 26 (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). First results: *Four-model pass on the new gemma and qwen files*. Latest: `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. |
+| `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (unsloth, QAT) | tried 2026-12-10, not adopted | Candidate to replace `gemma`. Scored 15/21 on the prompt stack against 20/21, with 90% against 100% on JSON (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). |
 | `gemma` (`gemma4-26b-a4b-it-qat.gguf`) | retired 2026-11-20 | Replaced after Xid 31 on about 1 load in 5. Every `gemma` score dated before 2026-11-20 is this file. Rebuilt 2026-07-28. 26B A4B MoE, QAT Q4_0, 13.4 GiB file. Byte-identical to the Ollama `gemma4:26b-a4b-it-qat` blob (sha256 `4c856523…`). On llama.cpp since 2026-09-14, with 21 MoE layers on CPU from the headroom fix the same day, 22 from 2026-09-16, and 24 since 2026-10-30. |
-| `qwen4` (`Qwen4-35B-A3B-Q4_K_M.gguf` with `mtp-Qwen4-35B-A3B-Q4_K_M.gguf`) | current | Since 2026-12-10 the file is dealignai's Q4_K_M of its Qwen4-35B-A3B-UNCENSORED edit, MTP from the separate file, 40 MoE layers on CPU, about 19.7 GiB of RAM while loaded. Its first scored pass is `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup* (2026-12-10). It has no agent run. History of the OpenUncensored file (bartowski's Q4_K_M, 2026-12-09 to 2026-12-10, about 21.5 GiB of RAM): one scored pass on it, 2026-12-09: level with the unsloth file on speed, coding, content and JSON, behind on tool calling (33/39 against 39/39), the agent suite (24/28 against 27/28) and the prompt stack (76% against 86%). It broke the shop policy in two desk tasks and searched again after an empty tool result. Every other `qwen4` result in this file is from the unsloth file it replaced (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: added 2026-12-04, on build 12992. Qwen4 35B A3B MoE at UD-Q4_K_M from `unsloth/Qwen4-35B-A3B-GGUF`, MTP on, 40 MoE layers on CPU, about 21.1 GiB of RAM while loaded. Since 2026-12-07 the first file is the release of that day, and it loads a vision projector kept on the CPU. UD-IQ4_XS was tried and dropped that day (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file* and *qwen4 back on UD-Q4_K_M*). First results: `TESTING-HISTORY.md`, *Four-model pass with Qwen4*. A router contract name since 2026-12-07. |
+| `qwen4` (`Qwen4-35B-A3B-Q4_K_M.gguf` with `mtp-Qwen4-35B-A3B-Q4_K_M.gguf`, dealignai) | current | Since 2026-12-10. dealignai's Q4_K_M of its Qwen4-35B-A3B-UNCENSORED edit (sha256 `a7254fde…`). MTP from the separate file at `spec-draft-n-max = 2`, 40 MoE layers on CPU, unsloth's vision projector kept on the CPU, about 19.7 GiB of RAM while loaded. A router contract name since 2026-12-07. First scored pass: `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. It has no agent run. |
+| `qwen4` (`OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`, bartowski) | retired 2026-12-10, added 2026-12-09 | About 21.5 GiB of RAM. One scored pass: level with the unsloth file on speed, coding, content and JSON, behind on tool calling (33/39 against 39/39), the agent suite (24/28 against 27/28) and the prompt stack (76% against 86%). It broke the shop policy in two desk tasks and searched again after an empty tool result (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). |
+| `qwen4` (`Qwen4-35B-A3B-UD-Q4_K_M`, two files, unsloth) | retired 2026-12-09, added 2026-12-04 | Official weights, MTP on, 40 MoE layers on CPU, about 21.1 GiB of RAM. From 2026-12-07 the first file was the release of that day, with a vision projector on the CPU. UD-IQ4_XS was tried and dropped that day (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file* and *qwen4 back on UD-Q4_K_M*). First results: `TESTING-HISTORY.md`, *Four-model pass with Qwen4*. |
 | `qwen` (`qwen3.6-35b-a3b-mtp-q4_K_M.gguf`, unsloth) | current | Since 2026-11-20. 35B A3B MoE, official weights at Q4_K_M, 21.1 GiB file: `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf` from `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` (sha256 `0b21525e…`), saved under the old filename. MTP on, 38 MoE layers on CPU. First results: *Four-model pass on the new gemma and qwen files*. |
 | `qwen` (`qwen3.6-35b-a3b-mtp-q4_K_M.gguf`, Ollama) | retired 2026-11-20 | Every `qwen` score dated before 2026-11-20 is this file. Rebuilt 2026-07-28. 35B A3B MoE, 20.2 GiB file. Official release, and `build-qwen` was reverted to it from the uncensored tune below. Byte-identical to the Ollama blob (sha256 `d372de8e…`). On llama.cpp since 2026-09-14 with MTP on, and 34 MoE layers on CPU from the headroom fix the same day, 35 from 2026-09-16, and 37 since 2026-10-30. |
 | `lite` (`qwen3.5-9b-mtp-q4_K_M.gguf`) | current | Added 2026-07-28. Dense 9B, 5.5 GiB file, the only model that fits entirely in 10 GB. Exists as a no-spillover speed control and as the third judge, which is what makes inter-judge disagreement computable at all. Base replaced 2026-09-14 with unsloth `Qwen3.5-9B-MTP-GGUF` Q4_K_M (sha256 `e8dd9481…`) because the Ollama file does not load in llama.cpp. |
@@ -1572,6 +1588,5 @@ at once, which it has. No further work on the cause is planned.
 
 ## Historical Notes
 
-The dated notes that were here (60 sections, from the 2026-05-31 model
-selection to the 2026-12-07 image benchmark) are in
-[`TESTING-HISTORY.md`](TESTING-HISTORY.md), unchanged.
+The dated notes, from the 2026-05-31 model selection on, are in
+[`TESTING-HISTORY.md`](TESTING-HISTORY.md). New ones are added there.

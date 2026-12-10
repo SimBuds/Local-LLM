@@ -23,15 +23,16 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` rows of the leaderboard are measured with it. The agent, learning and tutor rows are not. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The `standard` rows of the leaderboard are measured on it (`TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*). The agent row is from the unsloth file used until 2026-12-09. History of the OpenUncensored file (bartowski's Q4_K_M, 2026-12-09 to 2026-12-10): in its one scored pass it was level on speed, coding, content and JSON, and behind on tool calling (33 of 39 against 39 of 39) and the agent suite (24 of 28 against 27 of 28): it searches again after an empty tool result, and in two desk tasks it did what the shop policy forbids (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The only model that reads images, and the one Auto-Agent's Hermes bot calls. It holds about 19.7 GiB of RAM while loaded. The `standard` rows of the leaderboard are measured on it, and the agent row is from an earlier file. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
-- **MoE spillover stays usable.** `gemma` and `qwen` activate few
+- **MoE spillover stays usable.** `gemma`, `qwen` and `qwen4` activate few
   parameters per token, so the expert layers kept in system RAM cost little.
   `lite` needs no spillover, which makes it the baseline the others are measured
   against.
-- **MTP** (multi-token prediction) is speculative decoding built into the Qwen
-  GGUFs.
+- **MTP** (multi-token prediction) is speculative decoding, on for all four
+  models. `qwen` and `lite` carry the MTP heads in their own GGUF. `gemma` and
+  `qwen4` load them from a separate `mtp-` file.
 - **Weights history.** Until 2026-11-20 `gemma` and `qwen` were the files the
   Ollama-era benchmarks used, copied byte for byte. Both are Hugging Face files
   now, so their scores start a new history on that date. Ollama's `qwen3.5:9b`
@@ -113,6 +114,7 @@ a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a  google_gemma-4
 e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp-q4_K_M.gguf
 a7254fdeb94baa5f4f89c28f4c818b27c8042d0fde027da1795ff01ed7f2b42a  Qwen4-35B-A3B-Q4_K_M.gguf
 2b055cfbfa3d63413af6fb95133f79246009d2b9f894b52adb9dba4be8f9a6df  mtp-Qwen4-35B-A3B-Q4_K_M.gguf
+3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6  mmproj-Qwen4-35B-A3B-F16.gguf
 EOF
 ```
 
@@ -140,7 +142,9 @@ EOF
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
   2026-11-20 is theirs. The files above are different weights files, so each
   starts a new baseline for its model.
-- `~/models/gguf` holds only the lineup. Four other GGUFs copied from Ollama were
+- `~/models/gguf` also holds files no builder uses (read 2026-12-10): `qwen4`'s
+  earlier OpenUncensored and unsloth files, and a vision projector for `gemma`.
+  Four other GGUFs copied from Ollama were
   deleted on 2026-11-09. Their 2026-10-09 load checks are in
   [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Other GGUFs on disk*.
 
@@ -394,7 +398,7 @@ in rather than read from the preset.
 Keep prompt text terse, because every prompt token is spent every turn. Prefer
 removing bad rules or tuning `PARAMS` over adding instructions. To find which
 rules earn their place, run
-`./eval/run-persona.py --models gemma qwen lite --system-mode baseline`
+`./eval/run-persona.py --models gemma qwen qwen4 lite --system-mode baseline`
 and compare it with a stacked run. A rule the base model obeys unprompted costs
 tokens for nothing. *Prompt Stack Value* below has the current answer.
 
@@ -435,8 +439,8 @@ field. Day to day it runs as the `llama-server` user service over
 router in the foreground over the repo's own `models/models.ini`.
 
 The installed build is 12992 (commit `a274a3948`, since 2026-12-04), the first
-with Qwen4 support. The leaderboard's `standard` and agent rows were measured on
-it that day. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
+with Qwen4 support. The leaderboard's `standard` rows (2026-12-10) and agent row
+(2026-12-04) were measured on it. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
 load `qwen4`. llama.cpp is built
 from source because the AUR `llama.cpp-cuda` package was reported stale. Earlier
 builds and the 2026-09 compiler fixes are in [`TESTING-HISTORY.md`](TESTING-HISTORY.md),
@@ -714,7 +718,7 @@ repos:
 
 Both extensions use the router's OpenAI-compatible API at
 `http://localhost:8080/v1` with the `llama-server` service running. The model
-names are `gemma`, `qwen` and `lite`, and any non-empty key is
+names are `gemma`, `qwen`, `qwen4` and `lite`, and any non-empty key is
 accepted.
 
 A client that does not send `models/<name>/prompt.txt` as its system message
@@ -731,7 +735,7 @@ ready to paste under `models:`:
 # Runs in: repo root, after make build. Prints YAML only, writes nothing.
 python3 - <<'EOF'
 import json
-for name, label in [("qwen", "agent/tools"), ("gemma", "coding/content/tutor"), ("lite", "fast")]:
+for name, label in [("qwen", "agent/tools"), ("gemma", "coding/content/tutor"), ("qwen4", "images"), ("lite", "fast")]:
     prompt = open(f"models/{name}/prompt.txt", encoding="utf-8").read()
     print(f"  - name: {name} ({label})\n"
           f"    provider: openai\n"
@@ -752,7 +756,7 @@ default from the leaderboard, not from load size.
 
 Set **API Provider** to `OpenAI Compatible`, **Base URL** to
 `http://localhost:8080/v1`, **API Key** to any value, **Model ID** to `qwen`,
-`gemma` or `lite`, and the context window to `131072`. Cline sends its
+`qwen4`, `gemma` or `lite`, and the context window to `131072`. Cline sends its
 own system prompt and its docs offer no way to replace it, so it runs without
 this repo's stack. Cline ingests large prompts, so choose by the **Prompt
 tok/s** column of `run-speed.py`, not generation speed.
@@ -760,8 +764,9 @@ tok/s** column of `run-speed.py`, not generation speed.
 ### Notes for both
 
 - Switching models costs a reload, because the router keeps one loaded: about
-  2 seconds for `lite`, 12 for `gemma` and 14 for `qwen` (2026-11-20).
-- `gemma` and `qwen` keep some expert layers in system RAM, and MoE
+  5 seconds for `lite`, 16 for `gemma`, 17 for `qwen` and 21 for `qwen4`
+  (2026-12-10).
+- `gemma`, `qwen` and `qwen4` keep some expert layers in system RAM, and MoE
   keeps that usable. `lite` fits, and shows what the split costs.
 - The eval runners turn thinking off per request. Requests without the flag get
   the chat template's default, and `gemma` was seen thinking by default.
@@ -848,7 +853,7 @@ https://pi.dev/install.sh | sh`, which brings its own Node.
 
 Runners live under `eval/` and write to `eval/runs/<UTC>/`. Routine testing uses
 profiles: `smoke` after a rebuild, `standard` for the routine comparison on the
-six deterministic suites (75 minutes with four models), `judged` for the two judge-scored
+six deterministic suites (about an hour with four models), `judged` for the two judge-scored
 suites, learn and tutor, and `deep` for a several-hour confidence run.
 `quality` holds the suites built to separate models that tie on `standard`:
 grounded writing (four section briefs, four fact checks, two rewrites, two
@@ -861,9 +866,9 @@ hours.
 [`TESTING.md`](TESTING.md) says when to use each.
 
 ```bash
-./eval/run-profile.py smoke --models gemma qwen lite
-./eval/run-profile.py standard --models gemma qwen lite
-./eval/run-profile.py judged --models gemma qwen lite
+./eval/run-profile.py smoke --models gemma qwen qwen4 lite
+./eval/run-profile.py standard --models gemma qwen qwen4 lite
+./eval/run-profile.py judged --models gemma qwen qwen4 lite
 ./eval/run-profile.py quality --models gemma qwen qwen4 lite
 ./eval/run-profile.py vision --models qwen4
 ```
@@ -877,16 +882,16 @@ run folder as it starts.
 Single runners, for targeted sweeps:
 
 ```bash
-./eval/run-speed.py --models gemma qwen lite
-./eval/run-code.py --models gemma qwen lite
-./eval/run-content.py --models gemma qwen lite
-./eval/run-learn.py --models gemma qwen lite
-./eval/run-tutor.py --models gemma qwen lite
-./eval/run-json.py --models gemma qwen lite
-./eval/run-tools.py --models gemma qwen lite
-./eval/run-agent.py --models gemma qwen lite   # multi-step tasks with a sandboxed shell
-./eval/run-pi.py --models gemma qwen lite      # the same shell tasks, worked by Pi in its VM
-./eval/run-persona.py --models gemma qwen lite
+./eval/run-speed.py --models gemma qwen qwen4 lite
+./eval/run-code.py --models gemma qwen qwen4 lite
+./eval/run-content.py --models gemma qwen qwen4 lite
+./eval/run-learn.py --models gemma qwen qwen4 lite
+./eval/run-tutor.py --models gemma qwen qwen4 lite
+./eval/run-json.py --models gemma qwen qwen4 lite
+./eval/run-tools.py --models gemma qwen qwen4 lite
+./eval/run-agent.py --models gemma qwen qwen4 lite   # multi-step tasks with a sandboxed shell
+./eval/run-pi.py --models gemma qwen qwen4 lite      # the same shell tasks, worked by Pi in its VM
+./eval/run-persona.py --models gemma qwen qwen4 lite
 ```
 
 - **`run-persona.py`** is the prompt-stack regression suite. It checks that the
@@ -917,9 +922,10 @@ Single runners, for targeted sweeps:
   digits, coloured squares to count, two charts to compare, all drawn from a
   seed) and scores every value the model reads off them, exactly. It runs only
   for a model served with a vision projector, which is `qwen4` today, through
-  its own profile: `./eval/run-profile.py vision --models qwen4`. In its first
-  pass `qwen4` read every number and bar and miscounted the squares
-  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image benchmark*).
+  its own profile: `./eval/run-profile.py vision --models qwen4`. The file now
+  served scored 9 of 11 tasks: it missed one square-counting image and one
+  chart comparison ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *qwen4 moved to
+  the dealignai file*).
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried
@@ -983,7 +989,7 @@ lineup*, has the per-task detail.
   12439, with `nemotron` and without `qwen4`. The `nemotron` column exists only
   for those two rows.
 - **The agent row is older, from 2026-12-04.** It predates `gemma`'s MTP file
-  and both later `qwen4` files: its `qwen4` score is the unsloth file's. The
+  and every later `qwen4` file: its `qwen4` score is the unsloth file's. The
   OpenUncensored file that followed scored 24 of 28 in a scratch pass, and the
   dealignai file now served has no agent run.
 - **These suites do not separate the models well** (Casey, 2026-12-04). The
@@ -991,8 +997,8 @@ lineup*, has the per-task detail.
   grounded writing, rule-heavy coding with thinking off and on, long context and
   one repo-scale agent task. Each part has been measured once in a scratch run
   (`TESTING.md`, *Interpreting Results*). `qwen4` and `lite` each ran the whole
-  profile once on 2026-12-08, and reasoning and long context separated them.
-  No four-model pass has run, so the leaderboard above has no `quality` rows.
+  profile once on 2026-12-08, `qwen4` on its unsloth file, and reasoning and long
+  context separated them. No four-model pass has run, so the leaderboard below has no `quality` rows.
 
 - **Read close rows as ties.** Between two identical 12009 passes `lite` moved 3
   points on coding and on tool calling, and the persona suite's spread at low attempt
@@ -1040,9 +1046,15 @@ Winner is `tie` where the runner flagged the margin as within its close-result t
 
 Casey's picks on 2026-11-20, from that day's four-model pass on build 12439 at
 131072 context ([`TESTING.md`](TESTING.md), *Four-model pass on the new gemma and
-qwen files*), not from the 2026-12-04 leaderboard above. They have not been
-revisited since `qwen4` arrived. `gemma` and `qwen` are new files with one pass each, so no
-earlier record backs these picks except where the basis says so.
+qwen files*), not from the 2026-12-10 leaderboard above. They have not been
+revisited since `qwen4` arrived, and `gemma` ran without MTP then. The basis
+column quotes that 2026-11-20 pass.
+
+The 2026-12-10 pass agrees with the picks it covers, with two differences:
+`qwen4` leads JSON by one task (100% against 90%), and `qwen` leads `gemma` on
+the prompt stack (20/21 against 18/21), inside that suite's noise. `gemma` still
+leads coding and content, `qwen` tool calling, and `lite` speed. Agent work,
+teaching and learning were not rerun.
 
 | Use | Pick | Basis |
 |---|---|---|
@@ -1092,7 +1104,7 @@ Models that fit fully on the GPU run fast. Dense spillover is usually too slow,
 and MoE spillover can stay usable. Desktop apps hold about 1 GB of the card at
 idle, so a model plus its KV cache has about 8.6 GB. Runtime: llama.cpp build
 12992 (`a274a3948`), installed 2026-12-04. The leaderboard's `standard` and
-agent rows above were measured on it.
+agent rows above were measured on it, on 2026-12-10 and 2026-12-04.
 
 ## Docs
 

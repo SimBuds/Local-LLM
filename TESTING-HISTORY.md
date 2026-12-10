@@ -213,6 +213,7 @@ no Xid line. Run folders: `eval/runs/20261210T181908Z` to `20261210T190608Z`.
   its file or settings. Not explained.
 - `chain_trace_3x3` was 0 of 3 for three of the four models.
 
+### gemma with MTP, and the QAT file it beat (2026-12-10)
 
 Casey set out to replace `gemma` with unsloth's
 `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (14.2 GB, QAT weights). The tests
@@ -1022,7 +1023,9 @@ when that was measured (2026-10-31). At 1.8 GB it loaded and then crashed on its
 first request, which a client sees as an HTTP 500.
 
 Both files changed on 2026-11-20, and every value above is for the files they
-replaced. The current values are gemma 26 and qwen 38. `qwen` is pinned above
+replaced. The values that day were gemma 26 and qwen 38. Since 2026-12-10 they
+are gemma 28, qwen 38 and qwen4 40 (*gemma with MTP, and the QAT file it beat*
+and *qwen4 moved to the dealignai file*). `qwen` is pinned above
 the fitter's choice of 37, because it failed the spike test there, as `nemotron`
 did at 48 before it left the lineup on 2026-11-20. The measurements are under *gemma moved to the Q4_K_M
 file*, *qwen moved to the unsloth file* and *nemotron added*.
@@ -1045,6 +1048,10 @@ entirely on the GPU with the 2 GB margin. The full sweep is in
 [`TESTING.md`](TESTING.md) under *Preset tuning on build 11022*.
 
 ### llama.cpp build history (moved from README on 2026-11-09)
+
+Build 12992 (commit `a274a3948`) has been the installed build since 2026-12-04,
+and 12605 is the rollback target (*Qwen4 first load*). The rest of this section
+is as it stood before that.
 
 The installed build is 12605 (commit `40b7a546d`, version 1.0.0-dev), swapped in
 on 2026-11-21 after `scripts/verify-build` passed it (the *Hardware* table has
