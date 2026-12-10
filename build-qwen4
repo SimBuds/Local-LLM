@@ -14,8 +14,7 @@ BASE_MODEL="Qwen4-35B-A3B-Q4_K_M.gguf"
 # UD-Q4_K_M. This GGUF carries no MTP heads: they are in the separate
 # mtp-Qwen4-35B-A3B-Q4_K_M.gguf from the same repo, loaded as the draft model
 # with spec-draft-model. Keep both lines, spec-type alone finds no heads.
-# ./add-model reads the main file as "no MTP" and its refit probe does not
-# pass the draft model, so a refit of this file is not trusted until checked.
+# ./add-model --refit qwen4 loads the draft model too, since 2026-12-10.
 # Known cost, same as the OpenUncensored file: after an empty tool result it
 # searches again (run-tools.py empty_results 0 of 3, 36 of 39 overall).
 # TESTING-HISTORY.md, *qwen4 moved to the dealignai file*.
@@ -27,6 +26,13 @@ BASE_MODEL="Qwen4-35B-A3B-Q4_K_M.gguf"
 # turn automatic fitting back on: it would resize the split from whatever
 # VRAM happens to be free per run.
 # Speed in the spike test: 27.5 to 31.0 tok/s generation, thinking off.
+#
+# spec-draft-n-max = 2 since 2026-12-10. llama.cpp's default is 3, and at 3
+# about half the drafted tokens were rejected, which left MTP level with no
+# MTP at all. At 2 it ran 6 to 12 tok/s ahead of no MTP (TESTING-HISTORY.md,
+# *qwen4 with the MTP file on and off*). Measured for this file only.
+# Spike test at draft 2: 5 of 5, 979 MiB free at the worst peak, 40.4 to
+# 45.9 tok/s.
 #
 # Vision projector added 2026-12-07, kept on the CPU. It is unsloth's
 # projector for stock Qwen4. With the dealignai file it scored 9 of 11 on the
@@ -40,6 +46,7 @@ LOAD=(
   'n-cpu-moe = 40'
   'spec-type = draft-mtp'
   "spec-draft-model = ${GGUF_DIR:-$HOME/models/gguf}/mtp-Qwen4-35B-A3B-Q4_K_M.gguf"
+  'spec-draft-n-max = 2'
   "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen4-35B-A3B-F16.gguf"
   'no-mmproj-offload = true'
 )

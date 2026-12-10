@@ -1102,7 +1102,7 @@ repos, and one ended in a colon with no template after it.)
   benchmark's offload between runs, the same class of confound as the 2026-07-28
   co-residency problem. Re-derive a value with `./add-model --refit NAME` (README,
   *Re-deriving a split*) after a model or hardware change. Never turn fitting back on for benchmark runs. (2026-09-14)
-- **Locked: pinned splits keep a 2 GB fit margin (gemma 26, qwen 38, qwen4 40
+- **Locked: pinned splits keep a 2 GB fit margin (gemma 28, qwen 38, qwen4 40
   at 131072 context).** Values fit at llama.cpp's default 1 GB margin crashed
   with CUDA out of memory under normal desktop use plus a spike, and the coding
   runner scored that crash as a model failure. A new value is derived with
@@ -1112,8 +1112,11 @@ repos, and one ended in a colon with no template after it.)
   value that then failed the spike test. Lowering a value for speed needs
   Casey's approval. The values live in the tracked `build-*` files, whose
   comments carry the fit lines. (2026-09-14, shortened 2026-12-08)
-  - `gemma` 26, for the bartowski Q4_K_M file since 2026-11-20. Spike test 5 of
-    5 with about 1.3 GB free at peak.
+  - `gemma` 28, for the bartowski Q4_K_M file with its separate MTP file loaded
+    as the draft model, since 2026-12-10. Spike test 5 of 5 with 1093 MiB free
+    at the worst peak. It was 26 without MTP, from 2026-11-20. Take this value
+    from the spike test: with an MTP file loaded, the fitter chose 22 for a
+    QAT `gemma` that needed 26.
   - `qwen` 38, for the unsloth UD-Q4_K_M file since 2026-11-20. 37, the
     fitter's value, is ruled out for this file: it passed 2 of 5, then failed with CUDA
     out of memory. 38 passed 5 of 5 with about 1.1 GB free at peak.

@@ -7,6 +7,8 @@ Scaffold a build-* script for a GGUF that is already staged in $GGUF_DIR.
   ./add-model ORG/REPO         list a HuggingFace repo's GGUFs and print the
                                download command for the one you pick
   ./add-model --no-probe ...   scaffold only, do not touch the GPU
+  ./add-model FILE --mtp MTP   load MTP.gguf as FILE's separate MTP heads, when
+                               it is not staged as mtp-FILE (found by itself)
   ./add-model --refit NAME...  re-derive an existing model's split and report it
                                beside the pinned value. Writes nothing.
 
@@ -210,9 +212,10 @@ def hf_pick(arg: str) -> str:
     if not rows:
         die(f"no GGUF files in {slug}")
     projectors = [r["name"] for r in rows if is_projector(r["name"])]
-    models = [r for r in rows if not is_projector(r["name"])]
+    sidecars = {r["name"]: r for r in rows if is_mtp_name(r["name"])}
+    models = [r for r in rows if not is_projector(r["name"]) and r["name"] not in sidecars]
     if not models:
-        die(f"no GGUF files in {slug} (only projectors)")
+        die(f"no GGUF files in {slug} (only projectors or MTP files)")
 
     print(f"GGUF files in {slug}:")
     for i, r in enumerate(models, 1):
@@ -222,14 +225,24 @@ def hf_pick(arg: str) -> str:
         print("  (vision projector in this repo, download alongside if you need vision:"
               + "".join(f" {p}" for p in projectors) + ")")
 
+    if sidecars:
+        print("  (separate MTP file in this repo, loaded beside a model for speculative"
+              " decoding:" + "".join(f" {p}" for p in sidecars) + ")")
+
     pick = models[pick_number(len(models))]
+    # The MTP file named for the picked quant travels with it: add-model pairs
+    # the two by that name when it scaffolds.
+    wanted = list(pick["shards"])
+    sidecar = sidecars.get(MTP_PREFIX + pick["name"])
+    if sidecar:
+        wanted += sidecar["shards"]
     print()
     print("Download it yourself, then re-run add-model. Resumable, safe to repeat:")
     print()
     # Set before use: a shell without GGUF_DIR would otherwise expand the target to
     # /<file>. That happened on the 2026-09-16 neoqwen download.
     print('  GGUF_DIR="${GGUF_DIR:-$HOME/models/gguf}"')
-    for e in pick["shards"]:
+    for e in wanted:
         print(f'  curl -L --fail -C - -o "$GGUF_DIR/{e["path"]}" \\')
         print(f'    "{HF_HOST}/{slug}/resolve/main/{e["path"]}"')
     print()
@@ -237,7 +250,7 @@ def hf_pick(arg: str) -> str:
     # is already in the listing. `sha256sum -c` exits non-zero on a mismatch, which
     # is the check a human skips when asked to compare 64 hex characters by eye.
     print("Then verify it against HuggingFace's checksum. Each line must print OK:")
-    for e in pick["shards"]:
+    for e in wanted:
         oid = (e.get("lfs") or {}).get("oid", "")
         if oid:
             print(f'  echo "{oid}  $GGUF_DIR/{e["path"]}" | sha256sum -c -')
@@ -246,6 +259,10 @@ def hf_pick(arg: str) -> str:
     print()
     print("--fail matters: without it a 404 or a gated redirect is saved as a valid")
     print("looking .gguf full of HTML, and you find out at load time.")
+    if sidecars and not sidecar:
+        print()
+        print(f"No MTP file is named for this quant ({MTP_PREFIX}{pick['name']}). To use another one,")
+        print("download it too and pass it when you re-run:  ./add-model FILE.gguf --mtp MTPFILE.gguf")
 
     return pick["shards"][0]["path"] if len(pick["shards"]) > 1 else pick["name"]
 
@@ -408,8 +425,9 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
 
     `settings` are what the router serves the model with: server.ini's [*] for a
     new model, its merged preset section for a refit. Only PROBE_FLAGS,
-    spec-type and the vision projector (`mmproj`, `no-mmproj-offload`) are taken
-    from them, so a pinned split never reaches the fitter.
+    spec-type, a separate draft model (`spec-draft-model`) and the vision
+    projector (`mmproj`, `no-mmproj-offload`) are taken from them, so a pinned
+    split never reaches the fitter.
 
     The log goes to a file because llama-server buffers a pipe: README.md
     records losing the fit line twice by stopping a piped probe as soon as it
@@ -445,10 +463,19 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
     # gives a split that is too generous.
     if spec:
         cmd += ["--spec-type", spec]
+    # MTP heads published as a second file load as a draft model. For dealignai's
+    # Qwen4 that file took 1.9 GiB of VRAM (TESTING-HISTORY.md, *qwen4 with the
+    # MTP file on and off*), and until 2026-12-10 the probe fitted without it.
+    draft = settings.get("spec-draft-model")
+    if draft:
+        if not Path(draft).is_file():
+            die(f"no such draft model: {draft}")
+        cmd += ["--spec-draft-model", draft]
 
     print(f"Probing the GPU/CPU split (--fit-target 2048, -c {ctx}"
           f"{f', -ub {ub}' if ub else ''}"
           f"{', MTP on' if spec == 'draft-mtp' else f', spec-type {spec}' if spec else ''}"
+          f"{', separate MTP file loaded' if draft else ''}"
           f"{', vision projector on the ' + ('CPU' if '--no-mmproj-offload' in projector else 'GPU') if mmproj else ''}).")
     print("  Loading the model once. Close anything holding VRAM: the split is sized")
     print("  from what is free right now, and that is why it gets pinned.")
@@ -549,12 +576,37 @@ def is_projector(name: str) -> bool:
     return "mmproj" in name.lower()
 
 
+# MTP heads published as their own GGUF carry this prefix on the model's file
+# name (dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF, 2026-12-10).
+MTP_PREFIX = "mtp-"
+
+
+def is_mtp_name(name: str) -> bool:
+    """A separate MTP file, by filename, which is all a HuggingFace listing
+    gives. A model with its own heads has "mtp" inside the name, not in front
+    (`qwen3.6-35b-a3b-mtp-q4_K_M.gguf`)."""
+    return name.lower().startswith(MTP_PREFIX)
+
+
+def is_mtp_sidecar(path: Path) -> bool:
+    """A staged separate MTP file: named like one and carrying the heads. The
+    header is read because a name alone has lied before (see has_mtp)."""
+    return is_mtp_name(path.name) and has_mtp(path) is True
+
+
+def mtp_sidecar(gguf: str) -> str:
+    """The staged MTP file named for this model, or "" when there is none."""
+    path = GGUF_DIR / (MTP_PREFIX + gguf)
+    return path.name if path.is_file() and is_mtp_sidecar(path) else ""
+
+
 def candidates() -> list[str]:
-    """Staged GGUFs no builder claims. Vision projectors are loaded alongside a
-    model, never a model themselves, so they are not offered."""
+    """Staged GGUFs no builder claims. Vision projectors and separate MTP files
+    are loaded alongside a model, never a model themselves, so they are not
+    offered."""
     return sorted(p.name for p in GGUF_DIR.glob("*.gguf")
                   if p.is_file() and not is_projector(p.name)
-                  and not claimed_by(p.name))
+                  and not is_mtp_sidecar(p) and not claimed_by(p.name))
 
 
 def pick_gguf() -> str:
@@ -598,7 +650,8 @@ def gpu_used() -> str:
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "unknown"
 
 
-def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool) -> str:
+def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool,
+                 draft: str = "") -> str:
     out = ["#!/usr/bin/env bash", "set -euo pipefail", "",
            f'MODEL_NAME="{name}"',
            f"# Added {today()} by ./add-model.",
@@ -609,6 +662,11 @@ def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool) -> str
         out += ["# This GGUF carries MTP heads (nextn_predict_layers), so speculative decoding",
                 "# is on. Keep spec-type when re-deriving n-cpu-moe: the MTP layer needs VRAM",
                 "# of its own, and fitting without it gives a split that is too generous."]
+    if draft:
+        out += [f"# This GGUF carries no MTP heads. They are in {draft},",
+                "# loaded as the draft model, so speculative decoding is on. Keep both",
+                "# lines: spec-type alone finds no heads, and the draft model needs VRAM",
+                "# that a split fitted without it does not leave."]
     out.append("#")
     if fit.n:
         out += [f"# Split pinned from --fit-target 2048 on {today()}, with",
@@ -642,8 +700,10 @@ def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool) -> str
     out.append("LOAD=(")
     if fit.n:
         out.append(f"  '{fit.key} = {fit.n}'")
-    if mtp:
+    if mtp or draft:
         out.append("  'spec-type = draft-mtp'")
+    if draft:
+        out.append(f'  "spec-draft-model = ${{GGUF_DIR:-$HOME/models/gguf}}/{draft}"')
     out += [")", "",
             "# Shared assembly, see build-common.sh.",
             'source "$(dirname "${BASH_SOURCE[0]}")/build-common.sh"']
@@ -740,9 +800,15 @@ def refit(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     probe, refitting = True, False
     positional = []
-    for arg in argv:
+    mtp_file = None
+    args = iter(argv)
+    for arg in args:
         if arg == "--no-probe":
             probe = False
+        elif arg == "--mtp":
+            mtp_file = next(args, None)
+            if not mtp_file or mtp_file.startswith("-"):
+                die("--mtp needs the MTP file's name, e.g. --mtp mtp-model-Q4_K_M.gguf")
         elif arg == "--refit":
             refitting = True
         elif arg in ("-h", "--help"):
@@ -756,6 +822,8 @@ def main(argv: list[str]) -> int:
     if refitting:
         if not probe:
             die("--refit probes by definition, so it cannot be combined with --no-probe")
+        if mtp_file:
+            die("--refit reads the draft model from the built preset, so it takes no --mtp")
         return refit(positional)
 
     if not GGUF_DIR.is_dir():
@@ -775,6 +843,9 @@ def main(argv: list[str]) -> int:
         if is_projector(gguf):
             die(f"{gguf} is a vision projector, not a model. Add it to a model's builder "
                 f"as a LOAD line: 'mmproj = {GGUF_DIR / gguf}'")
+        if is_mtp_sidecar(GGUF_DIR / gguf):
+            die(f"{gguf} is a separate MTP file, not a model. Add the model it belongs to "
+                f"({gguf[len(MTP_PREFIX):]}) and it is loaded beside it.")
     else:
         gguf = pick_gguf()
 
@@ -786,29 +857,49 @@ def main(argv: list[str]) -> int:
         die(f"{gguf} already has a builder: {' '.join(owners)}. Edit that file instead of "
             f"adding a second one.")
 
-    # Before the name prompt, so a busy router is reported before anything is typed.
-    if probe:
-        refuse_if_router_busy()
-
-    name = read_name()
-
     # Unreadable is the only reason to stop: guessing either way writes a builder
     # that is wrong in a way nothing else catches.
     mtp = has_mtp(GGUF_DIR / gguf)
     if mtp is None:
         die(f"could not read GGUF metadata from {GGUF_DIR / gguf} (not a GGUF, or truncated)")
 
+    # Heads in a second file. --mtp names it, otherwise the file staged as
+    # mtp-<model> is taken. Checked before the name prompt, like the busy router.
+    draft = ""
+    if mtp_file:
+        if mtp:
+            die(f"{gguf} already carries MTP heads, so it takes no separate MTP file")
+        if not (GGUF_DIR / mtp_file).is_file():
+            die(f"no such MTP file: {GGUF_DIR / mtp_file}")
+        if has_mtp(GGUF_DIR / mtp_file) is not True:
+            die(f"{mtp_file} carries no MTP heads (no nextn_predict_layers key), so it "
+                f"cannot be the MTP file for {gguf}")
+        draft = mtp_file
+    elif not mtp:
+        draft = mtp_sidecar(gguf)
+
+    # Before the name prompt, so a busy router is reported before anything is typed.
+    if probe:
+        refuse_if_router_busy()
+
+    name = read_name()
+
     # Probe before writing: a failed probe must not leave a half-written builder
     # behind for someone to find later and assume was measured.
-    settings = {**shared_settings(), **({'spec-type': 'draft-mtp'} if mtp else {})}
+    settings = shared_settings()
+    if mtp or draft:
+        settings["spec-type"] = "draft-mtp"
+    if draft:
+        settings["spec-draft-model"] = str(GGUF_DIR / draft)
     fit = probe_fit(GGUF_DIR / gguf, settings, speed=True) if probe else Fit()
 
-    write_builder(name, builder_text(name, gguf, mtp, fit, probe))
+    write_builder(name, builder_text(name, gguf, mtp, fit, probe, draft))
 
     print()
     print(f"Wrote build-{name}")
     print(f"  base:      {gguf}")
-    print(f"  MTP:       {'yes (spec-type = draft-mtp)' if mtp else 'no'}")
+    print(f"  MTP:       " + ("yes (spec-type = draft-mtp)" if mtp
+                               else f"yes, from the separate file {draft}" if draft else "no"))
     print("  samplers:  shared baseline from server.ini [*]")
     if fit.tok_s is not None:
         print(f"  speed:     {fit.tok_s:.1f} tok/s generation, thinking off "

@@ -332,6 +332,108 @@ class MtpDetectionTests(AddModelTestCase):
         self.assertNotIn("spec-type", self.builder("liar"))
 
 
+class MtpSidecarTests(AddModelTestCase):
+    """MTP heads published as a second file, `mtp-<model file>`.
+
+    dealignai's Qwen4 (2026-12-10) keeps them out of the main GGUF. add-model
+    read the main header, saw no heads and would have scaffolded the model with
+    speculative decoding off and no warning.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        write_gguf(self.gguf_dir / "mtp-free-plain.gguf", arch="qwen35", mtp=True)
+
+    def test_matching_sidecar_is_paired_as_the_draft_model(self):
+        r = self.run_add_model(stdin="paired\n", args=["free-plain.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        b = self.builder("paired")
+        self.assertIn("'spec-type = draft-mtp'", b)
+        self.assertIn('"spec-draft-model = ${GGUF_DIR:-$HOME/models/gguf}/mtp-free-plain.gguf"', b)
+        self.assertIn("mtp-free-plain.gguf", r.stdout)
+
+    def test_paired_builder_is_valid_bash(self):
+        self.run_add_model(stdin="paired\n", args=["free-plain.gguf"])
+        r = subprocess.run(["bash", "-n", str(self.repo / "build-paired")], capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_no_sidecar_means_no_mtp(self):
+        (self.gguf_dir / "mtp-free-plain.gguf").unlink()
+        r = self.run_add_model(stdin="plain\n", args=["free-plain.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("spec-", self.builder("plain"))
+
+    def test_sidecar_name_without_heads_is_not_paired(self):
+        write_gguf(self.gguf_dir / "mtp-free-plain.gguf", mtp=False)
+        r = self.run_add_model(stdin="plain\n", args=["free-plain.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("spec-", self.builder("plain"))
+
+    def test_model_with_its_own_heads_ignores_a_sidecar(self):
+        write_gguf(self.gguf_dir / "mtp-free-mtp.gguf", arch="qwen35", mtp=True)
+        r = self.run_add_model(stdin="own\n", args=["free-mtp.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("spec-type = draft-mtp", self.builder("own"))
+        self.assertNotIn("spec-draft-model", self.builder("own"))
+
+    def test_mtp_option_names_a_sidecar_with_another_name(self):
+        (self.gguf_dir / "mtp-free-plain.gguf").rename(self.gguf_dir / "mtp-other-Q8_0.gguf")
+        r = self.run_add_model(stdin="named\n",
+                               args=["free-plain.gguf", "--mtp", "mtp-other-Q8_0.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("/mtp-other-Q8_0.gguf\"", self.builder("named"))
+
+    def test_mtp_option_overrides_the_name_match(self):
+        write_gguf(self.gguf_dir / "mtp-other-Q8_0.gguf", arch="qwen35", mtp=True)
+        r = self.run_add_model(stdin="named\n",
+                               args=["free-plain.gguf", "--mtp", "mtp-other-Q8_0.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("/mtp-other-Q8_0.gguf\"", self.builder("named"))
+        self.assertNotIn("mtp-free-plain.gguf", self.builder("named"))
+
+    def test_mtp_option_refuses_a_missing_file(self):
+        r = self.run_add_model(stdin="x\n", args=["free-plain.gguf", "--mtp", "mtp-nope.gguf"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("mtp-nope.gguf", r.stderr)
+        self.assertFalse((self.repo / "build-x").exists())
+
+    def test_mtp_option_refuses_a_file_without_heads(self):
+        r = self.run_add_model(stdin="x\n", args=["free-plain.gguf", "--mtp", "claimed.gguf"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no MTP heads", r.stderr)
+        self.assertFalse((self.repo / "build-x").exists())
+
+    def test_mtp_option_refuses_a_model_that_has_its_own_heads(self):
+        r = self.run_add_model(stdin="x\n",
+                               args=["free-mtp.gguf", "--mtp", "mtp-free-plain.gguf"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already carries MTP heads", r.stderr)
+        self.assertFalse((self.repo / "build-x").exists())
+
+    def test_mtp_option_without_a_value_is_refused(self):
+        r = self.run_add_model(args=["free-plain.gguf", "--mtp"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--mtp needs", r.stderr)
+
+    def test_mtp_option_cannot_be_combined_with_refit(self):
+        r = self.run_add_model(args=["--refit", "taken", "--mtp", "mtp-free-plain.gguf"],
+                               probe=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--mtp", r.stderr)
+
+    def test_sidecar_is_not_offered_in_the_menu(self):
+        r = self.run_add_model(stdin="1\nnewmodel\n")
+        self.assertIn("free-plain.gguf", r.stdout)
+        self.assertNotIn("mtp-free-plain.gguf", r.stdout)
+
+    def test_sidecar_named_as_the_model_is_refused(self):
+        r = self.run_add_model(stdin="x\n", args=["mtp-free-plain.gguf"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MTP file", r.stderr)
+        self.assertIn("free-plain.gguf", r.stderr)
+        self.assertFalse((self.repo / "build-x").exists())
+
+
 class GeneratedBuilderTests(AddModelTestCase):
     def test_generated_builder_is_valid_bash(self):
         self.run_add_model(stdin="checked\n", args=["free-plain.gguf"])
@@ -489,6 +591,15 @@ class ProbeFitTests(AddModelTestCase):
 
     def spawned_args(self) -> list[str]:
         return self.args_file.read_text().split("\n")
+
+    def test_new_model_with_a_sidecar_is_probed_with_it_loaded(self):
+        write_gguf(self.gguf_dir / "mtp-free-plain.gguf", arch="qwen35", mtp=True)
+        r = self.probe_run("spill", "paired\n", "free-plain.gguf")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned_args()
+        self.assertEqual(args[args.index("--spec-draft-model") + 1],
+                         str(self.gguf_dir / "mtp-free-plain.gguf"))
+        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
 
     def test_overflow_count_becomes_n_cpu_moe(self):
         r = self.probe_run("spill", "spilly\n", "free-plain.gguf")
@@ -796,6 +907,15 @@ HF_TREE = f"""[
  {{"type":"file","size":7100,"path":"README.md"}}
 ]"""
 
+# dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF keeps the MTP heads in `mtp-` files
+# beside the models (listing read 2026-12-10). Sizes are the real ones.
+HF_TREE_MTP = f"""[
+ {{"type":"file","size":1300971488,"path":"mtp-Model-Q4_K_M.gguf","lfs":{{"oid":"{"e" * 64}","size":1300971488}}}},
+ {{"type":"file","size":2026528736,"path":"mtp-Model-Q8_0.gguf","lfs":{{"oid":"{"f" * 64}","size":2026528736}}}},
+ {{"type":"file","size":37449203072,"path":"Model-Q4_K_M.gguf","lfs":{{"oid":"{OID_IQ4}","size":37449203072}}}},
+ {{"type":"file","size":51280670080,"path":"Model-Q6_K.gguf","lfs":{{"oid":"{OID_IQ2}","size":51280670080}}}}
+]"""
+
 HF_NO_GGUF = """[
  {"type":"file","size":1519,"path":".gitattributes"},
  {"type":"file","size":7100,"path":"README.md"}
@@ -924,6 +1044,33 @@ class HuggingFaceLookupTests(AddModelTestCase):
         self.assertIn("404", r.stderr + r.stdout)
         self.assertNotIn("1)", r.stdout)
 
+    def test_mtp_files_are_flagged_not_offered_as_models(self):
+        r = self.lookup("Org/Split-GGUF", body=HF_TREE_MTP, stdin="1\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listed = [ln for ln in r.stdout.splitlines() if re.match(r"\s+[0-9]+\) ", ln)]
+        self.assertEqual(len(listed), 2, listed)
+        self.assertFalse([ln for ln in listed if "mtp-" in ln], listed)
+        self.assertIn("separate MTP file", r.stdout)
+
+    def test_matching_mtp_file_joins_the_download_and_the_checksums(self):
+        r = self.lookup("Org/Split-GGUF", body=HF_TREE_MTP, stdin="1\n")
+        self.assertIn('-o "$GGUF_DIR/Model-Q4_K_M.gguf"', r.stdout)
+        self.assertIn('-o "$GGUF_DIR/mtp-Model-Q4_K_M.gguf"', r.stdout)
+        self.assertIn(f'echo "{"e" * 64}  $GGUF_DIR/mtp-Model-Q4_K_M.gguf"', r.stdout)
+        self.assertNotIn('-o "$GGUF_DIR/mtp-Model-Q8_0.gguf"', r.stdout)
+
+    def test_quant_with_no_matching_mtp_file_says_how_to_pair_one(self):
+        r = self.lookup("Org/Split-GGUF", body=HF_TREE_MTP, stdin="2\n")
+        self.assertIn('-o "$GGUF_DIR/Model-Q6_K.gguf"', r.stdout)
+        self.assertNotIn('-o "$GGUF_DIR/mtp-', r.stdout)
+        self.assertIn("--mtp", r.stdout)
+
+    def test_repo_with_only_mtp_files_exits_with_the_reason(self):
+        only = "[" + ",".join(ln.rstrip(",") for ln in HF_TREE_MTP.splitlines()[1:3]) + "]"
+        r = self.lookup("Org/Split-GGUF", body=only, stdin="1\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no GGUF files", r.stderr)
+
     def test_gated_repo_exits_saying_so(self):
         r = self.lookup("meta/Gated", body="", code="401")
         self.assertNotEqual(r.returncode, 0)
@@ -996,6 +1143,10 @@ class RefitTests(AddModelTestCase):
                       f"mmproj = {g}/mmproj-Vision-F16.gguf\nno-mmproj-offload = true\n",
             "gone": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\n"
                     f"mmproj = {g}/mmproj-Missing.gguf\n",
+            "drafted": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\nspec-type = draft-mtp\n"
+                       f"spec-draft-model = {g}/free-mtp.gguf\n",
+            "draftgone": f"model = {g}/free-plain.gguf\nn-cpu-moe = 21\nspec-type = draft-mtp\n"
+                         f"spec-draft-model = {g}/mtp-Missing.gguf\n",
         }
         models = self.repo / "models"
         models.mkdir()
@@ -1054,6 +1205,27 @@ class RefitTests(AddModelTestCase):
         r = self.refit("spill", "gone")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("mmproj-Missing.gguf", r.stderr)
+        self.assertFalse(self.args_file.exists(), "a server was started")
+
+    def test_separate_draft_model_is_probed_with_it_loaded(self):
+        # dealignai's Qwen4 keeps its MTP heads in a second file (2026-12-10).
+        # It took 1.9 GiB of VRAM, which a split fitted without it does not leave.
+        r = self.refit("spill", "drafted")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.spawned()
+        self.assertEqual(args[args.index("--spec-draft-model") + 1],
+                         str(self.gguf_dir / "free-mtp.gguf"))
+        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
+        self.assertIn("separate MTP file", r.stdout)
+
+    def test_model_without_a_draft_model_is_probed_without_one(self):
+        self.assertEqual(self.refit("fits", "small").returncode, 0)
+        self.assertNotIn("--spec-draft-model", self.spawned())
+
+    def test_missing_draft_model_file_stops_before_any_load(self):
+        r = self.refit("spill", "draftgone")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("mtp-Missing.gguf", r.stderr)
         self.assertFalse(self.args_file.exists(), "a server was started")
 
     def test_unchanged_moe_split_is_reported_as_unchanged(self):

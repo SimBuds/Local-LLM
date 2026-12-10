@@ -21,7 +21,7 @@ The lineup, on llama.cpp since 2026-09-14:
 
 | Model | GGUF (`~/models/gguf/`) | ctx | Offload | Role |
 |---|---|--:|---|---|
-| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | 128K | 26 MoE layers on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. |
+| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). Every `gemma` score in this README was measured without it. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. It has no scored pass yet: on the fit, spike, image and tool checks it was level with the OpenUncensored file it replaced (`TESTING-HISTORY.md`, *qwen4 moved to the dealignai file*). Every score in this README for `qwen4` was measured on the unsloth file used until 2026-12-09. History of the OpenUncensored file (bartowski's Q4_K_M, 2026-12-09 to 2026-12-10): in its one scored pass it was level on speed, coding, content and JSON, and behind on tool calling (33 of 39 against 39 of 39) and the agent suite (24 of 28 against 27 of 28): it searches again after an empty tool result, and in two desk tasks it did what the shop policy forbids (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). History of the unsloth file: 28 of 28 on the agent suite in its first pass, level with `qwen` on the other suites, and about 40 % slower. It holds about 21 GiB of RAM while loaded. Since 2026-12-07 the first file is unsloth's release of that day, with an updated MTP layer. The leaderboard scores are from the release before it. UD-IQ4_XS was tried that day for its smaller RAM use and dropped, because it retried tools after an empty result or an error (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file*). |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
@@ -96,7 +96,7 @@ and names the path if its file is missing.
 
 | Model | File | Source |
 |---|---|---|
-| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` | `bartowski/google_gemma-4-26B-A4B-it-GGUF`, staged 2026-11-20. |
+| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | `bartowski/google_gemma-4-26B-A4B-it-GGUF`, staged 2026-11-20, and the MTP file 2026-12-10. The main file has no MTP layers. The builder loads the second file as the draft model. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | `dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF`, staged 2026-12-10. The main file has no MTP layers. They are in the second file, which the builder loads as the draft model. It replaced the one-file Q4_K_M from `bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF`. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
@@ -108,6 +108,7 @@ Check the files against the checksums the benchmarks used. Each line must print
 # Runs in: local terminal. Read-only, safe to repeat.
 cd ~/models/gguf && sha256sum -c <<'EOF'
 a07f72221e8e3f77455ab0d7f7652d01a9f63c262b954aa6932a53275a0e895a  google_gemma-4-26B-A4B-it-Q4_K_M.gguf
+06c138f179f4bf91a9780a7ca7024da1459c8b4b99ae61e5fd7663ec1b07656e  mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf
 0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b  qwen3.6-35b-a3b-mtp-q4_K_M.gguf
 e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp-q4_K_M.gguf
 a7254fdeb94baa5f4f89c28f4c818b27c8042d0fde027da1795ff01ed7f2b42a  Qwen4-35B-A3B-Q4_K_M.gguf
@@ -133,7 +134,9 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
   `build-qwen4` names it, so the build fails to load without it.
 - `gemma` downloads again with
-  `curl -L --fail -C - -o ~/models/gguf/google_gemma-4-26B-A4B-it-Q4_K_M.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf`.
+  `curl -L --fail -C - -o ~/models/gguf/google_gemma-4-26B-A4B-it-Q4_K_M.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf`
+  and its MTP file with
+  `curl -L --fail -C - -o ~/models/gguf/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`.
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
   2026-11-20 is theirs. The files above are different weights files, so each
   starts a new baseline for its model.
@@ -184,11 +187,14 @@ never downloads.
 ./add-model                            # pick from staged GGUFs with no builder
 ./add-model some-model-q4_K_M.gguf     # or name the file and skip the menu
 ./add-model Org/Repo-GGUF              # or look a HuggingFace repo up first
+./add-model model.gguf --mtp mtp.gguf  # name a separate MTP file yourself
 ```
 
 **Given a repo** (`Org/Repo` or any URL for it), it lists the GGUFs with sizes,
-groups sharded sets, flags `mmproj` vision projectors, and prints the `curl` for
-the quant you pick plus a `sha256sum -c` line per file. The checksums are
+groups sharded sets, flags `mmproj` vision projectors and separate `mtp-` files,
+and prints the `curl` for the quant you pick plus a `sha256sum -c` line per
+file. An MTP file named for that quant (`mtp-` plus the model's file name) is
+added to the same download. The checksums are
 HuggingFace's LFS oids, so a truncated download fails the check. A file with no
 published checksum is named as unverifiable. The block sets `GGUF_DIR` itself.
 The transfer is yours to run, because `$GGUF_DIR` is outside the repo. Re-run
@@ -203,6 +209,13 @@ GGUF stops with the reason.
   of the `gemma` / `qwen` / `qwen4` / `lite` contract, or the retired name `freedom`.
 - It reads the GGUF header for MTP heads and emits `spec-type = draft-mtp` only
   when they exist.
+- When the model has no heads of its own, it looks in `$GGUF_DIR` for a file
+  named `mtp-` plus the model's file name. If that file's header carries the
+  heads, the builder loads it with `spec-draft-model` beside
+  `spec-type = draft-mtp`, and the fit probe loads it too. `--mtp FILE` names an
+  MTP file that is staged under another name. It refuses a file with no heads,
+  and a model that already has its own.
+- A separate MTP file is never offered or accepted as a model.
 - It writes no `PARAMS`, because the sampler baseline lives in `server.ini` (see
   *Build And Tune*).
 
@@ -305,7 +318,7 @@ between runs.
 
 **The splits leave about 2 GB of VRAM free.** Splits fitted at the default 1 GB
 margin crashed with CUDA out of memory under normal desktop use. At 131072
-context the values are gemma 26 and qwen 38, each spike-tested with
+context the values are gemma 28, qwen 38 and qwen4 40, each spike-tested with
 about 3.0 GB of the card held by other processes. `lite` stays all-GPU by Casey's
 choice, so a desktop VRAM spike can crash it. The measurements are in
 [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Pinned split history*.
@@ -329,7 +342,8 @@ would pin now:
 ```
 
 - Each model is probed as the router serves it: its section of the built
-  `models/models.ini`, with its own `ubatch-size` and `spec-type`, at
+  `models/models.ini`, with its own `ubatch-size`, `spec-type`, vision
+  projector and separate MTP file (`spec-draft-model`) if it has them, at
   `--fit-target 2048`. Its pinned `n-cpu-moe` or `n-gpu-layers` is left out, so
   the fitter chooses.
 - It prints the pinned value, the fitter's value and the fit line, and says

@@ -181,6 +181,103 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### gemma with MTP, and the QAT file it beat (2026-12-10)
+
+Casey set out to replace `gemma` with unsloth's
+`gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (14.2 GB, QAT weights). The tests
+pointed the other way, so `gemma` kept its bartowski Q4_K_M file and gained the
+separate MTP file from the same repo,
+`mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` (0.32 GB, sha256 `06c138f1…`). All
+runs were on build 12992 at 131072 context, on a scratch router, with the bot's
+VM off. The kernel log showed no Xid line.
+
+**The candidates on the `standard` profile**, one pass each, 3 attempts:
+
+| Suite | Current, no MTP, split 26 | Current with MTP, split 28 | QAT with MTP, split 26 |
+|---|---:|---:|---:|
+| Speed | 33.6 tok/s | 46.3 tok/s | 43.7 tok/s |
+| Coding | 44/45 | 40/45 | 43/45 |
+| Content | 9/9 | 9/9 | 9/9 |
+| Prompt stack | 20/21 | 19/21 | 15/21 |
+| JSON | 100% | 100% | 90% |
+| Tools | 30/39 | 36/39 | 30/39 |
+
+**Why not QAT.** The QAT weights are the cause of its losses, not MTP. With MTP
+off it scored 13/21 on the prompt stack and 90% on JSON. The current file with
+MTP on, still at split 26, scored 21/21 and 100%. The QAT file stated exact facts
+with no `Unverified:` marker, named its maker, left out the `Fields:` line, and
+failed `chain_trace_3x3` on all six attempts. Its flagged prompt stack replies
+were read, and the scorer was right on each.
+
+**Is MTP safe for coding?** The 40/45 looked like a loss, so coding and the
+prompt stack were run twice more on both settings:
+
+| Pass | Coding, MTP | Coding, no MTP | Prompt stack, MTP | Prompt stack, no MTP |
+|---|---:|---:|---:|---:|
+| 1 | 40/45 | 44/45 | 19/21 | 20/21 |
+| 2 | 41/45 | 38/45 | 21/21 | 18/21 |
+| 3 | 42/45 | 38/45 | 21/21 | 21/21 |
+| Total | 123/135 | 120/135 | 61/63 | 59/63 |
+
+- The two settings are level. The same no-MTP setup moved by 6 tasks between
+  passes, which is the noise floor for this suite.
+- Single tasks do lean. `split_bill` was 0 of 9 with MTP against 5 of 9
+  without, and `paid_minutes` was 9 of 9 against 2 of 9. Attempts within a pass
+  mostly repeat one reading, so nine attempts are closer to three.
+- Both of MTP's prompt stack misses in pass 1 were scorer errors. The reply was
+  "I do not know", and the pattern only accepts "I don't know".
+- The tools gain, 30 to 36, is one pass and was not repeated.
+
+**Split and draft length.**
+
+| File | Split | Spike test | Free at worst peak | Generation |
+|---|---:|---|---:|---:|
+| Current with MTP | 28 | 5 of 5, twice | 1093 MiB | 38.2 to 42.4 tok/s |
+| Current with MTP | 29 | 5 of 5 | 1515 MiB | 35.8 to 40.3 tok/s |
+| QAT with MTP | 22, 24 | 0 of 5 each, CUDA out of memory | | |
+| QAT with MTP | 25 | 5 of 5 | 609 MiB | 42.7 to 49.1 tok/s |
+| QAT with MTP | 26 | 5 of 5 | 1014 MiB | 44.4 to 46.4 tok/s |
+
+- 22 was the fitter's value for the QAT file. It reported 6733 MiB used, and
+  the loaded model took 7.6 GiB, so the fitter undercounts with the MTP file.
+- 27 was not tried for the current file: at about 440 MiB a layer it would leave
+  under 700 MiB free.
+- Draft lengths 2 and 3 were level on both files over two speed passes, so
+  `spec-draft-n-max` stays at llama.cpp's default of 3.
+- Draft acceptance across the `standard` pass at 28 was 72%.
+- Results: `.scratch/gemma-qat-20261210/` (not tracked).
+
+### qwen4 with the MTP file on and off (2026-12-10)
+
+Does the separate MTP file earn its place? Three variants of the deployed
+`qwen4` (dealignai Q4_K_M, split 40, build 12992) on a scratch router, thinking
+off, with the bot's VM off. "Draft 3" is the deployed setting, since 3 is
+llama.cpp's default for `spec-draft-n-max`.
+
+| Variant | Speed pass 1 | Speed pass 2 | Coding suite | Drafts accepted | Model VRAM |
+|---|---:|---:|---:|---:|---:|
+| MTP on, draft 3 (deployed) | 35.5 tok/s | 40.2 tok/s | 48 tok/s | 44 to 55% | 6.1 GiB |
+| MTP on, draft 2 | 44.6 tok/s | 47.3 tok/s | 55 tok/s | 57 to 73% | 6.1 GiB |
+| MTP off | 34.6 tok/s | 41.4 tok/s | 43 tok/s | none | 4.2 GiB |
+
+- Speed is `run-speed.py`, 2 prompts at 3 attempts and 400 tokens. The coding
+  column is `run-code.py`, 15 tasks at 1 attempt, with the full prompt stack.
+- The same variant moved by 2.7 to 6.8 tok/s between the two speed passes, so
+  that is the noise floor here.
+- At draft 3 the MTP file is level with no MTP on the speed suite (ahead by
+  0.9, then behind by 1.2) and ahead by 5 tok/s on the coding suite.
+- At draft 2 it is ahead of no MTP in all three runs, by 10.0, 5.9 and
+  12 tok/s. Two of the three gaps are above the noise floor.
+- The MTP file costs 1.9 GiB of VRAM. Whether that VRAM would buy more speed as
+  extra layers on the GPU with MTP off was not measured.
+- Coding pass counts were 10, 13 and 12 of 15 in table order. At one attempt
+  and temperature 0.2 that is not a quality result.
+- Applied the same day: `build-qwen4` sets `spec-draft-n-max = 2`. The spike
+  test over the built preset passed 5 of 5 with 979 MiB free at the worst
+  peak and 40.4 to 45.9 tok/s, against 989 MiB and 27.5 to 31.0 tok/s at
+  draft 3.
+- Results: `.scratch/mtp-20261210/` (not tracked).
+
 ### qwen4 moved to the dealignai file (2026-12-10)
 
 Casey replaced the file behind `qwen4` with dealignai's
