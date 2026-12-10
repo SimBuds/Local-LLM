@@ -1117,12 +1117,12 @@ repos, and one ended in a colon with no template after it.)
   - `qwen` 38, for the unsloth UD-Q4_K_M file since 2026-11-20. 37, the
     fitter's value, is ruled out for this file: it passed 2 of 5, then failed with CUDA
     out of memory. 38 passed 5 of 5 with about 1.1 GB free at peak.
-  - `qwen4` 40, for bartowski's Q4_K_M of OpenUncensored's
-    Qwen4-35B-A3B-Uncensored since 2026-12-09. 39, the fitter's value, is
-    ruled out for this file: it passed 0 of 5. 40 passed 5 of 5 with 1060 MiB
-    free at the worst peak. It holds about 21.5 GiB of RAM, so RAM is its
-    tighter limit. The unsloth UD-Q4_K_M release of 2026-12-07 was also
-    pinned at 40.
+  - `qwen4` 40, for dealignai's Q4_K_M of its Qwen4-35B-A3B-UNCENSORED edit
+    since 2026-12-10, loaded with that repo's separate MTP file as the draft
+    model. 40 is the fitter's value for this file and passed 5 of 5 with
+    989 MiB free at the worst peak. It holds about 19.7 GiB of RAM, so RAM is
+    its tighter limit. The OpenUncensored Q4_K_M file of 2026-12-09 and the
+    unsloth UD-Q4_K_M release of 2026-12-07 were also pinned at 40.
   - `qwen4` loads a vision projector kept on the CPU with
     `no-mmproj-offload = true`, by Casey's decision of 2026-12-07, so
     Auto-Agent's Hermes bot can read photos under the name it already calls.

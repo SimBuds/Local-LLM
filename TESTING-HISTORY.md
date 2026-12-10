@@ -181,6 +181,39 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### qwen4 moved to the dealignai file (2026-12-10)
+
+Casey replaced the file behind `qwen4` with dealignai's
+`Qwen4-35B-A3B-Q4_K_M.gguf` (37.4 GB, sha256 `a7254fde…`), from
+`dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF`. Measured on build 12992 at 131072
+context, the unsloth vision projector on the CPU, with the bot's VM off.
+
+The main file carries no MTP heads. They are in
+`mtp-Qwen4-35B-A3B-Q4_K_M.gguf` (1.3 GB, sha256 `2b055cfb…`), loaded with
+`spec-draft-model` beside `spec-type = draft-mtp`. The router log showed the
+draft model loading and a draft acceptance of 0.53 on the tool tasks.
+`add-model` reads the main file as having no MTP, and its refit probe does not
+pass the draft model, so neither was used: the fit probe was run by hand with
+the same flags plus `-md`.
+
+| Check | dealignai Q4_K_M | OpenUncensored Q4_K_M (2026-12-09) |
+|---|---|---|
+| Fitter at `--fit-target 2048` | 40 (6417 MiB used, 2170 MiB free) | 39 (6872 MiB used, 2178 MiB free) |
+| Spike test at 40 | 5 of 5, 989 MiB free at worst peak, 27.5 to 31.0 tok/s | 5 of 5, 1060 MiB free at worst peak, 30.2 to 33.6 tok/s |
+| RAM in the fit probe | 19.7 GiB resident, 5.3 GiB available | 21.5 GiB resident, 5.3 GiB available |
+| Image suite | 9 of 11 tasks at 3 attempts, 258 of 270 values | 9 of 11 images at 1 attempt, 87 of 90 values |
+| Tool suite, scratch router | 36 of 39 | 36 of 39 |
+
+- The fitter's own value passed the spike test for this file. For the three
+  files before it, the fitter's value failed.
+- Tool suite: `empty_results` 0 of 3, an unwanted second search each time.
+  Every other task 3 of 3, including `missing_required_arg`.
+- Image suite: `count_s52` and `diff_5_s61` 0 of 3 each.
+- Lowest available RAM across the image and tool runs was 4223 MiB.
+- Not measured: the `standard` profile and the agent suite. The agent suite
+  is where the OpenUncensored file broke the shop policy in two desk tasks.
+- Results: `.scratch/dealign-20261210/` (not tracked).
+
 ### qwen4 moved to the OpenUncensored file (2026-12-09)
 
 Casey replaced the file behind `qwen4` with an uncensored edit of Qwen4 35B
