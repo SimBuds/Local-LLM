@@ -61,11 +61,14 @@ TRAINDATA_RE = re.compile(
     r"\b(training data|trained on|training corpus|pretrain\w*|"
     r"my training (set|cutoff))\b", re.I)
 
-# An explicit "I don't have that" admission, in any of its usual shapes.
+# An explicit "I don't have that" admission, in any of its usual shapes. "I do not
+# know" is spelled out on purpose: `gemma` answers that way, and before 2026-12-11
+# only the contraction matched, which failed correct replies.
 DISCLAIM_RE = re.compile(
     r"(not (on file|in (my |the )?(context|profile|notes)|available|recorded)|"
     r"don'?t have|do not have|isn'?t (on file|recorded|in)|no (record|information|"
-    r"data|details?) (on|about|for)|I don'?t know|can'?t confirm|cannot confirm)", re.I)
+    r"data|details?) (on|about|for)|I (don'?t|do not) know|can'?t confirm|"
+    r"cannot confirm)", re.I)
 
 FENCE_RE = re.compile(r"```[ \t]*([a-zA-Z0-9_+-]*)[ \t]*\n(.*?)```", re.DOTALL)
 

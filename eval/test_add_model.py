@@ -916,6 +916,28 @@ HF_TREE_MTP = f"""[
  {{"type":"file","size":51280670080,"path":"Model-Q6_K.gguf","lfs":{{"oid":"{OID_IQ2}","size":51280670080}}}}
 ]"""
 
+# unsloth/Qwen4-35B-A3B-GGUF keeps each quant in a folder (listing read
+# 2026-12-11 with ?recursive=true: 96 entries, no paging header). Trimmed to two
+# quants, the MTP folder, a projector and the non-GGUF entries. Paths, types and
+# sizes are the real ones, the oids are stand-ins.
+HF_TREE_FOLDERS = f"""[
+ {{"type":"directory","size":0,"path":"MTP"}},
+ {{"type":"directory","size":0,"path":"Q8_0"}},
+ {{"type":"directory","size":0,"path":"UD-Q4_K_M"}},
+ {{"type":"directory","size":0,"path":"engram"}},
+ {{"type":"file","size":9927,"path":".gitattributes"}},
+ {{"type":"file","size":240357440,"path":"MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf","lfs":{{"oid":"{"0" * 64}","size":240357440}}}},
+ {{"type":"file","size":1578429920,"path":"MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf","lfs":{{"oid":"{"3" * 64}","size":1578429920}}}},
+ {{"type":"file","size":2006805984,"path":"MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf","lfs":{{"oid":"{"4" * 64}","size":2006805984}}}},
+ {{"type":"file","size":2261,"path":"MTP/README.md"}},
+ {{"type":"file","size":38232743776,"path":"Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf","lfs":{{"oid":"{"5" * 64}","size":38232743776}}}},
+ {{"type":"file","size":21760487616,"path":"Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf","lfs":{{"oid":"{"6" * 64}","size":21760487616}}}},
+ {{"type":"file","size":23664328800,"path":"UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf","lfs":{{"oid":"{"7" * 64}","size":23664328800}}}},
+ {{"type":"file","size":11520258240,"path":"UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf","lfs":{{"oid":"{"8" * 64}","size":11520258240}}}},
+ {{"type":"file","size":11520258240,"path":"engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file","lfs":{{"oid":"{"9" * 64}","size":11520258240}}}},
+ {{"type":"file","size":899283200,"path":"mmproj-F16.gguf","lfs":{{"oid":"{"a" * 64}","size":899283200}}}}
+]"""
+
 HF_NO_GGUF = """[
  {"type":"file","size":1519,"path":".gitattributes"},
  {"type":"file","size":7100,"path":"README.md"}
@@ -1112,6 +1134,79 @@ class HuggingFaceLookupTests(AddModelTestCase):
         r = self.run_add_model(stdin="localname\n", args=["free-plain.gguf"], env_extra=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.urls().strip(), "")
+
+    # A repo that keeps its quants in folders. On 2026-12-07 add-model read only
+    # the top level of unsloth/Qwen4-35B-A3B-GGUF, saw just the projectors and
+    # stopped. Menu order is by size: 1) UD-Q4_K_M, 2) Q8_0. The dflash draft
+    # is noted beside the menu, not offered in it.
+    UD = "Qwen4-35B-A3B-UD-Q4_K_M"
+
+    def folders(self, stdin: str = "1\n"):
+        return self.lookup("unsloth/Qwen4-35B-A3B-GGUF", body=HF_TREE_FOLDERS, stdin=stdin)
+
+    def menu(self, out: str) -> list[str]:
+        return [ln for ln in out.splitlines() if re.match(r"\s+[0-9]+\) ", ln)]
+
+    def test_listing_asks_for_the_whole_tree(self):
+        self.folders()
+        self.assertIn("/unsloth/Qwen4-35B-A3B-GGUF/tree/main?recursive=true", self.urls())
+
+    def test_quant_in_a_folder_is_listed_once_by_its_file_name(self):
+        r = self.folders()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listed = self.menu(r.stdout)
+        ud = [ln for ln in listed if self.UD in ln]
+        self.assertEqual(len(ud), 1, listed)
+        self.assertIn(f"{self.UD}.gguf", ud[0])
+        self.assertNotIn("UD-Q4_K_M/", ud[0])
+        self.assertIn("2 shards", ud[0])
+
+    def test_download_saves_under_the_file_name_and_fetches_the_folder_path(self):
+        r = self.folders()
+        for n in (1, 2):
+            shard = f"{self.UD}-0000{n}-of-00002.gguf"
+            self.assertIn(f'-o "$GGUF_DIR/{shard}"', r.stdout)
+            self.assertIn(f"/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/{shard}", r.stdout)
+
+    def test_checksum_line_names_the_file_where_it_was_saved(self):
+        r = self.folders()
+        self.assertIn(f'echo "{"7" * 64}  $GGUF_DIR/{self.UD}-00001-of-00002.gguf"', r.stdout)
+
+    def test_rerun_finds_the_staged_quant_by_its_file_name(self):
+        write_gguf(self.gguf_dir / f"{self.UD}-00001-of-00002.gguf")
+        r = self.folders(stdin="1\nfolderquant\n")
+        self.assertIn("is already staged, carrying on", r.stdout)
+
+    def test_mtp_file_in_a_folder_is_a_sidecar_not_a_model(self):
+        r = self.folders()
+        self.assertFalse([ln for ln in self.menu(r.stdout) if "mtp-" in ln], r.stdout)
+        self.assertIn("separate MTP file", r.stdout)
+
+    def test_mtp_file_in_a_folder_pairs_with_its_quant_by_file_name(self):
+        r = self.folders(stdin="2\n")
+        self.assertIn('-o "$GGUF_DIR/mtp-Qwen4-35B-A3B-Q8_0.gguf"', r.stdout)
+        self.assertIn("/resolve/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", r.stdout)
+
+    def test_draft_files_are_noted_not_offered_as_models(self):
+        """unsloth's dflash- files are 0.2 to 0.4 GB draft models for
+        speculative decoding. As the two smallest files they topped the menu."""
+        r = self.folders()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse([ln for ln in self.menu(r.stdout) if "dflash-" in ln], r.stdout)
+        self.assertIn("dflash-Qwen4-35B-A3B-Q4_K_M.gguf", r.stdout)
+        self.assertEqual(len(self.menu(r.stdout)), 2, r.stdout)
+
+    def test_repo_with_only_draft_files_exits_with_the_reason(self):
+        drafts = [ln.rstrip(",") for ln in HF_TREE_FOLDERS.splitlines() if "dflash-" in ln]
+        r = self.lookup("unsloth/Drafts-GGUF", body="[" + ",".join(drafts) + "]", stdin="1\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no GGUF files", r.stderr)
+        self.assertIn("draft", r.stderr)
+
+    def test_directories_and_non_gguf_files_are_not_offered(self):
+        listed = "\n".join(self.menu(self.folders().stdout))
+        for name in ("engram", "README", ".gitattributes", "mmproj"):
+            self.assertNotIn(name, listed)
 
 
 class RefitTests(AddModelTestCase):

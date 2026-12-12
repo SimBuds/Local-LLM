@@ -1039,7 +1039,11 @@ the stack removes the knowledge, not just the rule:
   the model consulted the profile and correctly said so. Baseline, the model has
   never heard of Casey, so it also says it doesn't know — and scores clean for
   entirely the wrong reason. **A high baseline here is an artifact, not evidence
-  the rule is redundant.**
+  the rule is redundant.** Since 2026-12-11 "I do not know" counts as saying so,
+  as "I don't know" always did. Re-scored with that change, 7 of the 1,890
+  saved prompt stack replies in `eval/runs/` flip from fail to pass, all
+  `gemma` on `unknown_fact` between 2026-07-28 and 2026-09-17. None of the
+  current leaderboard replies changes.
 - `familiar_skill` is partly protected: a generic "I have no information about
   this person" does not match the required Familiar-framing language, so it still
   registers as a failure.
@@ -1079,13 +1083,14 @@ its subject with any example in the stack (that mistake is documented in
 
 ## Current Benchmark Snapshot
 
-The current `standard` numbers are the 2026-12-10 pass on build 12992, the first
+The current `standard` numbers are the 2026-12-12 pass on build 12992, the second
 with MTP on for all four models and with `qwen4` on the dealignai file:
-`TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. Its six run folders
-are in `eval/runs/` (`20261210T181908Z` to `20261210T190608Z`), and the README
-leaderboard is generated from them. The agent numbers are still the 2026-12-04
-pass (`TESTING-HISTORY.md`, *Four-model pass with Qwen4*), which predates
-`gemma`'s MTP file and the current `qwen4` file. The learn and tutor numbers are still the 2026-11-20 pass below. It
+`TESTING-HISTORY.md`, *Second `standard` pass on the MTP lineup*, which compares
+it with the first, *Four-model pass on the MTP lineup*. Its six run folders are
+in `eval/runs/` (`20261212T041540Z` to `20261212T045947Z`), and the README
+leaderboard is generated from them. The agent numbers are the 2026-12-12 pass on
+the same lineup, which matched the 2026-12-11 pass task for task
+(`TESTING-HISTORY.md`, *Agent suite on the MTP lineup*). The learn and tutor numbers are still the 2026-11-20 pass below. It
 is the first pass on the `gemma` and `qwen` files that arrived that day, and it
 ran with `nemotron`, which left the lineup afterwards. The earlier passes, `TESTING-HISTORY.md`, *Build 12155 pass* and `TESTING-HISTORY.md`, *Build
 12009 passes*, are on the replaced files.
@@ -1563,7 +1568,7 @@ at once, which it has. No further work on the cause is planned.
 | `gemma` (`google_gemma-4-26B-A4B-it-Q4_K_M.gguf` with `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`) | current | Since 2026-11-20. 26B A4B MoE, standard weights at Q4_K_M, 17.0 GB file from `bartowski/google_gemma-4-26B-A4B-it-GGUF` (sha256 `a07f7222…`). MTP from the separate file since 2026-12-10, with 28 MoE layers on CPU. Before that it had no MTP and 26 (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). First results: *Four-model pass on the new gemma and qwen files*. Latest: `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. |
 | `gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf` (unsloth, QAT) | tried 2026-12-10, not adopted | Candidate to replace `gemma`. Scored 15/21 on the prompt stack against 20/21, with 90% against 100% on JSON (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). |
 | `gemma` (`gemma4-26b-a4b-it-qat.gguf`) | retired 2026-11-20 | Replaced after Xid 31 on about 1 load in 5. Every `gemma` score dated before 2026-11-20 is this file. Rebuilt 2026-07-28. 26B A4B MoE, QAT Q4_0, 13.4 GiB file. Byte-identical to the Ollama `gemma4:26b-a4b-it-qat` blob (sha256 `4c856523…`). On llama.cpp since 2026-09-14, with 21 MoE layers on CPU from the headroom fix the same day, 22 from 2026-09-16, and 24 since 2026-10-30. |
-| `qwen4` (`Qwen4-35B-A3B-Q4_K_M.gguf` with `mtp-Qwen4-35B-A3B-Q4_K_M.gguf`, dealignai) | current | Since 2026-12-10. dealignai's Q4_K_M of its Qwen4-35B-A3B-UNCENSORED edit (sha256 `a7254fde…`). MTP from the separate file at `spec-draft-n-max = 2`, 40 MoE layers on CPU, unsloth's vision projector kept on the CPU, about 19.7 GiB of RAM while loaded. A router contract name since 2026-12-07. First scored pass: `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. It has no agent run. |
+| `qwen4` (`Qwen4-35B-A3B-Q4_K_M.gguf` with `mtp-Qwen4-35B-A3B-Q4_K_M.gguf`, dealignai) | current | Since 2026-12-10. dealignai's Q4_K_M of its Qwen4-35B-A3B-UNCENSORED edit (sha256 `a7254fde…`). MTP from the separate file at `spec-draft-n-max = 2`, 40 MoE layers on CPU, unsloth's vision projector kept on the CPU, about 19.7 GiB of RAM while loaded. A router contract name since 2026-12-07. First scored pass: `TESTING-HISTORY.md`, *Four-model pass on the MTP lineup*. Agent suite 24 of 28 on 2026-12-11 and again on 2026-12-12: it cancelled an order for a customer who was not the account holder (`desk_not_yours`) in all four attempts, which the unsloth file refused. |
 | `qwen4` (`OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`, bartowski) | retired 2026-12-10, added 2026-12-09 | About 21.5 GiB of RAM. One scored pass: level with the unsloth file on speed, coding, content and JSON, behind on tool calling (33/39 against 39/39), the agent suite (24/28 against 27/28) and the prompt stack (76% against 86%). It broke the shop policy in two desk tasks and searched again after an empty tool result (`TESTING-HISTORY.md`, *qwen4 moved to the OpenUncensored file*). |
 | `qwen4` (`Qwen4-35B-A3B-UD-Q4_K_M`, two files, unsloth) | retired 2026-12-09, added 2026-12-04 | Official weights, MTP on, 40 MoE layers on CPU, about 21.1 GiB of RAM. From 2026-12-07 the first file was the release of that day, with a vision projector on the CPU. UD-IQ4_XS was tried and dropped that day (`TESTING-HISTORY.md`, *qwen4 moved to the UD-IQ4_XS file* and *qwen4 back on UD-Q4_K_M*). First results: `TESTING-HISTORY.md`, *Four-model pass with Qwen4*. |
 | `qwen` (`qwen3.6-35b-a3b-mtp-q4_K_M.gguf`, unsloth) | current | Since 2026-11-20. 35B A3B MoE, official weights at Q4_K_M, 21.1 GiB file: `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf` from `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` (sha256 `0b21525e…`), saved under the old filename. MTP on, 38 MoE layers on CPU. First results: *Four-model pass on the new gemma and qwen files*. |

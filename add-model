@@ -177,7 +177,11 @@ def hf_pick(arg: str) -> str:
     """
     slug = repo_slug(arg)
     try:
-        with urllib.request.urlopen(f"{HF_API}/{slug}/tree/main", timeout=30) as resp:
+        # recursive=true: some repos keep each quant in a folder, and the top
+        # level alone showed only the projectors of unsloth/Qwen4-35B-A3B-GGUF
+        # (2026-12-07).
+        with urllib.request.urlopen(f"{HF_API}/{slug}/tree/main?recursive=true",
+                                    timeout=30) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
@@ -200,11 +204,13 @@ def hf_pick(arg: str) -> str:
 
     # One row per model: sharded sets (NAME-00001-of-00003.gguf) collapse to one
     # entry carrying every shard, because they are downloaded and loaded together.
+    # A row is named by its file name. The folder matters only for the download
+    # URL: the file lands flat in $GGUF_DIR, where the builder looks for it.
     groups: dict[str, list[dict]] = {}
     for e in files:
         base = re.sub(r"-[0-9]{5}-of-[0-9]{5}\.gguf$", ".gguf", e["path"])
         groups.setdefault(base, []).append(e)
-    rows = sorted(({"name": base,
+    rows = sorted(({"name": Path(base).name,
                     "size": sum(e.get("size", 0) for e in shards),
                     "shards": sorted(shards, key=lambda e: e["path"])}
                    for base, shards in sorted(groups.items())),
@@ -213,9 +219,14 @@ def hf_pick(arg: str) -> str:
         die(f"no GGUF files in {slug}")
     projectors = [r["name"] for r in rows if is_projector(r["name"])]
     sidecars = {r["name"]: r for r in rows if is_mtp_name(r["name"])}
-    models = [r for r in rows if not is_projector(r["name"]) and r["name"] not in sidecars]
+    # unsloth ships DFlash draft models (`dflash-`, 0.2 to 0.4 GB) beside its
+    # quants (2026-12-11). They speed up a model, they are not one to serve, and
+    # as the smallest files they topped the menu.
+    drafts = [r["name"] for r in rows if r["name"].lower().startswith("dflash-")]
+    models = [r for r in rows if not is_projector(r["name"]) and r["name"] not in sidecars
+              and r["name"] not in drafts]
     if not models:
-        die(f"no GGUF files in {slug} (only projectors or MTP files)")
+        die(f"no GGUF files in {slug} (only projectors, MTP files or draft models)")
 
     print(f"GGUF files in {slug}:")
     for i, r in enumerate(models, 1):
@@ -228,6 +239,9 @@ def hf_pick(arg: str) -> str:
     if sidecars:
         print("  (separate MTP file in this repo, loaded beside a model for speculative"
               " decoding:" + "".join(f" {p}" for p in sidecars) + ")")
+    if drafts:
+        print("  (draft model in this repo, for speculative decoding, not offered as a model:"
+              + "".join(f" {p}" for p in drafts) + ")")
 
     pick = models[pick_number(len(models))]
     # The MTP file named for the picked quant travels with it: add-model pairs
@@ -243,7 +257,7 @@ def hf_pick(arg: str) -> str:
     # /<file>. That happened on the 2026-09-16 neoqwen download.
     print('  GGUF_DIR="${GGUF_DIR:-$HOME/models/gguf}"')
     for e in wanted:
-        print(f'  curl -L --fail -C - -o "$GGUF_DIR/{e["path"]}" \\')
+        print(f'  curl -L --fail -C - -o "$GGUF_DIR/{Path(e["path"]).name}" \\')
         print(f'    "{HF_HOST}/{slug}/resolve/main/{e["path"]}"')
     print()
     # HuggingFace stores an LFS object's sha256 as its oid, so the expected value
@@ -253,9 +267,9 @@ def hf_pick(arg: str) -> str:
     for e in wanted:
         oid = (e.get("lfs") or {}).get("oid", "")
         if oid:
-            print(f'  echo "{oid}  $GGUF_DIR/{e["path"]}" | sha256sum -c -')
+            print(f'  echo "{oid}  $GGUF_DIR/{Path(e["path"]).name}" | sha256sum -c -')
         else:
-            print(f"  (no checksum published for {e['path']}, so it cannot be verified)")
+            print(f"  (no checksum published for {Path(e['path']).name}, so it cannot be verified)")
     print()
     print("--fail matters: without it a 404 or a gated redirect is saved as a valid")
     print("looking .gguf full of HTML, and you find out at load time.")
@@ -264,7 +278,7 @@ def hf_pick(arg: str) -> str:
         print(f"No MTP file is named for this quant ({MTP_PREFIX}{pick['name']}). To use another one,")
         print("download it too and pass it when you re-run:  ./add-model FILE.gguf --mtp MTPFILE.gguf")
 
-    return pick["shards"][0]["path"] if len(pick["shards"]) > 1 else pick["name"]
+    return Path(pick["shards"][0]["path"]).name if len(pick["shards"]) > 1 else pick["name"]
 
 
 # --- probing the fit --------------------------------------------------------

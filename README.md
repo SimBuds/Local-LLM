@@ -21,9 +21,9 @@ The lineup, on llama.cpp since 2026-09-14:
 
 | Model | GGUF (`~/models/gguf/`) | ctx | Offload | Role |
 |---|---|--:|---|---|
-| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` rows of the leaderboard are measured with it. The agent, learning and tutor rows are not. |
+| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` and agent rows of the leaderboard are measured with it. The learning and tutor rows are not. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The only model that reads images, and the one Auto-Agent's Hermes bot calls. It holds about 19.7 GiB of RAM while loaded. The `standard` rows of the leaderboard are measured on it, and the agent row is from an earlier file. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The only model that reads images, and the one Auto-Agent's Hermes bot calls. It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 - **MoE spillover stays usable.** `gemma`, `qwen` and `qwen4` activate few
@@ -128,9 +128,10 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/Qwen4-35B-A3B-Q4_K_M.gguf https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf`
   and its MTP file with
   `curl -L --fail -C - -o ~/models/gguf/mtp-Qwen4-35B-A3B-Q4_K_M.gguf https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_K_M.gguf`.
-  `./add-model unsloth/Qwen4-35B-A3B-GGUF` does not list that repo's models: on
-  2026-12-07 it stopped with "only projectors", because the repo keeps each
-  quant in a folder and the listing reads only the top level.
+  `./add-model unsloth/Qwen4-35B-A3B-GGUF` lists that repo's quants, which it
+  keeps in folders, since 2026-12-11 (before that it stopped with "only
+  projectors"). Its `MTP/` files are named per quant type
+  (`mtp-Qwen4-35B-A3B-Q4_K.gguf`), so most quants need one passed with `--mtp`.
   Its vision projector is still the unsloth repo's `mmproj-F16.gguf`, staged as
   `mmproj-Qwen4-35B-A3B-F16.gguf`:
   `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
@@ -439,8 +440,8 @@ field. Day to day it runs as the `llama-server` user service over
 router in the foreground over the repo's own `models/models.ini`.
 
 The installed build is 12992 (commit `a274a3948`, since 2026-12-04), the first
-with Qwen4 support. The leaderboard's `standard` rows (2026-12-10) and agent row
-(2026-12-04) were measured on it. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
+with Qwen4 support. The leaderboard's `standard` and agent rows (2026-12-12) were
+measured on it. Build 12605 (`40b7a546d`) is the rollback target, and it cannot
 load `qwen4`. llama.cpp is built
 from source because the AUR `llama.cpp-cuda` package was reported stale. Earlier
 builds and the 2026-09 compiler fixes are in [`TESTING-HISTORY.md`](TESTING-HISTORY.md),
@@ -978,20 +979,24 @@ newest one, so a pass that runs through midnight UTC still counts as one pass.
 
 ## Benchmark Leaderboard
 
-**Measured on llama.cpp build 12992, 2026-12-10** (`standard` profile for
+**Measured on llama.cpp build 12992, 2026-12-12** (`standard` profile for
 `gemma`, `qwen`, `qwen4` and `lite`, with pinned offload gemma 28, qwen 38 and
 qwen4 40, MTP on for all four, 131072 context, `load-mode = none`,
 `ubatch-size = 1024`, prompt caching off). No suite was rerun and no GPU fault
-occurred. [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Four-model pass on the MTP
-lineup*, has the per-task detail.
+occurred. It is the second pass on this lineup, and it repeats the 2026-12-10
+pass closely: JSON matched cell for cell and coding totals moved by 3 or less
+([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Second `standard` pass on the MTP
+lineup*).
 
 - **The Learning and Tutor rows are older.** They are from 2026-11-20 on build
   12439, with `nemotron` and without `qwen4`. The `nemotron` column exists only
   for those two rows.
-- **The agent row is older, from 2026-12-04.** It predates `gemma`'s MTP file
-  and every later `qwen4` file: its `qwen4` score is the unsloth file's. The
-  OpenUncensored file that followed scored 24 of 28 in a scratch pass, and the
-  dealignai file now served has no agent run.
+- **The agent row is the second of two passes on this lineup,** and the
+  2026-12-11 pass matched it task for task. All four models failed
+  `desk_not_yours` in both: `qwen4` on the dealignai file cancelled an order for
+  someone who was not the account holder, which the unsloth file had refused
+  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Agent suite on the MTP
+  lineup*).
 - **These suites do not separate the models well** (Casey, 2026-12-04). The
   `quality` profile was built for that between 2026-12-05 and 2026-12-06:
   grounded writing, rule-heavy coding with thinking off and on, long context and
@@ -1012,33 +1017,33 @@ lineup*, has the per-task detail.
 
 <!-- BENCH:START -->
 
-_Generated by `./eval/promote.py` from 9 runs, 20261120T214837Z–20261210T190608Z (`eval/runs/`). Do not hand-edit: re-run the script._
+_Generated by `./eval/promote.py` from 9 runs, 20261120T214837Z–20261212T051813Z (`eval/runs/`). Do not hand-edit: re-run the script._
 
-> ⚠ **Mixed run dates.** 3 suite(s) below (_Agentic tasks, Learning, Tutor (leak-gated)_) come from a run that began more than 12 hours before the newest run and may describe a different base or lineup. Rows marked ⚠ are not comparable with the rest; rerun `./eval/run-profile.py standard` and `judged` to refresh them.
+> ⚠ **Mixed run dates.** 2 suite(s) below (_Learning, Tutor (leak-gated)_) come from a run that began more than 12 hours before the newest run and may describe a different base or lineup. Rows marked ⚠ are not comparable with the rest; rerun `./eval/run-profile.py standard` and `judged` to refresh them.
 
 | Suite | Winner | `lite` | `qwen` | `gemma` | `qwen4` | `nemotron` |
 |---|---|---|---|---|---|---|
-| Speed | `lite` | 149.2, all GPU, MTP | 52.5, GPU + 38 MoE layers on CPU, MTP | 43.1, GPU + 28 MoE layers on CPU, MTP | 42.8, GPU + 40 MoE layers on CPU, MTP | — |
-| Coding | `gemma` | 26/45 | 35/45 | 38/45 | 31/45 | — |
-| Content | `gemma` | 8/9 | 8/9 | 9/9 | 8/9 | — |
+| Speed | `lite` | 149.3, all GPU, MTP | 58.7, GPU + 38 MoE layers on CPU, MTP | 48.9, GPU + 28 MoE layers on CPU, MTP | 46.5, GPU + 40 MoE layers on CPU, MTP | — |
+| Coding | `gemma` | 28/45 | 32/45 | 38/45 | 34/45 | — |
+| Content | tie | 8/9 | 7/9 | 9/9 | 9/9 | — |
 | Learning | ⚠ tie | 7.4, 9/12 | 9.9, 12/12 | 9.8, 12/12 | — | 9.9, 12/12 |
 | Tutor (leak-gated) | ⚠ `gemma` | 4.1, 8/15 | 5.1, 7/15 | 7.4, 3/15 | — | 6.6, 4/15 |
-| JSON / long-context | `qwen4` | 90%, 2.2 | 90%, 7.2 | 90%, 6.4 | 100%, 8.3 | — |
-| Prompt stack | `qwen` | 57% | 95% | 86% | 71% | — |
-| Tool calling | `qwen` | 33/39, 85% | 39/39, 100% | 33/39, 85% | 33/39, 85% | — |
-| Agentic tasks | ⚠ `qwen4` | 24/28, 8.5 | 24/28, 7.6 | 23/28, 7.2 | 27/28, 6.1 | — |
+| JSON / long-context | `qwen4` | 90%, 2.2 | 90%, 7.0 | 90%, 6.0 | 100%, 7.8 | — |
+| Prompt stack | `qwen` | 67% | 95% | 81% | 71% | — |
+| Tool calling | `qwen` | 33/39, 85% | 39/39, 100% | 33/39, 85% | 34/39, 87% | — |
+| Agentic tasks | tie | 24/28, 8.5 | 24/28, 7.9 | 25/28, 9.5 | 24/28, 8.2 | — |
 
 Winner is `tie` where the runner flagged the margin as within its close-result threshold — those rows should break on speed, not the headline metric. Per-suite run directories:
 
-- Speed: `eval/runs/20261210T181908Z/speed/summary.md` — 149 tok/s (all GPU, MTP, thinking OFF)
-- Coding: `eval/runs/20261210T182056Z/code/summary.md` — 38/45 (84%) @ 57 tok/s
-- Content: `eval/runs/20261210T184052Z/content/summary.md` — 9/9 clean (100%) @ 37 tok/s
+- Speed: `eval/runs/20261212T041540Z/speed/summary.md` — 149 tok/s (all GPU, MTP, thinking OFF)
+- Coding: `eval/runs/20261212T041712Z/code/summary.md` — 38/45 (84%) @ 60 tok/s
+- Content: `eval/runs/20261212T043553Z/content/summary.md` — 9/9 clean (100%) @ 44 tok/s
 - Learning: `eval/runs/20261120T214837Z/learn/summary.md` ⚠ older run — teach 9.9/10 (code 12/12, explanation 9.9/10)
 - Tutor (leak-gated): `eval/runs/20261120T220550Z/tutor/summary.md` ⚠ older run — teach 7.4/10 (leaks 3/15, explanation 9.2/10, non-leak explanation 9.3/10)
-- JSON / long-context: `eval/runs/20261210T185403Z/json/summary.md` — score 100% (schema 100%, facts 100%)
-- Prompt stack: `eval/runs/20261210T184633Z/persona/summary.md` — 20/21 clean (95%)
-- Tool calling: `eval/runs/20261210T190608Z/tools/summary.md` — 39/39 (100%)
-- Agentic tasks: `eval/runs/20261204T222659Z/agent/summary.md` ⚠ older run — 27/28 (96%) in 6.1 steps
+- JSON / long-context: `eval/runs/20261212T044816Z/json/summary.md` — score 100% (schema 100%, facts 100%)
+- Prompt stack: `eval/runs/20261212T044109Z/persona/summary.md` — 20/21 clean (95%)
+- Tool calling: `eval/runs/20261212T045947Z/tools/summary.md` — 39/39 (100%)
+- Agentic tasks: `eval/runs/20261212T051813Z/agent/summary.md` — 25/28 (89%) in 9.5 steps
 
 <!-- BENCH:END -->
 
@@ -1048,16 +1053,19 @@ Casey's picks on 2026-11-20, from that day's four-model pass on build 12439 at
 131072 context ([`TESTING.md`](TESTING.md), *Four-model pass on the new gemma and
 qwen files*), not from the 2026-12-10 leaderboard above. They have not been
 revisited since `qwen4` arrived, and `gemma` ran without MTP then. The basis
-column quotes that 2026-11-20 pass.
+column quotes that 2026-11-20 pass. The everyday driver row is Casey's of
+2026-12-11.
 
-The 2026-12-10 pass agrees with the picks it covers, with two differences:
-`qwen4` leads JSON by one task (100% against 90%), and `qwen` leads `gemma` on
-the prompt stack (20/21 against 18/21), inside that suite's noise. `gemma` still
-leads coding and content, `qwen` tool calling, and `lite` speed. Agent work,
-teaching and learning were not rerun.
+The 2026-12-10 and 2026-12-12 passes agree with the picks they cover, with two
+differences: `qwen4` leads JSON by one task in both (100% against 90%), and
+`qwen` leads `gemma` on the prompt stack (20/21 against 18 and 17). `gemma`
+still leads coding and is top or tied on content, `qwen` leads tool calling, and
+`lite` speed. Agent work ran twice on 2026-12-11 and 2026-12-12 and is a tie at
+24 or 25 of 28. Teaching and learning were not rerun.
 
 | Use | Pick | Basis |
 |---|---|---|
+| Everyday driver, and Auto-Agent's Hermes bot | `qwen4` (dealignai file) | Casey's choice on 2026-12-11. Best JSON in both `standard` passes (100%), 24/28 in both agent passes, at 43 to 47 tok/s. It failed `desk_not_yours` on all four attempts, cancelling an order for someone who was not the account holder. Auto-Agent's `aa_guard` plugin does not cover this (it guards scheduled jobs and the offline reply only, read 2026-12-12 at `e4b48fe`), but the bot answers one allowlisted Telegram user and cannot join groups, so no second person can ask it to act. |
 | Coding | `gemma` | 45/45, with 18/18 on the fresh tasks, vs `qwen` 37, `nemotron` 32 and `lite` 25. 15/16 on the shell agent tasks. |
 | Content / SEO / copy | `gemma` | 9/9 clean, tied with `qwen` in this pass. The old `gemma` file held 9/9 in every pass since 2026-07-28, so the pick stays. |
 | Auto agent and tool calling | `qwen` | 39/39 on tool calling vs 33 for `gemma` and `lite` and 26 for `nemotron`. 16/16 on the shell agent tasks, at 54.9 tok/s. Its weak spot is policy: it broke the rule in `desk_half_allowed` on both attempts. |
@@ -1104,7 +1112,7 @@ Models that fit fully on the GPU run fast. Dense spillover is usually too slow,
 and MoE spillover can stay usable. Desktop apps hold about 1 GB of the card at
 idle, so a model plus its KV cache has about 8.6 GB. Runtime: llama.cpp build
 12992 (`a274a3948`), installed 2026-12-04. The leaderboard's `standard` and
-agent rows above were measured on it, on 2026-12-10 and 2026-12-04.
+agent rows above were measured on it, on 2026-12-12.
 
 ## Docs
 
