@@ -208,7 +208,7 @@ class JudgedSuiteTests(unittest.TestCase):
 
     def test_vision_is_the_image_suite_alone_at_three_attempts(self):
         # Its own profile: every step gets the same --models, and run-vision.py
-        # refuses a model without a projector, which is most of the lineup.
+        # refuses a model served without a projector.
         self.assertEqual(profile.PROFILES["vision"], [["run-vision.py", "--attempts", "3"]])
         rc, out = run_main(["vision", "--models", "qwen4", "--dry-run"])
         self.assertEqual(rc, 0)

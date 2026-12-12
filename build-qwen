@@ -35,9 +35,20 @@ BASE_MODEL="qwen3.6-35b-a3b-mtp-q4_K_M.gguf"
 # same split. 37 then failed the spike test 2 of 5 with CUDA out of memory, so
 # Casey pinned 38: 5 of 5 with 1110 MiB free at peak, 49.9 to 58.8 tok/s.
 # ./add-model --refit qwen reports 37 against this 38, and that is expected.
+#
+# Vision projector since 2026-12-12, kept on the CPU as build-qwen4's is:
+# mmproj-F16.gguf from the same unsloth repo, staged as
+# mmproj-Qwen3.6-35B-A3B-F16.gguf. Measured on a scratch router at split 38
+# with MTP on: VRAM unchanged at load and 100 MiB more after images, about
+# 0.9 GB more RAM at load and 1.6 GB after a 1280x960 image. Text speed and
+# MTP acceptance unchanged (44 to 47 tok/s against 42 to 46 without, same
+# requests). A 256x256 image took 3.7 s and a 1280x960 one 12.9 s. Spike test
+# with the projector loaded: 5 of 5, 1236 to 1299 MiB free at peak.
 LOAD=(
   'n-cpu-moe = 38'
   'spec-type = draft-mtp'
+  "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen3.6-35B-A3B-F16.gguf"
+  'no-mmproj-offload = true'
 )
 
 # Shared assembly — see build-common.sh.

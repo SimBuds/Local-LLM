@@ -1132,6 +1132,13 @@ repos, and one ended in a colon with no template after it.)
     On the GPU the projector took about 1.3 GB of VRAM, which 40 does not
     have. Moving it to the GPU needs Casey's approval, a refit and a new spike
     test.
+  - `gemma`, `qwen` and `lite` load their projectors on the CPU the same way
+    since 2026-12-12, by Casey's decision. Reading images added 44 to 100 MiB
+    of VRAM. With the projector loaded, the spike test passed 5 of 5 at 28
+    (1076 to 1106 MiB free at peak, plus one cycle at 632 MiB that a rerun did
+    not repeat) and at 38 (1236 to 1299 MiB). Moving one to the GPU needs
+    Casey's approval, a refit and a new spike test, and `lite` has no room for
+    it.
   - Accepted exception: `lite` runs all 34 layers on the GPU, short of the
     margin, with only about 0.4 GB free at 131072 context. Casey chose its
     speed on 2026-10-09 and again on 2026-10-30 (about 130 tok/s against about

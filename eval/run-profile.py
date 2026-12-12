@@ -31,7 +31,7 @@ Usage:
   ./eval/run-profile.py standard --models gemma qwen qwen4 lite
   ./eval/run-profile.py judged --models gemma qwen qwen4 lite
   ./eval/run-profile.py deep --models gemma qwen qwen4 lite
-  ./eval/run-profile.py vision --models qwen4
+  ./eval/run-profile.py vision --models gemma qwen qwen4 lite
   ./eval/run-profile.py standard --models gemma qwen qwen4 lite --dry-run  # show commands
 
 Each underlying runner still writes its own eval/runs/<UTC>/<suite>/ directory;
@@ -102,7 +102,7 @@ PROFILES: dict[str, list[list[str]]] = {
          "--max-steps", "60", "--wall-clock", "1800", "--num-predict", "8192"],
     ],
     # Alone on purpose: run-vision.py refuses a model without a projector, so
-    # this step inside another profile would fail for most of the lineup.
+    # this step inside another profile would fail for any model served without one.
     "vision": [
         ["run-vision.py", "--attempts", "3"],
     ],

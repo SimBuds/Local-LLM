@@ -21,10 +21,17 @@ The lineup, on llama.cpp since 2026-09-14:
 
 | Model | GGUF (`~/models/gguf/`) | ctx | Offload | Role |
 |---|---|--:|---|---|
-| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` and agent rows of the leaderboard are measured with it. The learning and tutor rows are not. |
-| `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The only model that reads images, and the one Auto-Agent's Hermes bot calls. It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
-| `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
+| `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file, vision projector on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` and agent rows of the leaderboard are measured with it. The learning and tutor rows are not. |
+| `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP, vision projector on CPU | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The one Auto-Agent's Hermes bot calls, and the first to read images (2026-12-07). It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
+| `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP, vision projector on CPU | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
+
+Every model reads images, through a vision projector from the same repo as
+its GGUF, kept on the CPU so the pinned splits keep their VRAM margin (`qwen4`
+since 2026-12-07, the others since 2026-12-12). A 1280x960 image takes about
+9 to 14 s to read, and a projector holds about 1 to 2 GB of RAM while its
+model is loaded ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image input on
+gemma, qwen and lite*).
 
 - **MoE spillover stays usable.** `gemma`, `qwen` and `qwen4` activate few
   parameters per token, so the expert layers kept in system RAM cost little.
@@ -115,15 +122,22 @@ e8dd94817e95d6c0939102049d068418269978377b13616c4726235e232841fe  qwen3.5-9b-mtp
 a7254fdeb94baa5f4f89c28f4c818b27c8042d0fde027da1795ff01ed7f2b42a  Qwen4-35B-A3B-Q4_K_M.gguf
 2b055cfbfa3d63413af6fb95133f79246009d2b9f894b52adb9dba4be8f9a6df  mtp-Qwen4-35B-A3B-Q4_K_M.gguf
 3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6  mmproj-Qwen4-35B-A3B-F16.gguf
+41cdabd1e8066e983ee6c288eb0117777376223ee0279cadcd67b2295e4d975f  mmproj-google_gemma-4-26B-A4B-it-f16.gguf
+71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160  mmproj-Qwen3.6-35B-A3B-F16.gguf
+5a40d1f771686432172a4981018a0d30d03a5aaf5793a5badd5416573362a232  mmproj-Qwen3.5-9B-F16.gguf
 EOF
 ```
 
 - `./add-model Org/Repo-GGUF` prints a download command for any HuggingFace repo
   (see *Adding A Model*).
 - `lite` downloads again with
-  `curl -L --fail -C - -o ~/models/gguf/qwen3.5-9b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf`.
+  `curl -L --fail -C - -o ~/models/gguf/qwen3.5-9b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf`
+  and its projector with
+  `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen3.5-9B-F16.gguf https://huggingface.co/unsloth/Qwen3.5-9B-MTP-GGUF/resolve/main/mmproj-F16.gguf`.
 - `qwen` downloads again with
-  `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`.
+  `curl -L --fail -C - -o ~/models/gguf/qwen3.6-35b-a3b-mtp-q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`
+  and its projector with
+  `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen3.6-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/main/mmproj-F16.gguf`.
 - `qwen4` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/Qwen4-35B-A3B-Q4_K_M.gguf https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf`
   and its MTP file with
@@ -135,16 +149,19 @@ EOF
   Its vision projector is still the unsloth repo's `mmproj-F16.gguf`, staged as
   `mmproj-Qwen4-35B-A3B-F16.gguf`:
   `curl -L --fail -C - -o ~/models/gguf/mmproj-Qwen4-35B-A3B-F16.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf`.
-  `build-qwen4` names it, so the build fails to load without it.
 - `gemma` downloads again with
   `curl -L --fail -C - -o ~/models/gguf/google_gemma-4-26B-A4B-it-Q4_K_M.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf`
   and its MTP file with
-  `curl -L --fail -C - -o ~/models/gguf/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`.
+  `curl -L --fail -C - -o ~/models/gguf/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`
+  and its projector with
+  `curl -L --fail -C - -o ~/models/gguf/mmproj-google_gemma-4-26B-A4B-it-f16.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mmproj-google_gemma-4-26B-A4B-it-f16.gguf`.
+- Each builder names its projector, so a model whose projector file is
+  missing fails to load. The checksum list above includes all four.
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
   2026-11-20 is theirs. The files above are different weights files, so each
   starts a new baseline for its model.
 - `~/models/gguf` also holds files no builder uses (read 2026-12-10): `qwen4`'s
-  earlier OpenUncensored and unsloth files, and a vision projector for `gemma`.
+  earlier OpenUncensored and unsloth files.
   Four other GGUFs copied from Ollama were
   deleted on 2026-11-09. Their 2026-10-09 load checks are in
   [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Other GGUFs on disk*.
@@ -678,8 +695,9 @@ llm status
   otherwise, so the reply comes from the bare model.
 - `--image FILE` sends a PNG or JPEG with the prompt, and can be repeated. The
   model must be served with a vision projector. A text-only model answers HTTP
-  500. `qwen4` has one since 2026-12-07 (on the CPU, about 10 s for a 1280x960
-  image), and the other models are text-only. A session does not take images.
+  500. Every model has one, on the CPU (`qwen4` since 2026-12-07, the others
+  since 2026-12-12), and a 1280x960 image takes about 9 to 14 s. A session does
+  not take images.
 - A piped stdin becomes the prompt. With no prompt on a terminal it starts a
   session: Ctrl-C stops the current answer and keeps what arrived, and Ctrl-C or
   Ctrl-D at the `>>>` prompt ends it.
@@ -694,8 +712,9 @@ repos:
 
 - Endpoint `POST http://localhost:8080/v1/chat/completions` (OpenAI format). Any
   non-empty API key is accepted.
-- `model` is one of `gemma`, `qwen`, `qwen4`, `lite`. Only `qwen4` reads
-  images, sent as OpenAI `image_url` parts.
+- `model` is one of `gemma`, `qwen`, `qwen4`, `lite`. All four read images,
+  sent as OpenAI `image_url` parts (`qwen4` since 2026-12-07, the others since
+  2026-12-12).
 - The app sends its own system message. A request without one gets the bare base
   model.
 - Context is fixed at 131072 tokens by the preset (65536 until 2026-10-30), with
@@ -736,7 +755,7 @@ ready to paste under `models:`:
 # Runs in: repo root, after make build. Prints YAML only, writes nothing.
 python3 - <<'EOF'
 import json
-for name, label in [("qwen", "agent/tools"), ("gemma", "coding/content/tutor"), ("qwen4", "images"), ("lite", "fast")]:
+for name, label in [("qwen", "agent/tools"), ("gemma", "coding/content/tutor"), ("qwen4", "everyday"), ("lite", "fast")]:
     prompt = open(f"models/{name}/prompt.txt", encoding="utf-8").read()
     print(f"  - name: {name} ({label})\n"
           f"    provider: openai\n"
@@ -871,7 +890,7 @@ hours.
 ./eval/run-profile.py standard --models gemma qwen qwen4 lite
 ./eval/run-profile.py judged --models gemma qwen qwen4 lite
 ./eval/run-profile.py quality --models gemma qwen qwen4 lite
-./eval/run-profile.py vision --models qwen4
+./eval/run-profile.py vision --models gemma qwen qwen4 lite
 ```
 
 `./eval/background-usage.py` prints what the workstation uses besides
@@ -922,11 +941,13 @@ Single runners, for targeted sweeps:
 - **`run-vision.py`** sends generated images (bar charts, tables, lines of
   digits, coloured squares to count, two charts to compare, all drawn from a
   seed) and scores every value the model reads off them, exactly. It runs only
-  for a model served with a vision projector, which is `qwen4` today, through
-  its own profile: `./eval/run-profile.py vision --models qwen4`. The file now
-  served scored 9 of 11 tasks: it missed one square-counting image and one
-  chart comparison ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *qwen4 moved to
-  the dealignai file*).
+  for a model served with a vision projector, which every model is since
+  2026-12-12, through its own profile:
+  `./eval/run-profile.py vision --models gemma qwen qwen4 lite`. Only `qwen4`
+  has a scored pass so far. Its file now served scored 9 of 11 tasks: it missed
+  one square-counting image and one chart comparison
+  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *qwen4 moved to the dealignai
+  file*).
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried

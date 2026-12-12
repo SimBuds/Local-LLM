@@ -45,10 +45,24 @@ BASE_MODEL="google_gemma-4-26B-A4B-it-Q4_K_M.gguf"
 # and dropped. It was slightly faster, but scored 15 of 21 on the prompt stack
 # against 20 of 21. TESTING-HISTORY.md, *gemma with MTP, and the QAT file it
 # beat*.
+#
+# Vision projector since 2026-12-12, kept on the CPU as build-qwen4's is:
+# mmproj-google_gemma-4-26B-A4B-it-f16.gguf from the same bartowski repo.
+# Measured on a scratch router at split 28 with MTP on: VRAM unchanged at load
+# and 54 MiB more after images, about 1.1 GB more RAM at load and 1.9 GB after
+# a 1280x960 image. Text speed and MTP acceptance unchanged (33 to 34 tok/s
+# against 33 to 38 without, same requests). A 256x256 image took 3.9 s and a
+# 1280x960 one 13.6 s. Spike test with the projector loaded: 5 of 5, 1076 to
+# 1105 MiB free at peak, plus one cycle at 632 MiB that a rerun (1091 to 1106
+# in all five) did not repeat. On the GPU it costs 1.3 to 1.7 GB of VRAM,
+# which split 28 does not have (TESTING-HISTORY.md, *Image input on gemma,
+# qwen and lite*).
 LOAD=(
   'n-cpu-moe = 28'
   'spec-type = draft-mtp'
   "spec-draft-model = ${GGUF_DIR:-$HOME/models/gguf}/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf"
+  "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-google_gemma-4-26B-A4B-it-f16.gguf"
+  'no-mmproj-offload = true'
 )
 
 # Shared assembly — see build-common.sh.

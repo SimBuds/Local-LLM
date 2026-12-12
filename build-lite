@@ -24,9 +24,19 @@ BASE_MODEL="qwen3.5-9b-mtp-q4_K_M.gguf"
 # free with ~1.4 GB held by the desktop, and the 2 GB margin would keep just
 # 22 of 34 layers on the GPU at ~42 tok/s instead of ~130. Casey chose all-GPU
 # at 131072 anyway. A desktop VRAM spike can now crash lite with out of memory.
+#
+# Vision projector since 2026-12-12, on the CPU, since the card has no room
+# for it beside the 34 layers: mmproj-F16.gguf from the same unsloth repo,
+# staged as mmproj-Qwen3.5-9B-F16.gguf. Measured on a scratch router: 44 MiB
+# more VRAM after images (857 MiB of the card free at about 1 GB of other
+# use), about 0.9 GB more RAM at load and 1.6 GB after a 1280x960 image. Text
+# speed and MTP acceptance unchanged (127 to 135 tok/s against 125 to 129
+# without, same requests). A 256x256 image took 1.1 s and a 1280x960 one 9.4 s.
 LOAD=(
   'spec-type = draft-mtp'
   'ubatch-size = 512'
+  "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen3.5-9B-F16.gguf"
+  'no-mmproj-offload = true'
 )
 
 # Shared assembly — see build-common.sh.

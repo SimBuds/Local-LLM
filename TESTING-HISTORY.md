@@ -181,6 +181,83 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### Image input on gemma, qwen and lite (2026-12-12)
+
+`gemma`, `qwen` and `lite` each got the vision projector from the repo their
+GGUF came from, kept on the CPU with `no-mmproj-offload = true` as `qwen4`'s
+is, by Casey's decision. Measured on a second router on port 8081, build 12992,
+at the pinned splits with MTP on, once with the preset as committed (no
+projector) and once with the projector lines. The bot's VM was off, the live
+service held no model, and about 1.05 GB of the card was held by other
+processes. Each model got three 150-token text replies with the prompt stack,
+then a 256x256 and a 1280x960 image of four coloured bands.
+
+| | `gemma` | `qwen` | `lite` |
+|---|---:|---:|---:|
+| Projector, size | bartowski f16, 1.19 GB | unsloth F16, 0.90 GB | unsloth F16, 0.92 GB |
+| Images without the projector | HTTP 500 | HTTP 500 | HTTP 500 |
+| 256x256 image, with it | right, 3.9 s | right, 3.7 s | right, 1.1 s |
+| 1280x960 image, with it | right, 13.6 s | right, 12.9 s | right, 9.4 s |
+| Text speed without, tok/s | 37.9, 33.2, 34.9 | 42.8, 46.4, 42.4 | 128.8, 125.0, 129.2 |
+| Text speed with, tok/s | 33.9, 33.3, 34.4 | 44.1, 46.5, 45.9 | 126.6, 132.5, 135.4 |
+| MTP acceptance without and with | 50 to 63 %, 49 to 58 % | 51 to 59 %, 55 to 59 % | 49 to 53 %, 49 to 55 % |
+| Model VRAM after load, MiB | 6066, unchanged | 5828, unchanged | 7926, unchanged |
+| Model VRAM after images, MiB | 6120 | 5928 | 7970 |
+| Card free after images, MiB | 2672 | 2859 | 857 |
+| RAM resident without, after load, MiB | 15,679 | 19,347 | 1,480 |
+| RAM resident with, after load, MiB | 16,826 | 20,253 | 2,398 |
+| RAM resident with, after the large image, MiB | 17,629 | 20,995 | 3,066 |
+| Load, s, without and with | 12.5, 13.9 | 15.1, 15.3 | 2.4, 2.9 |
+
+- **All six images were read right.** Without a projector each model answered
+  HTTP 500, `image input is not supported`.
+- **Text speed and MTP drafting did not change.** Every reading with the
+  projector falls inside or above the spread of the same requests without it.
+- **VRAM rose 44 to 100 MiB after images and not at all at load.**
+- **RAM rose about 0.9 GB at load (1.1 GB for `gemma`) and 1.6 to 1.9 GB after
+  the large image.** The lowest `MemAvailable` across the `qwen` and `lite` run
+  was 4576 MiB, against 4758 MiB for the same requests without projectors.
+  `qwen` held 20,995 MiB after images, against 22,326 MiB for `qwen4` with its
+  projector on 2026-12-07.
+- **A 1280x960 image costs more prompt tokens on the Qwen projectors:** about
+  1140 more than the 256x256 image on `qwen` and `lite`, about 460 more on
+  `gemma`.
+
+**Spike test with the projector loaded,** `./eval/spike-test.py`, text requests
+only, about 3.0 GB of other GPU use. Minimum free VRAM and generation speed per
+cycle:
+
+| Cycle | `gemma` | `gemma`, rerun | `qwen` |
+|---:|---:|---:|---:|
+| 1 | 1105 MiB, 40.7 tok/s | 1091 MiB, 35.3 tok/s | 1236 MiB, 45.1 tok/s |
+| 2 | 1100 MiB, 35.8 tok/s | 1095 MiB, 34.8 tok/s | 1282 MiB, 43.8 tok/s |
+| 3 | 632 MiB, 28.2 tok/s | 1105 MiB, 36.5 tok/s | 1295 MiB, 47.5 tok/s |
+| 4 | 1076 MiB, 32.5 tok/s | 1106 MiB, 33.8 tok/s | 1284 MiB, 49.4 tok/s |
+| 5 | 1079 MiB, 31.8 tok/s | 1105 MiB, 36.6 tok/s | 1299 MiB, 48.5 tok/s |
+
+All three runs PASS, 5 of 5, no out-of-memory line. `gemma`'s third cycle
+peaked about 470 MiB higher than the other nine, and the rerun did not repeat
+it. Without a projector, `gemma` kept 1093 MiB free at its worst peak over
+two runs on 2026-12-10, and `qwen` 1110 MiB on 2026-11-20.
+
+**Image suite at one attempt, to scratch** (not a scored pass):
+
+| Model | Images right | Values right | Missed |
+|---|---:|---:|---|
+| `qwen` | 9/11 | 87/90 | both square counts |
+| `lite` | 8/11 | 85/90 | both square counts, `diff_8_s62` |
+| `gemma` | 8/11 | 82/90 | both square counts, `diff_8_s62` |
+
+`qwen4`'s scored pass on the dealignai file was 9 of 11 at three attempts.
+
+**The first run with projectors was stopped by the RAM watchdog.** During
+`qwen`'s 1280x960 image, `MemAvailable` fell to 1721 MiB, under the watchdog's
+1800 MiB floor, while a CUDA build of another project ran beside it (47
+compiler processes holding about 4.9 GB). The same requests on the quiet box
+bottomed at 4576 MiB. `gemma`'s rows above come from that first run, which
+finished before the build began. A large compile beside a loaded 35B model
+leaves this box with little RAM to spare.
+
 ### Second `standard` pass on the MTP lineup (2026-12-12)
 
 The `standard` profile again for `gemma`, `qwen`, `qwen4` and `lite`, on the
