@@ -181,6 +181,63 @@ scratch folder, 3 attempts, thinking off, 4.4 minutes:
 This measures clean synthetic images. A photo of a receipt or a screenshot with
 small grey text is harder, and nothing here says how `qwen4` does on those.
 
+### Image suite, first four-model pass (2026-12-12)
+
+`./eval/run-profile.py vision --models gemma qwen qwen4 lite` on the live
+service, build 12992, every projector on the CPU, the bot's VM off. 3 attempts,
+thinking off, 14.7 minutes. Run folder `eval/runs/20261212T124256Z/vision/`.
+
+| Model | Images right | Values right | Avg s | Tok/s | Missed, 0 of 3 each |
+|---|---:|---:|---:|---:|---|
+| `qwen4` | 30/33 | 264/270 | 8.5 | 50 | `count_s52` |
+| `qwen` | 27/33 | 261/270 | 7.6 | 61 | `count_s51`, `count_s52` |
+| `lite` | 24/33 | 255/270 | 3.2 | 186 | `count_s51`, `count_s52`, `diff_8_s62` |
+| `gemma` | 24/33 | 252/270 | 7.3 | 53 | `count_s51`, `count_s52`, `diff_8_s62` |
+
+- **Every model read every chart, table and line of digits,** and the
+  five-bar comparison. Those 8 tasks do not separate the models.
+- **Two tasks separate them.** Only `qwen4` counted the squares of `count_s51`
+  right, and no model counted `count_s52`. `lite` and `gemma` missed bars in
+  the eight-bar comparison `diff_8_s62` (6 and 7 of 8 right), which both
+  35B Qwens read right.
+- **One reading per task.** All three attempts were identical for all 44
+  model and task pairs, so the counts above are 11 readings per model. The
+  head to head of `qwen4` and `qwen` differs on one task, too few for any
+  test.
+- **`qwen4` differs from its pass of 2026-12-10 on the same file,** which
+  missed `diff_5_s61` as well (258 of 270 values). `gemma` read 84 of 90
+  values per attempt, against 82 in the one-attempt scratch run earlier the
+  same day. Neither difference is explained.
+- **`lite` answers in under half the time** of the other three, at 2.5 to
+  4.4 s per task after its first request (8.8 s).
+
+### gemfast tried and dropped (2026-12-12)
+
+huihui-ai's Gemma 4 12B with the refusals removed
+(`Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf`, 7.38 GB,
+sha256 `8cfe39c9…`, dense, 49 layers), with its separate MTP file in bf16
+(0.86 GB) and its projector (0.18 GB), was added through `./add-model` as
+`gemfast`. Casey dropped it the same day: at the 2 GB margin it generated about
+half as fast as `gemma`. Build 12992, the bot's VM off, the live service idle.
+
+| Setup | GPU layers | Result | Generation |
+|---|---:|---|---:|
+| `add-model` probe, MTP off | 38 (the fitter's) | loaded | 16.5 tok/s |
+| `add-model` probe, MTP on | 38 (the fitter's, same 6940 MiB fit line) | loaded | 32.3 tok/s |
+| Spike test, MTP on, projector on the CPU | 38 | 0 of 5, CUDA out of memory on the 708 MiB prompt buffer of the model | |
+| Same | 30 | 0 of 5, out of memory on the 610 MiB prompt buffer of the MTP draft | |
+| Same | 25 | 5 of 5, 508 to 512 MiB free at peak | 17.0 to 18.0 tok/s |
+
+- **The fitter does not count a separate MTP file.** Both probes reported the
+  same 6940 MiB. Here the bf16 draft costs about 1.5 GB of VRAM (0.86 GB of
+  weights and a 610 MiB prompt buffer at `ubatch-size = 1024`). The fitter's
+  38 failed, and so did 30. The first value that passed was 25.
+- **A dense model pays for every layer on the CPU.** At the passing value, 24 of
+  49 layers ran on the CPU. `gemma` (26B with 4B active) generated 34 to
+  41 tok/s on the same spike test.
+- **Not tested:** image input, and any scored suite.
+- Casey deleted the three files from `~/models/gguf` the same day.
+
 ### Image input on gemma, qwen and lite (2026-12-12)
 
 `gemma`, `qwen` and `lite` each got the vision projector from the repo their

@@ -943,11 +943,13 @@ Single runners, for targeted sweeps:
   seed) and scores every value the model reads off them, exactly. It runs only
   for a model served with a vision projector, which every model is since
   2026-12-12, through its own profile:
-  `./eval/run-profile.py vision --models gemma qwen qwen4 lite`. Only `qwen4`
-  has a scored pass so far. Its file now served scored 9 of 11 tasks: it missed
-  one square-counting image and one chart comparison
-  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *qwen4 moved to the dealignai
-  file*).
+  `./eval/run-profile.py vision --models gemma qwen qwen4 lite`. The first pass
+  of all four, on 2026-12-12, scored `qwen4` 10 of 11 tasks, `qwen` 9, and
+  `lite` and `gemma` 8 each. Every model read every chart, table and line of
+  digits. The misses were counting coloured squares and, for `lite` and
+  `gemma`, comparing two charts of eight bars
+  ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image suite, first four-model
+  pass*).
 - **`run-json.py`** is the structured-output test Jobhunt and SEO-LLM depend on.
   It constrains decode with a JSON schema, buries facts in a long document, and
   scores schema conformance and fact recall. Seven tasks each need one buried
