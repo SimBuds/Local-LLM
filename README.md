@@ -442,9 +442,11 @@ make hook    # install a pre-commit hook that does the same on staged prompt edi
 
 - `make deploy` writes outside the repo and needs a service restart, so both are
   yours to run (see *Serving other apps*).
-- `make check` and `make persona` write to `eval/runs/`, which feeds the
-  leaderboard. Send a code-check run to scratch with `OUT_ROOT`, which becomes
-  the runner's `--out-root`: `make check OUT_ROOT=/tmp/scratch`.
+- `make check`, `make persona` and the pre-commit hook send verification
+  results to `.scratch/persona/` by default. An empty or whitespace-only
+  `OUT_ROOT` also uses scratch. To choose another directory, run
+  `make check OUT_ROOT="path with spaces"`. For an intentional leaderboard
+  run, use `make persona OUT_ROOT=eval/runs`. Direct runner defaults are unchanged.
 - Editing one `build-*` script rebuilds only that model. Editing `prompts/` or
   `memory/` rebuilds every model. `MODELS` is never edited by hand.
 

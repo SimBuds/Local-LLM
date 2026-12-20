@@ -58,6 +58,39 @@ class MakeBuildPrunes(unittest.TestCase):
     def models(self) -> list[str]:
         return sorted(p.name for p in (self.root / "models").iterdir())
 
+    def test_verification_output_root(self):
+        self.builder("a")
+        self.builder("b")
+        runner = self.root / "eval" / "run-persona.py"
+        runner.parent.mkdir()
+        runner.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$@" > args.txt\n'
+            'exit "${RUNNER_EXIT:-0}"\n'
+        )
+        runner.chmod(0o755)
+        env = os.environ.copy()
+        env.pop("OUT_ROOT", None)
+        scratch = ".scratch/persona/"
+        for target in ("check", "persona"):
+            for value, expected in ((None, scratch), ("", scratch), ("   ", scratch),
+                                    ("custom results", "custom results")):
+                with self.subTest(target=target, value=value):
+                    cmd = ["make", target, "ATTEMPTS=2"]
+                    if value is not None:
+                        cmd.append(f"OUT_ROOT={value}")
+                    result = subprocess.run(cmd, cwd=self.root, env=env, timeout=60,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((self.root / "args.txt").read_text().splitlines(),
+                                     ["--models", "a", "b", "--attempts", "2",
+                                      "--out-root", expected])
+            with self.subTest(target=target, runner_error=True):
+                result = subprocess.run(["make", target], cwd=self.root, timeout=60,
+                                        env=dict(env, RUNNER_EXIT="7"), capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"Error 7", result.stderr)
+
     def test_no_orphan_removes_nothing(self):
         self.builder("a")
         self.builder("b")

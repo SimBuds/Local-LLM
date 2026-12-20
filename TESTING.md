@@ -317,7 +317,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
 | `eval/test_verify_build.py` | the pure parts of `scripts/verify-build`: the pinned-split load command, per-process VRAM, the footprint comparison, refusing while the service holds a model, and the KL report |
 | `eval/test_llama_update.py` | `scripts/llama-update` against a scratch upstream repo with stub `cmake` and `systemctl`: status, build beside the live build, swap and rollback |
-| `eval/test_makefile.py` | `make build` in a scratch tree with stub builders: a `models/<name>/` folder is pruned when its `build-<name>` is gone |
+| `eval/test_makefile.py` | `make build` in a scratch tree with stub builders: a `models/<name>/` folder is pruned when its `build-<name>` is gone. A temporary runner records arguments for `check` and `persona` to verify scratch defaults, blank overrides, paths with spaces, models, attempts and failure propagation |
 | `eval/test_pi_config.py` | the tracked Pi config in `pi/`: its model names have `build-*` files, its context size matches `server.ini`, and Pi's router manager is off |
 | `eval/test_apply_universal.py` | `apply-universal.py` in temporary repos: it replaces only the universal half of an `AGENTS.md` and finds the files it should |
 | `eval/test_check_agents.py` | `check-agents.py`: the size report, the rule list, the word budget, and that no mode changes the file |

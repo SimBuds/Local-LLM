@@ -195,6 +195,11 @@ model *through* the stack, so a prompt edit that silently breaks a rule passes
 all of them. The stack is what this repo builds, so it gets its own regression
 suite.
 
+The leaderboard selects the newest summary per suite in `eval/runs/`. A routine
+persona check could therefore replace a comparison result. The Make targets
+and pre-commit hook default to `.scratch/persona/` so verification stays
+separate. An explicit `OUT_ROOT` can still select the comparison directory.
+
 The tool suite exists because the editor-agent pick rested on prompt-ingest
 speed, which says nothing about whether a model calls the right function or uses
 what the function returned. Its scoring is deterministic, and its tool results
