@@ -73,10 +73,14 @@ FORCE:
 # A model is stale when the shared stack, the shared assembly, or its own
 # builder is newer than its stamp. A rebuild only rewrites text files; the GGUF
 # is never touched, so it is cheap.
-models/%/.built: build-% build-common.sh $(STACK)
-	@echo "=== rebuilding $* (prompt stack or builder changed) ==="
-	./build-$*
-	@mkdir -p $(dir $@) && touch $@
+# FORCE checks external weights even when none of the tracked inputs changed.
+models/%/.built: build-% build-common.sh $(STACK) FORCE
+	@if [ -f "$@" ] && [ -z "$(filter-out FORCE,$?)" ]; then \
+	  ./build-$* --check-files; \
+	else \
+	  echo "=== rebuilding $* (prompt stack or builder changed) ==="; \
+	  ./build-$* && mkdir -p $(dir $@) && touch $@; \
+	fi
 
 # The service serves the deployed copy, not the repo's, so a half-finished edit here
 # never reaches the apps that depend on it. Restart the service after deploying.

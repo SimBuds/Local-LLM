@@ -302,9 +302,13 @@ LOAD=(
 ```
 
 Keys are llama-server flag names without the dashes. Builders source
-`build-common.sh`, which aborts up front if the GGUF is not in `GGUF_DIR`, so a
-stale base fails loudly instead of leaving a half-written preset. Use
-`./add-model` for a new model rather than copying a builder.
+`build-common.sh`. Every `make build` checks the base GGUF and any files named
+by `mmproj` or `spec-draft-model` in `LOAD`, even when the build stamp is
+current. A missing file stops the build and reports the model and path.
+Run `./build-gemma --check-files` to check just that model without rebuilding
+or loading weights. These checks verify file presence only. When switching
+`GGUF_DIR`, run `make clean` before rebuilding to refresh cached preset paths.
+Use `./add-model` for a new model.
 
 **The lineup is whatever `build-*` scripts exist.** `make` discovers them, and
 deleting one drops its section from `models/models.ini` on the next

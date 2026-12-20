@@ -49,14 +49,70 @@ class MakeBuildPrunes(unittest.TestCase):
         path.write_text(STUB_BUILDER)
         path.chmod(0o755)
 
-    def make_build(self) -> subprocess.CompletedProcess:
-        result = subprocess.run(["make", "-C", str(self.root), "build"],
+    def make_build(self, env=None) -> subprocess.CompletedProcess:
+        result = subprocess.run(["make", "-C", str(self.root), "build"], env=env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
     def models(self) -> list[str]:
         return sorted(p.name for p in (self.root / "models").iterdir())
+
+    def test_model_file_dependencies(self):
+        shutil.copy(REPO / "build-common.sh", self.root)
+        (self.root / "memory/user.md").write_text("fixture")
+        weights = self.root / "alternate weights"
+        weights.mkdir()
+        builder = self.root / "build-a"
+        builder.write_text("""#!/usr/bin/env bash
+set -euo pipefail
+MODEL_NAME=a
+BASE_MODEL=base.gguf
+LOAD=("mmproj = $GGUF_DIR/vision file.gguf" "spec-draft-model = $GGUF_DIR/draft.gguf")
+source ./build-common.sh
+""")
+        builder.chmod(0o755)
+        env = dict(os.environ, GGUF_DIR=str(weights))
+        files = ("base.gguf", "vision file.gguf", "draft.gguf")
+        for name in files:
+            (weights / name).touch()
+        preset = self.root / "models/a/preset.ini"
+        for warm in (False, True):
+            if warm:
+                self.make_build(env)
+                original = preset.stat().st_mtime_ns
+                self.make_build(env)
+                self.assertEqual(preset.stat().st_mtime_ns, original)
+            for name in files:
+                with self.subTest(warm=warm, missing=name):
+                    if not warm and preset.parent.exists():
+                        shutil.rmtree(preset.parent)
+                    missing = weights / name
+                    missing.unlink()
+                    result = subprocess.run(["make", "build"], cwd=self.root, env=env,
+                                            capture_output=True, text=True, timeout=60)
+                    missing.touch()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(missing), result.stderr)
+                    self.assertIn("'a'", result.stderr)
+                    self.assertEqual(preset.exists(), warm)
+                    if warm:
+                        self.assertEqual(preset.stat().st_mtime_ns, original)
+
+    def test_base_only_builder(self):
+        shutil.copy(REPO / "build-common.sh", self.root)
+        (self.root / "memory/user.md").write_text("fixture")
+        (self.root / "base.gguf").touch()
+        builder = self.root / "build-a"
+        builder.write_text("""#!/usr/bin/env bash
+set -euo pipefail
+MODEL_NAME=a
+BASE_MODEL=base.gguf
+LOAD=()
+source ./build-common.sh
+""")
+        builder.chmod(0o755)
+        self.make_build(dict(os.environ, GGUF_DIR=str(self.root)))
 
     def test_verification_output_root(self):
         self.builder("a")

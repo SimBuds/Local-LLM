@@ -28,6 +28,22 @@ if [ ! -f "$MODEL_FILE" ]; then
   exit 1
 fi
 
+# Projectors and separate draft weights are optional until LOAD names them.
+for setting in "${LOAD[@]}"; do
+  if [[ $setting =~ ^[[:space:]]*(mmproj|spec-draft-model)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+    key=${BASH_REMATCH[1]}
+    file=${BASH_REMATCH[2]}
+    if [[ ! -f $file ]]; then
+      echo "ERROR: $key for '$MODEL_NAME' not found: $file" >&2
+      exit 1
+    fi
+  fi
+done
+
+if [[ ${1:-} == --check-files ]]; then
+  exit 0
+fi
+
 # Preflight: the personal context files are gitignored, so a fresh clone has the
 # `*.example.md` templates and nothing else. Assembling anyway would build a model
 # whose User Profile section is simply absent — the persona suite would then score
