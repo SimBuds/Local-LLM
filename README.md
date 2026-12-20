@@ -254,6 +254,19 @@ because the split is sized from what is free at that moment.
 - A model that fits entirely gets no `n-cpu-moe`, and it says so.
 - `--no-probe` skips the probe and leaves the split for you.
 
+**Fitting and refitting require at least 3 GiB of available host RAM.**
+The probe checks Linux `MemAvailable` before starting, every 300 ms during
+loading and generation, and before accepting a result. Exactly 3072 MiB
+passes. Free swap does not count. If the reading is lower or unavailable,
+the command exits with an error and stops its own probe. No new builder is
+written. A multi-model refit stops at the affected model and leaves pins
+unchanged. Free RAM or restore access to `/proc/meminfo` before retrying.
+
+This sampled check can miss sudden allocations. It cannot predict the full
+load from GGUF sizes. The 3 GiB host reserve is separate from the 2048 MiB
+GPU fit target. The printed fit and generated builder identify the result
+as awaiting separate spike testing.
+
 **Then it measures speed against the 20 tok/s floor.** On the same loaded
 server it sends one 128-token request with thinking off and reads the
 generation speed. A model must reach 20 tok/s to be a candidate for the lineup.
@@ -264,7 +277,7 @@ generation speed. A model must reach 20 tok/s to be a candidate for the lineup.
   slow to be a candidate. Delete the `build-*` file to drop it.
 - If the request fails or returns no timing, a `WARNING` says the speed was not
   measured. An unmeasured model is never treated as fast.
-- `--no-probe` and `--refit` measure nothing.
+- `--no-probe` and `--refit` skip the speed measurement.
 
 **Then it reads the RAM the loaded model holds.** After the speed request it
 prints the probe server's resident and swapped memory and what the box still has
@@ -277,10 +290,8 @@ available, in MiB, and writes the same line into the builder's comment.
   even when the load succeeded.
 - If the server is gone or not ready, the line says the RAM was not measured,
   with the reason.
-- Nothing stops a probe that runs the box out of RAM. For a model close to the
-  limit, watch memory during the load.
-- `--no-probe` and `--refit` do not read it. A refit still loads with the
-  model's own `load-mode`.
+- `--refit` monitors available host RAM during fitting but skips the resident
+  and swapped memory report. `--no-probe` starts no server and skips both.
 
 The floor exists because a dense 27B model (`qwen38`, 2026-11-19) was scaffolded
 and spike-tested before anyone saw that it generates at 6.7 tok/s.

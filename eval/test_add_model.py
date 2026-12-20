@@ -23,8 +23,10 @@ import http.server
 import json
 import os
 import re
+import runpy
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -192,6 +194,14 @@ class AddModelTestCase(unittest.TestCase):
             [str(self.repo / "add-model"), *args],
             input=stdin, capture_output=True, text=True, env=env, cwd=self.repo, timeout=60,
         )
+
+    def meminfo_fixture(self, text: str) -> Path:
+        # Only the temporary script reads this file. No production bypass.
+        info = Path(self.tmp.name) / "meminfo"
+        info.write_text(text)
+        script = self.repo / "add-model"
+        script.write_text(script.read_text().replace("/proc/meminfo", str(info)))
+        return info
 
     def builder(self, name: str) -> str:
         return (self.repo / f"build-{name}").read_text()
@@ -591,6 +601,64 @@ class ProbeFitTests(AddModelTestCase):
 
     def spawned_args(self) -> list[str]:
         return self.args_file.read_text().split("\n")
+
+    def test_ram_parser_requires_one_complete_kib_line(self):
+        original = sys.path.copy()
+        try:
+            kib = runpy.run_path(str(ADD_MODEL))["kib"]
+        finally:
+            sys.path[:] = original
+        info = Path(self.tmp.name) / "meminfo"
+        self.assertIsNone(kib(str(info), "MemAvailable"))
+        for value, expected in ((" 3145728 kB", 3145728), (" 0 kB", 0),
+                                (" 42 MB", None), (" 12 kB junk", None),
+                                ("\n 3145728 kB", None)):
+            with self.subTest(value=value):
+                info.write_text(f"MemAvailable:{value}\nSwapFree: 9999999 kB\n")
+                self.assertEqual(kib(str(info), "MemAvailable"), expected)
+
+    def test_ram_guard_refuses_low_or_unknown_before_spawn(self):
+        info = self.meminfo_fixture("")
+        for name, text in (("lowram", "MemAvailable: 3145727 kB\nSwapFree: 9999999 kB\n"),
+                           ("missingram", None), ("badram", "MemAvailable: unknown\n")):
+            with self.subTest(name=name):
+                if text is None:
+                    info.unlink()
+                else:
+                    info.write_text(text)
+                write_gguf(self.gguf_dir / f"{name}.gguf")
+                result = self.probe_run("fits", name + "\n", name + ".gguf")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("MemAvailable", result.stderr)
+                self.assertFalse(self.args_file.exists())
+                self.assertFalse((self.repo / f"build-{name}").exists())
+
+    def test_ram_guard_allows_exact_reserve_without_certifying_split(self):
+        self.meminfo_fixture("MemAvailable: 3145728 kB\n")
+        result = self.probe_run("fits", "edge\n", "free-plain.gguf")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("3072 MiB still available", result.stdout)
+        self.assertIn("not spike-tested", result.stdout)
+        self.assertIn("not spike-tested", self.builder("edge"))
+
+    def test_ram_drop_during_blocking_speed_call_stops_probe(self):
+        info = self.meminfo_fixture("MemAvailable: 4194304 kB\n")
+        server = self.bin / "llama-server"
+        pid = self.bin / "probe.pid"
+        server.write_text(FAKE_SERVER.replace("        if speed == \"error\":", f"""
+        import time
+        from pathlib import Path
+        Path({str(pid)!r}).write_text(str(os.getpid()))
+        Path({str(info)!r}).write_text("MemAvailable: 1024 kB")
+        time.sleep(4)
+        Path({str(info)!r}).write_text("MemAvailable: 4194304 kB")
+        if speed == "error":"""))
+        result = self.probe_run("fits", "guarded\n", "free-plain.gguf")
+        self.assertTrue(pid.exists(), result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MemAvailable", result.stderr)
+        self.assertFalse((self.repo / "build-guarded").exists())
+        self.assertFalse(Path("/proc", pid.read_text()).exists())
 
     def test_new_model_with_a_sidecar_is_probed_with_it_loaded(self):
         write_gguf(self.gguf_dir / "mtp-free-plain.gguf", arch="qwen35", mtp=True)
@@ -1271,6 +1339,33 @@ class RefitTests(AddModelTestCase):
 
     def spawned(self) -> list[str]:
         return self.args_file.read_text().split("\n")
+
+    def test_refit_lost_memory_reading_stops_loading_and_preserves_pins(self):
+        info = self.meminfo_fixture("MemAvailable: 4194304 kB\n")
+        pid = self.bin / "probe.pid"
+        (self.bin / "llama-server").write_text(f"""#!/usr/bin/env bash
+echo $$ > "{pid}"
+printf '%s\\n' "$@" > "$FAKE_ARGS"
+echo invalid > "{info}"
+exec sleep 15
+""")
+        before = self.tree()
+        result = self.refit("fits", "viscpu", "drafted", env={"FIT_TIMEOUT": "3"})
+        self.assertIn("--mmproj", self.spawned())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MemAvailable", result.stderr)
+        self.assertNotIn("fitter now picks", result.stdout)
+        self.assertEqual(self.tree(), before)
+        self.assertFalse(Path("/proc", pid.read_text().strip()).exists())
+
+    def test_refit_checks_reserve_before_loading_draft(self):
+        self.meminfo_fixture("MemAvailable: 0 kB\n")
+        before = self.tree()
+        result = self.refit("fits", "drafted")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("3072 MiB", result.stderr)
+        self.assertFalse(self.args_file.exists())
+        self.assertEqual(self.tree(), before)
 
     def test_text_only_model_is_probed_without_a_projector(self):
         self.assertEqual(self.refit("spill", "moe").returncode, 0)

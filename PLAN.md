@@ -364,6 +364,19 @@ card at idle, so the usable budget for a model plus its KV cache is closer to
 8.6 GB. Models that fit entirely on the GPU run fast. Dense spillover is usually
 too slow, while MoE spillover stays usable.
 
+Both fitting paths in `add-model` reserve 3072 MiB of Linux `MemAvailable`
+(Casey's decision, 2026-12-20). The recorded low points of 2573 and 3769 MiB
+during earlier Qwen4 loads with the VM running fall on opposite sides of
+that threshold. The reserve is an operating choice, not a measured guarantee.
+File sizes alone overstate host demand when weights are split across devices.
+
+A real-time interval timer checks every 300 ms in the CLI's main thread so
+the guard remains active during blocking speed and health requests. It also
+checks before spawn and before accepting a fit. A low or unreadable value
+aborts the probe through the existing cleanup path. Rapid allocations can
+still outrun sampling. The VRAM target, locked pins and separate spike test
+remain unchanged.
+
 Every number in this repo is for this box. A different card changes the pinned
 splits, and the leaderboard becomes a new baseline.
 

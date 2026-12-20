@@ -31,6 +31,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -63,6 +64,8 @@ LLM_URL = os.environ.get("LLM_URL", "http://localhost:8080")
 # takes far longer than a warm 5 GB one, so this is generous and only exists so a
 # wedged probe fails instead of hanging.
 FIT_TIMEOUT = int(os.environ.get("FIT_TIMEOUT", "300"))
+RAM_RESERVE_MIB = 3072
+RAM_POLL_SECONDS = 0.3
 
 # A model must generate at least this fast to be a candidate for the lineup
 # (Casey, 2026-11-19). The probe measures it and warns below it. qwen38, a dense
@@ -376,6 +379,26 @@ def measure_speed(proc: subprocess.Popen, port: int, deadline: float) -> tuple[f
     return float(speed), ""
 
 
+def kib(path: str, key: str) -> int | None:
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(rf"^{key}:[ \t]+([0-9]+) kB$", text, re.MULTILINE)
+    return int(m.group(1)) if m else None
+
+
+def require_ram(*_alarm) -> int:
+    """Check host headroom both synchronously and as the fit timer handler."""
+    available = kib("/proc/meminfo", "MemAvailable")
+    if available is None:
+        die("fit probe stopped: cannot read MemAvailable from /proc/meminfo")
+    if available < RAM_RESERVE_MIB * 1024:
+        die(f"fit probe stopped: MemAvailable is {available // 1024} MiB, "
+            f"below the {RAM_RESERVE_MIB} MiB host reserve")
+    return available
+
+
 def measure_ram(proc: subprocess.Popen, port: int) -> tuple[tuple[int, int, int] | None, str]:
     """RAM the loaded probe server holds, and what the box has left, in MiB.
 
@@ -396,16 +419,8 @@ def measure_ram(proc: subprocess.Popen, port: int) -> tuple[tuple[int, int, int]
     if not ready:
         return None, "the probe server was not ready, so its memory was still filling"
 
-    def kib(path: str, key: str) -> int | None:
-        try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
-        m = re.search(rf"^{key}:\s+([0-9]+) kB", text, re.MULTILINE)
-        return int(m.group(1)) if m else None
-
     status = f"/proc/{proc.pid}/status"
-    values = (kib(status, "VmRSS"), kib(status, "VmSwap"), kib("/proc/meminfo", "MemAvailable"))
+    values = (kib(status, "VmRSS"), kib(status, "VmSwap"), require_ram())
     if None in values:
         return None, "the kernel reported no memory figures for the probe server"
     resident, swapped, available = (v // 1024 for v in values)
@@ -486,6 +501,7 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
             die(f"no such draft model: {draft}")
         cmd += ["--spec-draft-model", draft]
 
+    require_ram()
     print(f"Probing the GPU/CPU split (--fit-target 2048, -c {ctx}"
           f"{f', -ub {ub}' if ub else ''}"
           f"{', MTP on' if spec == 'draft-mtp' else f', spec-type {spec}' if spec else ''}"
@@ -504,7 +520,12 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
                                     preexec_fn=no_core_dump)
         except OSError as e:
             die(f"could not start llama-server ({e}). Is it on PATH?")
+    # The CLI runs on the main thread. A timer also covers the blocking health
+    # and speed requests, where polling the load loop would miss a RAM drop.
+    previous = signal.getsignal(signal.SIGALRM)
     try:
+        signal.signal(signal.SIGALRM, require_ram)
+        signal.setitimer(signal.ITIMER_REAL, RAM_POLL_SECONDS, RAM_POLL_SECONDS)
         # Wait for `offloaded X/Y layers to GPU`, which every load prints however
         # the fitter decided, rather than for the overflow line, which only the
         # MoE path prints. `model loaded` is the backstop for a build that prints
@@ -527,7 +548,10 @@ def probe_fit(gguf: Path, settings: dict[str, str], speed: bool = False) -> Fit:
             tok_s, unmeasured = measure_speed(proc, port, deadline)
             # After the request, so the context it allocated is counted.
             ram, ram_unmeasured = measure_ram(proc, port)
+        require_ram()
     finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
         stop(proc)
 
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -682,6 +706,8 @@ def builder_text(name: str, gguf: str, mtp: bool, fit: Fit, probed: bool,
                 "# lines: spec-type alone finds no heads, and the draft model needs VRAM",
                 "# that a split fitted without it does not leave."]
     out.append("#")
+    if probed:
+        out.append("# Fitter result only, not spike-tested by add-model.")
     if fit.n:
         out += [f"# Split pinned from --fit-target 2048 on {today()}, with",
                 f"# {gpu_used()} held by other processes at probe time.",
@@ -795,6 +821,7 @@ def refit(names: list[str]) -> int:
         print()
         print(f"--- {n}")
         fit = probe_fit(Path(settings["model"]), settings)
+        print("  Fitter result only, not spike-tested by this refit.")
         was = pinned(settings, defaults)
         was_s = f"{was[0]} = {was[1]}" if was[0] else "none (all on the GPU)"
         now_s = f"{fit.key} = {fit.n}" if fit.key else "none (it fits entirely on the card)"
@@ -915,6 +942,8 @@ def main(argv: list[str]) -> int:
     print(f"  MTP:       " + ("yes (spec-type = draft-mtp)" if mtp
                                else f"yes, from the separate file {draft}" if draft else "no"))
     print("  samplers:  shared baseline from server.ini [*]")
+    if probe:
+        print("  status:    fitted, not spike-tested by add-model")
     if fit.tok_s is not None:
         print(f"  speed:     {fit.tok_s:.1f} tok/s generation, thinking off "
               f"(floor {MIN_TOK_S:g})")
