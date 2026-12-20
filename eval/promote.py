@@ -36,6 +36,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNS = REPO_ROOT / "eval" / "runs"
 README = REPO_ROOT / "README.md"
 
+NO_RUNS = "no runs found"
 START = "<!-- BENCH:START -->"
 END = "<!-- BENCH:END -->"
 
@@ -83,14 +84,29 @@ def parse_table(text: str) -> list[dict[str, str]]:
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if line.startswith("| Rank | Model |"):
-            header = [c.strip() for c in line.strip("|").split("|")]
+            header = [c.strip() for c in line.strip()[1:-1].split("|")]
+            if (not line.rstrip().endswith("|") or len(header) < 3 or not all(header)
+                    or len(set(header)) != len(header) or i + 1 >= len(lines)):
+                return []
+            divider = lines[i + 1].strip().split("|")
+            if (len(divider) != len(header) + 2 or divider[0] or divider[-1]
+                    or any(not re.fullmatch(r":?-+:?", c.strip()) for c in divider[1:-1])):
+                return []
             rows = []
-            for row in lines[i + 2:]:  # +2 skips the |---| separator
-                if not row.startswith("|"):
+            models = set()
+            for row in lines[i + 2:]:
+                if not row.strip():
                     break
-                cells = [c.strip() for c in row.strip("|").split("|")]
-                if len(cells) == len(header):
-                    rows.append(dict(zip(header, cells)))
+                if not row.startswith("|") or not row.rstrip().endswith("|"):
+                    return []
+                cells = [c.strip() for c in row.rstrip()[1:-1].split("|")]
+                if len(cells) != len(header) or not cells[0].isdecimal():
+                    return []
+                model = cells[1].strip("`").strip()
+                if not model or model in models:
+                    return []
+                models.add(model)
+                rows.append(dict(zip(header, cells)))
             return rows
     return []
 
@@ -98,25 +114,47 @@ def parse_table(text: str) -> list[dict[str, str]]:
 def newest_runs(pin: str | None) -> dict[str, tuple[str, Path]]:
     """suite -> (run stamp, summary path), newest run per suite.
 
-    Run directories are UTC stamps, so lexical sort is chronological. A suite is
-    only reported if that run actually produced a summary for it.
+    Only directories containing a recognized summary participate in selection.
     """
     found: dict[str, tuple[str, Path]] = {}
     if not RUNS.is_dir():
         return found
-    for run in sorted((p for p in RUNS.iterdir() if p.is_dir()), key=lambda p: p.name):
-        if pin and run.name != pin:
+    candidates = []
+    for run in RUNS.iterdir():
+        if not run.is_dir() or (pin is not None and run.name != pin):
             continue
-        for suite in SUITES:
-            s = run / suite / "summary.md"
-            if s.is_file() and not (suite == "json" and _is_pressure_run(s)):
-                found[suite] = (run.name, s)
+        summaries = {suite: run / suite / "summary.md" for suite in SUITES}
+        available = {suite: path for suite, path in summaries.items() if path.is_file()}
+        if available:
+            candidates.append((run.name, available))
+
+    # Keep first-seen suite order for model columns, but only read the newest
+    # eligible summary. A superseded unreadable file cannot block promotion.
+    by_suite: dict[str, list[tuple[str, Path]]] = {}
+    for stamp, summaries in sorted(candidates, key=lambda item: _started(item[0])):
+        for suite, path in summaries.items():
+            by_suite.setdefault(suite, []).append((stamp, path))
+    for suite, choices in by_suite.items():
+        for stamp, path in reversed(choices):
+            try:
+                if suite == "json" and _is_pressure_run(path):
+                    continue
+            except (OSError, UnicodeError) as exc:
+                raise ValueError(f"cannot read {path}: {exc}") from exc
+            found[suite] = (stamp, path)
+            break
     return found
 
 
-def _started(stamp: str) -> datetime:
-    """When a run began, from its folder name (a UTC stamp)."""
-    return datetime.strptime(stamp, "%Y%m%dT%H%M%SZ")
+def _started(stamp: str) -> tuple[datetime, int]:
+    """Sort by UTC second, then the numeric suffix assigned by new_run_dir."""
+    match = re.fullmatch(r"([0-9]{8}T[0-9]{6}Z)(?:-([1-9][0-9]*))?", stamp)
+    if match:
+        try:
+            return datetime.strptime(match[1], "%Y%m%dT%H%M%SZ"), int(match[2] or 0)
+        except ValueError:
+            pass
+    raise ValueError(f"invalid run stamp: {stamp}")
 
 
 def _is_pressure_run(summary: Path) -> bool:
@@ -143,17 +181,20 @@ def build_block(pin: str | None) -> tuple[str, list[str]]:
         return (f"{START}\n\n_No benchmark results found in {where}. "
                 f"Run `./eval/run-profile.py standard --models gemma qwen qwen4 lite` "
                 f"and the same with `judged`, "
-                f"then `./eval/promote.py`._\n\n{END}"), ["no runs found"]
+                f"then `./eval/promote.py`._\n\n{END}"), [NO_RUNS]
 
     # Collect the model set across suites so the table columns are stable.
     models: list[str] = []
     parsed: dict[str, dict] = {}
     for suite, (stamp, path) in runs.items():
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read {path}: {exc}") from exc
         rows = parse_table(text)
-        if not rows:
-            warnings.append(f"{suite}: no rankable table in {path.name}")
-            continue
+        metrics = SUITES[suite][1]
+        if not rows or any(not any(row.get(key) for key in metrics) for row in rows):
+            raise ValueError(f"missing or malformed ranking table in {path}")
         m = WINNER_RE.search(text)
         entry = {
             "stamp": stamp,
@@ -173,10 +214,10 @@ def build_block(pin: str | None) -> tuple[str, list[str]]:
     # than STALE_AFTER_HOURS before the newest run is called out inline rather
     # than blended into the table. It was a UTC-day comparison until 2026-11-21,
     # which flagged the earlier suites of any pass that ran through midnight.
-    stamps = sorted({e["stamp"] for e in parsed.values()})
-    cutoff = _started(stamps[-1]) - timedelta(hours=STALE_AFTER_HOURS)
+    stamps = sorted({e["stamp"] for e in parsed.values()}, key=_started)
+    cutoff = _started(stamps[-1])[0] - timedelta(hours=STALE_AFTER_HOURS)
     for suite, e in parsed.items():
-        e["stale"] = _started(e["stamp"]) < cutoff
+        e["stale"] = _started(e["stamp"])[0] < cutoff
     stale = sorted(s for s, e in parsed.items() if e["stale"])
     window = f"more than {STALE_AFTER_HOURS} hours before the newest run"
     if stale:
@@ -252,7 +293,14 @@ def main() -> int:
                     help="pin to one eval/runs/<STAMP> instead of the newest per suite")
     args = ap.parse_args()
 
-    block, warnings = build_block(args.run)
+    try:
+        block, warnings = build_block(args.run)
+    except (OSError, ValueError) as exc:
+        print(f"promotion stopped: {exc}", file=sys.stderr)
+        return 1
+    if NO_RUNS in warnings:
+        print(f"promotion stopped: {NO_RUNS} for {args.run or RUNS}", file=sys.stderr)
+        return 1
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
 

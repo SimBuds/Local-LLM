@@ -1005,6 +1005,14 @@ After a run, promote the numbers instead of copying them:
 ./eval/promote.py --check     # exit 1 if the table is stale
 ```
 
+Promotion stops before changing the README if no eligible results exist,
+a pinned run is missing, a run containing a recognized summary has an invalid
+timestamp, or any selected summary is unreadable or has a malformed ranking
+table. Each row needs a model and a recognized score for its suite. Correct
+the reported input and retry. `--check` and `--dry-run` also exit nonzero on
+invalid input. For runs in the same UTC second, numeric suffixes determine
+order, so `-10` follows `-9`. Use `--run STAMP` to select an exact folder.
+
 The JSON row comes from the newest run at normal document length. A
 `--context-pressure` run is a different measurement and never becomes the row.
 A row is marked as an older run when its run began more than 12 hours before the

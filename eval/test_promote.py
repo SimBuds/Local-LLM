@@ -12,6 +12,8 @@ the README says.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -49,6 +51,86 @@ class RunsDirCase(unittest.TestCase):
         rows = [ln for ln in block.splitlines() if ln.startswith(f"| {label} |")]
         self.assertEqual(len(rows), 1, block)
         return rows[0]
+
+
+class PromotionCliTests(RunsDirCase):
+    STAMP = "20261120T010000Z"
+
+    def setUp(self):
+        super().setUp()
+        root = self.runs
+        self.runs = root / "eval/runs"
+        self.runs.mkdir(parents=True)
+        self.script = root / "eval/promote.py"
+        shutil.copy(promote.__file__, self.script)
+        self.readme = root / "README.md"
+        self.original = f"before\n{promote.START}\nold scores\n{promote.END}\nafter\n".encode()
+        self.readme.write_bytes(self.original)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(self.script), *args],
+                              capture_output=True, text=True, timeout=10)
+
+    def assert_rejected(self, diagnostic, *args):
+        for mode in ([], ["--check"], ["--dry-run"]):
+            with self.subTest(mode=mode):
+                self.readme.write_bytes(self.original)
+                result = self.cli(*args, *mode)
+                self.assertEqual(self.readme.read_bytes(), self.original)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertNotIn(promote.START, result.stdout)
+
+    def test_no_runs_or_missing_pin(self):
+        self.assert_rejected("no runs found")
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.assert_rejected("20261121T010000Z", "--run", "20261121T010000Z")
+
+    def test_reject_invalid_summary_even_alongside_good_results(self):
+        path = self.runs / self.STAMP / "code/summary.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"")
+        self.assert_rejected(str(path))
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        table = b"| Rank | Model | Passed |\n|---|---|---|\n| 1 | lite | 4/5 |\n"
+        for data in (b"no table", b"\xff", table + b"| 2 | qwen |\n",
+                     table + b"| 2 |  | 3/5 |\n", table + b"| 2 | lite | 2/5 |\n",
+                     table.replace(b"4/5", b""), table.replace(b"Passed", b"Avg s"),
+                     table.replace(b"---", b"bad")):
+            with self.subTest(data=data):
+                path.write_bytes(data)
+                self.assert_rejected(str(path))
+
+    def test_invalid_stamp(self):
+        for stamp in ("20260230T010000Z", self.STAMP + "-oops", self.STAMP + "-0"):
+            with self.subTest(stamp=stamp):
+                self.write(stamp, "speed", "Gen tok/s", "80")
+                self.assert_rejected(stamp, "--run", stamp)
+
+    def test_newer_score_keeps_first_seen_suite_order(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.write(self.STAMP + "-1", "code", "Passed", "4/5")
+        self.write(self.STAMP + "-2", "speed", "Gen tok/s", "90")
+        path = self.runs / (self.STAMP + "-1") / "code/summary.md"
+        path.write_text(path.read_text().replace("lite", "qwen"))
+        result = self.cli("--dry-run")
+        self.assertIn("| Suite | Winner | `lite` | `qwen` |", result.stdout)
+        self.assertIn("90", result.stdout)
+
+    def test_numeric_suffix_order_and_pin(self):
+        for suffix in ("-9", "-10"):
+            self.write(self.STAMP + suffix, "speed", "Gen tok/s", suffix[1:])
+        preview = self.cli("--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn(self.STAMP + "-10/speed", preview.stdout)
+        self.assertEqual(self.readme.read_bytes(), self.original)
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(preview.stdout.strip(), self.readme.read_text())
+        self.assertEqual(self.cli("--check").returncode, 0)
+        pinned = self.cli("--run", self.STAMP + "-9", "--dry-run")
+        self.assertIn(self.STAMP + "-9/speed", pinned.stdout)
 
 
 class JsonPressureTests(RunsDirCase):
