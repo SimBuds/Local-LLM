@@ -26,7 +26,6 @@
 # gemma lite qwen, whatever order the builders were added in. llama-server
 # sorts /models itself and does not depend on file order.
 MODELS  := $(filter-out common.sh,$(patsubst build-%,%,$(wildcard build-*)))
-STACK   := $(shell find prompts memory -type f -name '*.md' 2>/dev/null | sort)
 STAMPS  := $(addprefix models/,$(addsuffix /.built,$(MODELS)))
 PRESETS := $(addprefix models/,$(addsuffix /preset.ini,$(MODELS)))
 
@@ -70,17 +69,10 @@ models/models.ini: server.ini $(STAMPS) FORCE
 
 FORCE:
 
-# A model is stale when the shared stack, the shared assembly, or its own
-# builder is newer than its stamp. A rebuild only rewrites text files; the GGUF
-# is never touched, so it is cheap.
-# FORCE checks external weights even when none of the tracked inputs changed.
-models/%/.built: build-% build-common.sh $(STACK) FORCE
-	@if [ -f "$@" ] && [ -z "$(filter-out FORCE,$?)" ]; then \
-	  ./build-$* --check-files; \
-	else \
-	  echo "=== rebuilding $* (prompt stack or builder changed) ==="; \
-	  ./build-$* && mkdir -p $(dir $@) && touch $@; \
-	fi
+# The builder sees the resolved GGUF_DIR and the exact files it assembles.
+# Always ask it to check those inputs, even after a deletion or backdated edit.
+models/%/.built: build-% build-common.sh FORCE
+	@./build-$* --if-changed
 
 # The service serves the deployed copy, not the repo's, so a half-finished edit here
 # never reaches the apps that depend on it. Restart the service after deploying.

@@ -67,7 +67,38 @@ OUT_DIR="$AI_ROOT/models/$MODEL_NAME"
 SYSTEM_FILE="$OUT_DIR/system.txt"
 PROMPT_FILE="$OUT_DIR/prompt.txt"
 PRESET_FILE="$OUT_DIR/preset.ini"
+STAMP="$OUT_DIR/.built"
 mkdir -p "$OUT_DIR"
+
+# Keep the same file selection and ordering for the fingerprint and prompt.
+stack_files() {
+  local dir
+  for dir in "$AI_ROOT/memory" "$AI_ROOT/prompts"; do
+    find "$dir" -type f -name '*.md' ! -name '*.example.md' -size -100k -print0 | sort -z
+  done
+}
+
+# Hash names and contents, never the weights themselves. NUL separators keep
+# spaces and newlines in file names unambiguous. A legacy empty stamp misses.
+fingerprint=$(
+  {
+    printf '%s\0' "$GGUF_DIR"
+    sha256sum --zero -- "$0" "${BASH_SOURCE[0]}"
+    stack_files | xargs -0 -r sha256sum --zero --
+  } | sha256sum
+)
+if [[ ! $fingerprint =~ ^[0-9a-f]{64}[[:space:]]+-$ ]]; then
+  echo "ERROR: invalid build fingerprint for '$MODEL_NAME'" >&2
+  exit 1
+fi
+if [[ ${1:-} == --if-changed && -f $STAMP && ! $0 -nt $STAMP &&
+      -f $SYSTEM_FILE && -f $PROMPT_FILE && -f $PRESET_FILE ]] &&
+    grep -Fxq -- "$fingerprint" "$STAMP"; then
+  exit 0
+fi
+
+# A failed rewrite must never leave a matching stamp beside partial outputs.
+: > "$STAMP"
 
 {
   echo "=== SYSTEM METADATA ==="
@@ -76,22 +107,12 @@ mkdir -p "$OUT_DIR"
   echo "Built: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   echo
 
-  # User context first, behavior rules last (a knowledge/ directory came first
-  # until 2026-09-16).
-  # `*.example.md` are tracked templates for people cloning the repo; the real
-  # files sit beside them untracked. Injecting both would hand the model two
-  # conflicting User Profile sections, so the templates are skipped here.
-  for dir in "$AI_ROOT/memory" "$AI_ROOT/prompts"; do
-    find "$dir" -type f -name '*.md' ! -name '*.example.md' -size -100k -print0 2>/dev/null \
-      | sort -z \
-      | while IFS= read -r -d '' f; do
-          rel="${f#"$AI_ROOT/"}"
-          echo "--- START FILE: $rel ---"
-          awk 1 "$f"   # like cat, but guarantees a trailing newline so the
-                       # END marker never glues onto a file's last line
-          echo "--- END FILE: $rel ---"
-          echo
-        done
+  stack_files | while IFS= read -r -d '' f; do
+    rel="${f#"$AI_ROOT/"}"
+    echo "--- START FILE: $rel ---"
+    awk 1 "$f"   # Keep the END marker on its own line.
+    echo "--- END FILE: $rel ---"
+    echo
   done
 } > "$SYSTEM_FILE"
 
@@ -109,6 +130,7 @@ grep -vE '^--- (START|END) FILE: .* ---$' "$SYSTEM_FILE" > "$PROMPT_FILE"
   for l in "${LOAD[@]}"; do echo "$l"; done
   echo
 } > "$PRESET_FILE"
+printf '%s\n' "$fingerprint" > "$STAMP"
 
 echo
 echo "✓ Built $MODEL_NAME from $BASE_MODEL"

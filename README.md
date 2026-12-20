@@ -306,8 +306,8 @@ Keys are llama-server flag names without the dashes. Builders source
 by `mmproj` or `spec-draft-model` in `LOAD`, even when the build stamp is
 current. A missing file stops the build and reports the model and path.
 Run `./build-gemma --check-files` to check just that model without rebuilding
-or loading weights. These checks verify file presence only. When switching
-`GGUF_DIR`, run `make clean` before rebuilding to refresh cached preset paths.
+or loading weights. These checks verify file presence only. Switching
+`GGUF_DIR` refreshes preset paths on the next `make build`.
 Use `./add-model` for a new model.
 
 **The lineup is whatever `build-*` scripts exist.** `make` discovers them, and
@@ -436,7 +436,7 @@ make hook    # install a pre-commit hook that does the same on staged prompt edi
 
 | Target | What it does | When |
 |---|---|---|
-| `make build` | Rebuild the models whose prompt stack changed, then join `models/models.ini` | After editing a builder or the prompt stack |
+| `make build` | Refresh stale or missing model outputs, then join `models/models.ini` | After editing a builder or the prompt stack |
 | `make check` | `build`, then the persona suite over every model | Before committing a prompt change |
 | `make persona` | The persona suite without rebuilding | Checking the stack without touching files |
 | `make deploy` | Copy `models/models.ini` to `~/.config/llama.cpp/` | Shipping a preset change to the service |
@@ -451,8 +451,12 @@ make hook    # install a pre-commit hook that does the same on staged prompt edi
   `OUT_ROOT` also uses scratch. To choose another directory, run
   `make check OUT_ROOT="path with spaces"`. For an intentional leaderboard
   run, use `make persona OUT_ROOT=eval/runs`. Direct runner defaults are unchanged.
-- Editing one `build-*` script rebuilds only that model. Editing `prompts/` or
-  `memory/` rebuilds every model. `MODELS` is never edited by hand.
+- Editing a model builder rebuilds only that model. Adding, deleting, renaming
+  or changing a file in the assembled prompt stack rebuilds all models, even
+  when the file has an old timestamp. Example templates stay out of the stack.
+- Each model rebuilds once when upgrading from empty stamps. Later builds
+  regenerate a model if its `system.txt`, `prompt.txt` or `preset.ini` is missing.
+  Use `make clean` followed by `make build` to replace manually edited outputs.
 
 ## llama-server
 

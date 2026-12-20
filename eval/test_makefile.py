@@ -58,6 +58,96 @@ class MakeBuildPrunes(unittest.TestCase):
     def models(self) -> list[str]:
         return sorted(p.name for p in (self.root / "models").iterdir())
 
+    def incremental_fixture(self):
+        shutil.copy(REPO / "build-common.sh", self.root)
+        (self.root / "memory/user.md").write_text("profile")
+        (self.root / "base.gguf").touch()
+        for name in ("a", "b"):
+            builder = self.root / f"build-{name}"
+            builder.write_text(f"""#!/usr/bin/env bash
+set -euo pipefail
+MODEL_NAME={name}
+BASE_MODEL=base.gguf
+LOAD=()
+source ./build-common.sh
+""")
+            builder.chmod(0o755)
+        env = dict(os.environ, GGUF_DIR=str(self.root))
+        self.make_build(env)
+        return env
+
+    def test_incremental_build(self):
+        env = self.incremental_fixture()
+        models = self.root / "models"
+        prompt = models / "a/prompt.txt"
+        rule = self.root / "prompts/rule.md"
+        stable = prompt.stat().st_mtime_ns
+        self.make_build(env)
+        self.assertEqual(prompt.stat().st_mtime_ns, stable)
+
+        rule.write_text("original rule")
+        os.utime(rule, (1, 1))
+        with self.subTest(change="old addition"):
+            self.make_build(env)
+            self.assertIn("original rule", prompt.read_text())
+
+        rule.write_text("updated rule")
+        os.utime(rule, (1, 1))
+        with self.subTest(change="backdated edit"):
+            self.make_build(env)
+            self.assertIn("updated rule", prompt.read_text())
+            self.assertIn("updated rule", (models / "b/prompt.txt").read_text())
+
+        renamed = rule.rename(self.root / "prompts/new rule.md")
+        with self.subTest(change="rename"):
+            self.make_build(env)
+            self.assertIn("prompts/new rule.md", (models / "a/system.txt").read_text())
+        # Establish a known built rule independently of the rename assertion.
+        renamed.unlink()
+        rule.write_text("updated rule")
+        (models / "a/.built").unlink()
+        self.make_build(env)
+        self.assertIn("updated rule", prompt.read_text())
+        rule.unlink()
+        with self.subTest(change="delete"):
+            self.make_build(env)
+            self.assertNotIn("updated rule", prompt.read_text())
+
+        other = (models / "b/preset.ini").stat().st_mtime_ns
+        builder = self.root / "build-a"
+        builder.write_text(builder.read_text().replace("LOAD=()", 'LOAD=("threads = 2")'))
+        os.utime(builder, (1, 1))
+        with self.subTest(change="single builder"):
+            self.make_build(env)
+            self.assertIn("threads = 2", (models / "a/preset.ini").read_text())
+            self.assertEqual((models / "b/preset.ini").stat().st_mtime_ns, other)
+
+        weights = self.root / "new weights"
+        weights.mkdir()
+        (weights / "base.gguf").touch()
+        env["GGUF_DIR"] = str(weights)
+        with self.subTest(change="weight directory"):
+            self.make_build(env)
+            self.assertEqual((models / "models.ini").read_text().count(str(weights / "base.gguf")), 2)
+
+        (self.root / "memory/user.md").unlink()
+        result = subprocess.run(["make", "build"], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no personal context", result.stderr)
+
+    def test_missing_generated_files(self):
+        env = self.incremental_fixture()
+        model = self.root / "models/a"
+        for filename, content in (("system.txt", "profile"), ("prompt.txt", "profile"),
+                                  ("preset.ini", "base.gguf")):
+            with self.subTest(filename=filename):
+                output = model / filename
+                output.unlink()
+                self.make_build(env)
+                self.assertTrue(output.is_file())
+                self.assertIn(content, output.read_text())
+
     def test_model_file_dependencies(self):
         shutil.copy(REPO / "build-common.sh", self.root)
         (self.root / "memory/user.md").write_text("fixture")

@@ -65,6 +65,22 @@ rather than assemble a stack with no profile: without it the persona suite would
 score rules against context the model never received, which reads as model
 failure rather than as a missing file.
 
+### Incremental builds follow the assembled inputs
+
+Each builder checks its declared weight files on every Make build. It then
+compares a SHA-256 fingerprint against `models/<name>/.built`. The fingerprint
+covers the resolved `GGUF_DIR`, builder and shared assembly scripts, and the
+ordered names and contents of the Markdown files selected for assembly.
+Using the same file selection for both operations catches deletions and
+backdated edits without hashing the weights or recording private text in stamps.
+
+A missing output or an empty stamp triggers a rebuild. The builder clears
+the stamp before writing outputs and saves the fingerprint after all three
+writes succeed. A builder newer than its stamp also triggers a rebuild to
+keep the freshness check in `add-model --refit` valid. Make always rejoins
+`server.ini` and the per-model presets, so shared sampler edits need no prompt
+rebuild.
+
 ### One shared sampler baseline
 
 The sampler baseline lives once, in the `[*]` section of `server.ini`, and applies
