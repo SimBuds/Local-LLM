@@ -404,10 +404,16 @@ A new value then gets the spike test before it is pinned:
 
 - A scratch CUDA process holds VRAM until other GPU use is about 3000 MiB
   (`--target-mib`). A scratch router on a spare port then runs five cycles of
-  load, one request with the full prompt stack, and unload (`--cycles`).
+  load, text generation with the full prompt stack, and unload (`--cycles`).
+  When the router launches the model with `--mmproj`, each cycle also sends
+  a 1280×960 image before unloading. Generation speed covers text only.
+- The table shows separate load/text and image peaks for vision models.
+  Minimum free VRAM uses the higher peak. Sampling every 250 ms can miss
+  shorter spikes. Avoid the default hold on `lite`, which can run out of
+  VRAM when other use exceeds about 1.7 GB.
 - It prints the rows *Pinned split history* records and PASS or FAIL. FAIL
-  means a cycle did not answer or the router log has an out-of-memory line, and
-  the log is kept for reading.
+  covers request errors, blank or invalid image replies, a stage without
+  GPU samples and out-of-memory lines in the router log. FAIL keeps the log.
 - It refuses when other GPU use is already at the target, because the result
   would then measure the desktop rather than the margin.
 

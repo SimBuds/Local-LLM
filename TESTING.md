@@ -314,7 +314,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_promote.py` | `promote.py`: which run feeds each leaderboard row (a pressure-run JSON summary never does) and the 12-hour window that marks a row as an older run. Scratch CLI tests cover numeric suffixes, exact pins, stable model columns and rejection of missing, unreadable or malformed results without changing README bytes in write, check and dry-run modes. Manifest fixtures cover conflicting inputs, partial evidence, revisions, mixed lineups, legacy results, invalid manifests and scratch exclusion |
 | `eval/test_background_usage.py` | `eval/_workstation.py`, the readings behind `eval/background-usage.py` and the run stamp: the lock state from `loginctl` text, other GPU use from `nvidia-smi` text, other processes from a written `/proc`, the CPU share, and the table row |
 | `eval/test_probe.py` | `scripts/_probe.py`: a scratch `llama-server` started through `no_core_dump()` has its core-dump limit at 0, for the spike test's router and the `add-model` probe |
-| `eval/test_spike_test.py` | the pure parts of `eval/spike-test.py`: reading `nvidia-smi`, sizing the hold, finding out-of-memory lines, and the PASS or FAIL verdict |
+| `eval/test_spike_test.py` | `eval/spike-test.py` GPU readings, hold sizing, text and image requests, both peak orderings, missing samples, invalid image replies, timeout cleanup and OOM verdicts |
 | `eval/test_verify_build.py` | the pure parts of `scripts/verify-build`: the pinned-split load command, per-process VRAM, the footprint comparison, refusing while the service holds a model, and the KL report |
 | `eval/test_llama_update.py` | `scripts/llama-update` against a scratch upstream repo with stub `cmake` and `systemctl`: status, build beside the live build, swap and rollback |
 | `eval/test_makefile.py` | `make build` in a scratch tree with stub builders: a `models/<name>/` folder is pruned when its `build-<name>` is gone. Real shared assembly checks missing base, projector and draft files on fresh and warm builds, an alternate weights directory with spaces, unchanged preset timestamps and a base-only model. A temporary runner records arguments for `check` and `persona` to verify scratch defaults, blank overrides, paths with spaces, models, attempts and failure propagation |
@@ -1254,6 +1254,11 @@ process row (784 MiB against 174 MiB of listed desktop apps on 2026-12-04).
   loses its stamp with its folder. Runs before that date carry no stamp.
 - The spike test holds about 3.0 GB of other GPU use, so the locked desktop sits
   at about a quarter of the load the pinned splits are tested against.
+- From 2026-12-20, projector cycles follow the text request with a 1280×960
+  PNG of four vertical bands. Both requests use the full stack and a
+  200-token cap. The image reply must contain text. The vision suite scores
+  accuracy separately. Earlier spike tables cover load and text only.
+  A one-cycle check exercises the path. Pinning still requires all five.
 - The session read locked in both samples, which cover 20:51 to 21:28 and 21:52
   UTC. The state during the rest of the 2026-12-04 passes was not recorded.
 

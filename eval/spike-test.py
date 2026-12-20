@@ -6,7 +6,7 @@ spike-test: the locked 2 GB margin check for a model's pinned split.
 
 A scratch CUDA process holds enough VRAM to bring other GPU use to about
 --target-mib, then a scratch router on a spare port over the repo preset runs
-NAME through load, one real request with the full prompt stack (200-token cap)
+NAME through load, text generation, an image request for projector models,
 and unload, --cycles times, sampling GPU use every 0.25 s for the peak. PASS
 needs every cycle to answer and no out-of-memory line in the router log. It
 prints the rows TESTING.md records and exits 1 on FAIL.
@@ -33,6 +33,8 @@ from pathlib import Path
 
 EVAL = Path(__file__).resolve().parent
 REPO = EVAL.parent
+sys.path.insert(0, str(EVAL))
+from _png import Canvas  # noqa: E402
 sys.path.insert(0, str(REPO / "scripts"))
 from _probe import (RouterUnreadable, free_port, no_core_dump,  # noqa: E402
                     read_preset, service_busy, stop)
@@ -75,14 +77,20 @@ def oom_lines(log: str) -> list[str]:
 
 
 def table(name: str, cycles: list[dict]) -> str:
+    vision = any("image_peak" in c for c in cycles)
+    peaks = "Load/text peak | Image peak" if vision else "Peak"
     rows = [f"Spike test of `{name}`", "",
-            "| Cycle | Other GPU use | Peak | Min free | Load | Generation |",
-            "|---:|---:|---:|---:|---:|---:|"]
+            f"| Cycle | Other GPU use | {peaks} | Min free | Load | Generation |",
+            "|" + "---:|" * (7 if vision else 6)]
     for i, c in enumerate(cycles, 1):
+        prefix = f"| {i} | {c['other']} MiB |"
         if c.get("error"):
-            rows.append(f"| {i} | {c['other']} MiB | failed: {c['error']} | | | |")
+            rows.append(f"{prefix} failed: {c['error']} |" + " |" * (4 if vision else 3))
         else:
-            rows.append(f"| {i} | {c['other']} MiB | {c['peak']} MiB | {c['free']} MiB "
+            image = ""
+            if vision:
+                image = f" {c['image_peak']} MiB |" if "image_peak" in c else " — |"
+            rows.append(f"{prefix} {c['peak']} MiB |{image} {c['free']} MiB "
                         f"| {c['load']:.1f} s | {c['tps']:.1f} tok/s |")
     return "\n".join(rows)
 
@@ -143,6 +151,16 @@ class Sampler(threading.Thread):
         self.peak = 0
         self.done = threading.Event()
 
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.done.set()
+        self.join()
+        if exc_type is None and not self.peak:
+            raise RuntimeError("no GPU samples")
+
     def run(self):
         while not self.done.is_set():
             try:
@@ -156,25 +174,37 @@ def cycle(gw, name: str) -> dict:
     """One load, request and unload. Returns the row, with `error` on failure."""
     other, total = read_gpu()
     row: dict = {"other": other}
-    sampler = Sampler()
-    sampler.start()
+    stage = "load/text"
     try:
-        row["load"], _args = gw.load_model(name, LOAD_TIMEOUT_S)
-        _text, meta = gw.generate(name, PROMPT, REQUEST_TIMEOUT_S,
-                                  options={"num_predict": MAX_TOKENS})
-        row["tps"] = gw.tok_per_s(meta)
+        with Sampler() as baseline:
+            row["load"], args = gw.load_model(name, LOAD_TIMEOUT_S)
+            _text, meta = gw.generate(name, PROMPT, REQUEST_TIMEOUT_S,
+                                      options={"num_predict": MAX_TOKENS})
+            row["tps"] = gw.tok_per_s(meta)
+        row["peak"] = baseline.peak
+        if "--mmproj" in args:
+            stage = "image"
+            canvas = Canvas(1280, 960, (255, 255, 0))
+            for i, color in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255))):
+                canvas.rect(i * 320, 0, 320, 960, color)
+            png = canvas.png()
+            with Sampler() as image:
+                reply, _ = gw.generate(name, "Name the colors from left to right.",
+                                       REQUEST_TIMEOUT_S, images=[png],
+                                       options={"num_predict": MAX_TOKENS})
+                if not isinstance(reply, str) or not reply.strip():
+                    raise ValueError("expected a nonempty reply")
+            row["image_peak"] = image.peak
+        row["free"] = total - max(baseline.peak, row.get("image_peak", 0))
     except Exception as e:  # noqa: BLE001 - any failure is this cycle's result
-        row["error"] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+        detail = str(e).splitlines()[0] if str(e) else ""
+        row["error"] = f"{stage} {type(e).__name__}: {detail}"
     finally:
-        sampler.done.set()
-        sampler.join()
         try:
             gw._router_post("/models/unload", name)
             gw._wait_for(name, "unloaded", LOAD_TIMEOUT_S)
         except Exception:  # noqa: BLE001 - a crashed model is already unloaded
             pass
-    row["peak"] = sampler.peak
-    row["free"] = total - sampler.peak
     return row
 
 

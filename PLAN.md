@@ -377,6 +377,12 @@ aborts the probe through the existing cleanup path. Rapid allocations can
 still outrun sampling. The VRAM target, locked pins and separate spike test
 remain unchanged.
 
+Since 2026-12-20 the spike test uses the router's resolved `--mmproj` flag
+to decide whether to send an image. A loaded projector alone misses memory
+used while processing pixels. A second sampling window on the same load
+captures image processing and generation. Both peaks include other GPU
+users, so their difference cannot isolate the projector's allocation.
+
 Every number in this repo is for this box. A different card changes the pinned
 splits, and the leaderboard becomes a new baseline.
 
