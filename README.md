@@ -909,6 +909,22 @@ in use. The two states differ, and [`TESTING.md`](TESTING.md), *Background use*,
 keeps a row for each. Every run writes the same row to `workstation.md` in its
 run folder as it starts.
 
+Each runner also writes `manifest.json` beside `workstation.md`. This includes
+each step of a profile. To inspect a run, open its manifest and check these
+fields before comparing scores.
+
+- `run_id` names the UTC run folder. `output_class` is `official` for the
+  default `eval/runs/` root and `scratch` elsewhere. This describes location
+  only. It does not certify a run for comparison.
+- `revision` is Git HEAD and `dirty` covers changes under `eval/`.
+- `models` lists the IDs checked at preflight. Each entry records
+  `prompt_sha256` for the built prompt, `build_info` when reported, selected
+  `launch` flags, and `files` for the base, draft and projector. The file
+  fields are basename, size in bytes and modification time in nanoseconds.
+- A null value or omitted flag means the evidence was unavailable. Consult
+  the suite summary for request overrides. Promotion does not yet compare
+  manifests.
+
 Single runners, for targeted sweeps:
 
 ```bash

@@ -12,6 +12,7 @@ captures from the llama-server router (build 10968, commit 41abbfd59) taken on
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import io
 import json
@@ -937,6 +938,91 @@ class RunStampTests(unittest.TestCase):
     def run_exit_hooks(self):
         for fn, a in self.hooks:
             fn(*a)
+
+    def manifest(self, listing, root=None):
+        responses = [FakeResponse(MODELS_RESPONSE), listing]
+        with mock.patch.object(gw.urllib.request, "urlopen", side_effect=responses) as opened:
+            gw.preflight(["lite:think"])
+            folder = gw.new_run_dir(root or self.out)
+        self.assertEqual([c.args[0] for c in opened.call_args_list], [gw.MODELS_URL] * 2)
+        data = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(data["run_id"], folder.name)
+        return data
+
+    def test_manifest_uses_only_selected_launch_evidence(self):
+        self.patch(gw, "MODELS_DIR", self.out)
+        model = self.out / "lite"
+        model.mkdir()
+        prompt = model / "prompt.txt"
+        prompt.write_text("private fixture")
+        args = ["server", "--temp", "0.2", "--ctx-size", "131072", "--n-cpu-moe", "28",
+                "--cache-type-k", "q4_0", "--no-mmproj-offload", "--other", "omit-me"]
+        files = {"model": "base.gguf", "spec-draft-model": "draft.gguf", "mmproj": "vision.gguf"}
+        for key, name in files.items():
+            (model / name).write_bytes(b"fixture")
+            args.extend(["--" + key, str(model / name)])
+        listing = router_listing("lite", args=args)
+        listing["build_info"] = "b10968-41abbfd59"
+        data = self.manifest(FakeResponse(listing))
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["output_class"], "scratch")
+        self.assertEqual(set(data["models"]), {"lite"})
+        item = data["models"]["lite"]
+        self.assertEqual(item["build_info"], listing["build_info"])
+        self.assertEqual(item["prompt_sha256"], hashlib.sha256(prompt.read_bytes()).hexdigest())
+        self.assertEqual(item["launch"], {"temp": "0.2", "ctx-size": "131072",
+                                         "n-cpu-moe": "28", "cache-type-k": "q4_0",
+                                         "no-mmproj-offload": True})
+        for key, name in files.items():
+            self.assertEqual(item["files"][key], {"name": name, "size": 7,
+                                                   "mtime_ns": (model / name).stat().st_mtime_ns})
+        for private in ("private fixture", str(self.out), "omit-me", "--other"):
+            self.assertNotIn(private, json.dumps(data))
+        prompt.write_text("changed")
+        for name in files.values():
+            (model / name).write_bytes(b"replacement")
+        args[2], args[6] = "0.4", "30"
+        listing["build_info"] = "b11022"
+        changed = self.manifest(FakeResponse(listing))["models"]["lite"]
+        for key in files:
+            self.assertNotEqual(changed["files"][key], item["files"][key])
+        for key in ("prompt_sha256", "build_info"):
+            self.assertNotEqual(changed[key], item[key])
+        for key in ("temp", "n-cpu-moe"):
+            self.assertNotEqual(changed["launch"][key], item["launch"][key])
+
+    def test_manifest_unknowns_and_one_shot_snapshot(self):
+        self.patch(gw, "MODELS_DIR", self.out)
+        self.patch(gw, "REPO_ROOT", self.out)
+        (self.out / "lite").mkdir()
+        (self.out / "lite/prompt.txt").touch()
+        data = self.manifest(FakeResponse(MODELS_RESPONSE), self.out / "eval/runs")
+        self.assertEqual(data["output_class"], "official")
+        self.assertIsNone(data["revision"])
+        self.assertIsNone(data["dirty"])
+        item = data["models"]["lite"]
+        self.assertIsNone(item["build_info"])
+        self.assertIsNone(item["launch"])
+        self.assertIsNone(item["files"]["model"])
+        again = gw.new_run_dir(self.out)
+        self.assertEqual(json.loads((again / "manifest.json").read_text())["models"], {})
+        flaky = self.manifest(OSError("unavailable"))
+        self.assertIsNone(flaky["models"]["lite"]["launch"])
+        self.run_exit_hooks()
+        self.assertFalse(again.exists())
+
+    def test_manifest_revision_and_result_retention(self):
+        self.patch(gw, "REPO_ROOT", self.out)
+        (self.out / ".git").mkdir()
+        for revision, status in (("a" * 40, ""), ("b" * 40, " M eval/run-speed.py")):
+            with mock.patch.object(gw.subprocess, "check_output", side_effect=[revision, status]):
+                run = gw.new_run_dir(self.out)
+            (run / "summary.md").touch()
+            self.run_exit_hooks()
+            data = json.loads((run / "manifest.json").read_text())
+            self.assertEqual(data["revision"], revision)
+            self.assertIs(data["dirty"], bool(status))
+            self.assertNotIn("run-speed.py", json.dumps(data))
 
     def test_a_locked_start_is_recorded_as_the_tools_table(self):
         text = self.stamp(gw.new_run_dir(self.out))

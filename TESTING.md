@@ -295,7 +295,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 
 | File | Covers |
 |---|---|
-| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp of a new run folder, `paired_note()` and the head-to-head section in each of the five runner summaries |
+| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp, `manifest.json` preflight evidence, privacy, snapshot reuse prevention and aborted-run cleanup, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
 | `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), each task type's drawing (bars at their value, table and digit ink whole, squares by area, two charts differing only where marked), every default task (the right answer passes, one wrong value anywhere fails, the right value as the wrong type fails), the refusal of a text-only model, and the `run-vision.py` summary |

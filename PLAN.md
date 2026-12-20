@@ -225,6 +225,23 @@ model *through* the stack, so a prompt edit that silently breaks a rule passes
 all of them. The stack is what this repo builds, so it gets its own regression
 suite.
 
+Each runner process hands its preflight evidence to the next run directory
+once. The gateway filters the existing router listing to the requested model
+IDs, including any judges passed to preflight. It resolves `:think` to the
+underlying ID. Each profile step launches a runner and gets its own snapshot.
+This avoids a second probe that could load a model before a timed cold start.
+A fresh preflight discards any unused snapshot. Exit cleanup removes both
+metadata files when a run has produced no other files.
+
+Version 1 of `manifest.json` records the run directory name, output class,
+Git revision, whether `eval/` has working tree changes, and model evidence.
+The gateway hashes the complete built prompt, including its build header.
+It records weight filenames, sizes and modification times to avoid reading
+gigabytes of weights per run. Matching metadata cannot prove identical bytes.
+Launch arguments describe configured settings. A runner can override them
+or substitute another system prompt. Unknown settings stay unknown, and
+the manifest contains no prompt text, full paths or raw argument lists.
+
 The leaderboard selects the newest summary per suite in `eval/runs/`. A routine
 persona check could therefore replace a comparison result. The Make targets
 and pre-commit hook default to `.scratch/persona/` so verification stays

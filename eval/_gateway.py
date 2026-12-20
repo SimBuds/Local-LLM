@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import base64
+import hashlib
 import http.client
 import json
 import math
@@ -298,6 +299,61 @@ def server_up(timeout: int = 5) -> bool:
         return False
 
 
+# Each runner process preflights one lineup before creating its run directory.
+# Keep only the filtered evidence, never the full router response.
+_pending_models: dict[str, dict] = {}
+
+
+def _model_identity(name: str, entry: dict, build: str | None) -> dict:
+    """Snapshot the built prompt and the router's declared launch settings."""
+    status = entry.get("status")
+    args = status.get("args") if isinstance(status, dict) else None
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        args = []
+    files: dict[str, dict | None] = dict.fromkeys(("model", "spec-draft-model", "mmproj"))
+    launch = {}
+    for i, arg in enumerate(args):
+        if not arg.startswith("--"):
+            continue
+        key, _, value = arg[2:].partition("=")
+        if key == "no-mmproj-offload":
+            if value in ("", "true", "false"):
+                launch[key] = value != "false"
+            continue
+        if not value and i + 1 < len(args):
+            value = args[i + 1]
+        if not value or value.startswith("--"):
+            continue
+        if key in files:
+            path = Path(value)
+            info = {"name": path.name, "size": None, "mtime_ns": None}
+            if path.is_absolute():
+                try:
+                    stat = path.stat()
+                except (OSError, ValueError):
+                    pass
+                else:
+                    info.update(size=stat.st_size, mtime_ns=stat.st_mtime_ns)
+            files[key] = info
+        elif key in {"ctx-size", "n-cpu-moe", "n-gpu-layers", "temp", "top-p", "top-k",
+                     "min-p", "presence-penalty", "repeat-penalty", "spec-draft-n-max",
+                     "ubatch-size", "cache-ram", "parallel"}:
+            if re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?", value):
+                launch[key] = value
+        elif key in {"cache-type-k", "cache-type-v", "fit", "spec-type", "flash-attn",
+                     "load-mode"} and re.fullmatch(r"[a-z0-9_-]+", value):
+            launch[key] = value
+    build = entry.get("build_info") or build
+    if not isinstance(build, str) or not re.fullmatch(r"b?[0-9]+(?:-[0-9a-f]+)?", build):
+        build = None
+    try:
+        prompt = hashlib.sha256((MODELS_DIR / name / "prompt.txt").read_bytes()).hexdigest()
+    except (OSError, ValueError):
+        prompt = None
+    return {"build_info": build, "prompt_sha256": prompt, "files": files,
+            "launch": launch or None}
+
+
 def preflight(models: list[str]) -> None:
     """Abort before generating if the server is down or a model is not servable.
 
@@ -305,17 +361,21 @@ def preflight(models: list[str]) -> None:
     Mirrors build-common.sh's GGUF preflight: fail loudly and early rather than
     leaving artifacts that look like a completed run.
     """
+    _pending_models.clear()
     if not server_up():
         raise SystemExit(
             f"ERROR: no llama-server router at {LLM_URL}.\n"
             f"  Start it:  make serve")
+    names = [resolve_model(s)[0] for s in models]
     try:
         with urllib.request.urlopen(MODELS_URL, timeout=10) as resp:
-            have = {m.get("id", "") for m in
-                    json.loads(resp.read().decode("utf-8")).get("data", [])}
+            listing = json.loads(resp.read().decode("utf-8"))
+            have = {m.get("id", ""): m for m in listing.get("data", [])}
     except Exception:  # noqa: BLE001
-        return  # server answered once; don't block a run on a flaky model listing
-    names = [resolve_model(s)[0] for s in models]
+        # Preserve preflight's tolerance for an unavailable second listing.
+        for name in names:
+            _pending_models[name] = _model_identity(name, {}, None)
+        return
     missing = [m for m in names if m not in have]
     if missing:
         raise SystemExit(
@@ -328,6 +388,8 @@ def preflight(models: list[str]) -> None:
             f"ERROR: no built prompt stack (models/<name>/prompt.txt) for: "
             f"{', '.join(unbuilt)}\n"
             f"  Build them:  make build")
+    for name in dict.fromkeys(names):
+        _pending_models[name] = _model_identity(name, have[name], listing.get("build_info"))
 
 
 class DeadServer(SystemExit):
@@ -551,6 +613,7 @@ def prompt_tok_per_s(meta: dict) -> float:
 
 # Each run folder records what the workstation was doing when the run began.
 WORKSTATION_FILE = "workstation.md"
+MANIFEST_FILE = "manifest.json"
 # One reading: long enough to measure a CPU share, short enough not to be felt.
 STAMP_INTERVAL_S = 1.0
 
@@ -564,8 +627,32 @@ def new_run_dir(out_root: Path) -> Path:
         n += 1
     run_dir.mkdir(parents=True)
     atexit.register(_prune_empty_dirs, run_dir)
+    models = _pending_models.copy()
+    _pending_models.clear()
     stamp_workstation(run_dir)
+    _write_manifest(run_dir, models)
     return run_dir
+
+
+def _write_manifest(run_dir: Path, models: dict) -> None:
+    """Record what was known at preflight, including an explicit unknown revision."""
+    revision = dirty = None
+    if (REPO_ROOT / ".git").exists():
+        git = ["git", "--no-optional-locks", "-C", str(REPO_ROOT)]
+        try:
+            head = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True, timeout=5)
+            if re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head.strip()):
+                revision = head.strip()
+            dirty = bool(subprocess.check_output(
+                git + ["status", "--porcelain", "--", "eval"], timeout=5))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    official = run_dir.parent.resolve() == (REPO_ROOT / "eval/runs").resolve()
+    manifest = {"version": 1, "run_id": run_dir.name,
+                "output_class": "official" if official else "scratch",
+                "revision": revision, "dirty": dirty, "models": models}
+    (run_dir / MANIFEST_FILE).write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def stamp_workstation(run_dir: Path) -> None:
@@ -595,12 +682,12 @@ def _prune_empty_dirs(run_dir: Path) -> None:
     with anything in it, so written results are never touched, and the walk never
     climbs above `run_dir` to the out_root the caller passed.
 
-    The workstation stamp alone is not a result: when it is the only file the
-    run wrote, it goes too, so an aborted run still leaves nothing.
+    Neither metadata file counts as a result on its own.
     """
-    stamp = run_dir / WORKSTATION_FILE
-    if not any(f.is_file() and f != stamp for f in run_dir.rglob("*")):
-        stamp.unlink(missing_ok=True)
+    metadata = {run_dir / WORKSTATION_FILE, run_dir / MANIFEST_FILE}
+    if not any(f.is_file() and f not in metadata for f in run_dir.rglob("*")):
+        for path in metadata:
+            path.unlink(missing_ok=True)
     dirs = sorted((d for d in run_dir.rglob("*") if d.is_dir()),
                   key=lambda d: len(d.parts), reverse=True)
     for d in [*dirs, run_dir]:
