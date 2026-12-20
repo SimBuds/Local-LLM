@@ -27,6 +27,7 @@ writes.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tempfile
@@ -112,7 +113,126 @@ def parse_table(text: str) -> list[dict[str, str]]:
     return []
 
 
-def newest_runs(pin: str | None) -> dict[str, tuple[str, Path]]:
+def _read_manifest(path: Path) -> dict | None:
+    """Only an absent manifest is legacy. A damaged one cannot certify a run."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from exc
+
+    invalid = ValueError(f"invalid benchmark manifest: {path}")
+    if (not isinstance(data, dict) or type(data.get("version")) is not int
+            or data["version"] != 1 or data.get("run_id") != path.parent.name
+            or data.get("output_class") not in ("official", "scratch")
+            or not isinstance(data.get("models"), dict)
+            or not isinstance(data.get("dirty"), (bool, type(None)))):
+        raise invalid
+    revision = data.get("revision")
+    if revision is not None and (not isinstance(revision, str)
+                                 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision)):
+        raise invalid
+    for name, item in data["models"].items():
+        if not name or not isinstance(item, dict):
+            raise invalid
+        for key, pattern in (("prompt_sha256", r"[0-9a-f]{64}"),
+                             ("build_info", r"b?[0-9]+(?:-[0-9a-f]+)?")):
+            value = item.get(key)
+            if value is not None and (not isinstance(value, str) or not re.fullmatch(pattern, value)):
+                raise invalid
+        flags = item.get("launch")
+        if flags is not None:
+            if not isinstance(flags, dict):
+                raise invalid
+            for key, value in flags.items():
+                if key == "no-mmproj-offload":
+                    if not isinstance(value, bool):
+                        raise invalid
+                elif not key or not isinstance(value, str) or not value:
+                    raise invalid
+        files = item.get("files")
+        if not isinstance(files, dict):
+            raise invalid
+        for key, info in files.items():
+            if key not in ("model", "spec-draft-model", "mmproj"):
+                raise invalid
+            if info is None:
+                continue
+            if (not isinstance(info, dict) or not isinstance(info.get("name"), str)
+                    or not info["name"] or "/" in info["name"]):
+                raise invalid
+            for field in ("size", "mtime_ns"):
+                value = info.get(field)
+                if value is not None and (type(value) is not int or (field == "size" and value < 0)):
+                    raise invalid
+    return data
+
+
+def _compatibility_warnings(parsed: dict, manifests: dict) -> list[str]:
+    """Compare each known field across all runs, even across gaps in evidence."""
+    legacy, incomplete, dirty = [], set(), []
+    revisions, lineups = set(), set()
+    known = {}
+    coverage = {}
+    for suite, entry in parsed.items():
+        label = SUITES[suite][0]
+        lineups.add(frozenset(entry["rows"]))
+        manifest = manifests[entry["stamp"]]
+        if manifest is None:
+            legacy.append(label)
+            continue
+        if manifest.get("revision"):
+            revisions.add(manifest["revision"])
+        if not manifest.get("revision") or manifest.get("dirty") is None:
+            incomplete.add(label)
+        if manifest.get("dirty"):
+            dirty.append(label)
+        # Preflight includes judges. A ranked :think variant uses the base ID.
+        evidence = manifest["models"]
+        if any(spec.removesuffix(":think") not in evidence for spec in entry["rows"]):
+            incomplete.add(label)
+        for model, item in evidence.items():
+            fields = {k: item.get(k) for k in ("build_info", "prompt_sha256")}
+            flags = item.get("launch") or {}
+            fields.update({f"launch.{k}": v for k, v in flags.items()})
+            if (not item["files"].get("model") or not {"ctx-size", "temp"} <= flags.keys()
+                    or not {"n-gpu-layers", "n-cpu-moe"} & flags.keys()):
+                incomplete.add(label)
+            for kind, info in item["files"].items():
+                if info:
+                    for key in ("name", "size", "mtime_ns"):
+                        fields[f"files.{kind}.{key}"] = info.get(key)
+            # A flag or sidecar reported by only some runs is uncertain.
+            available = {key for key, value in fields.items() if value is not None}
+            previous, source = coverage.setdefault(model, (available, label))
+            if available != previous:
+                incomplete.update((source, label))
+            for key, value in fields.items():
+                if value is None:
+                    incomplete.add(label)
+                    continue
+                prior, other = known.setdefault((model, key), (value, suite))
+                if value != prior:
+                    raise ValueError(f"incompatible {model} {key} in {other} "
+                                     f"({parsed[other]['stamp']}) and {suite} ({entry['stamp']})")
+
+    warnings = []
+    if legacy:
+        affected = "all suites" if len(legacy) == len(parsed) else ", ".join(legacy)
+        warnings.append("Unverified results without manifests for " + affected)
+    if incomplete:
+        warnings.append("Incomplete benchmark evidence for " + ", ".join(sorted(incomplete)))
+    if len(lineups) > 1:
+        warnings.append("Different model lineups across suites")
+    if len(revisions) > 1:
+        warnings.append("Different Git revisions across suites")
+    if dirty:
+        warnings.append("Uncommitted evaluation changes for " + ", ".join(dirty))
+    return warnings
+
+
+def newest_runs(pin: str | None, *, manifests: dict | None = None) -> dict[str, tuple[str, Path]]:
     """suite -> (run stamp, summary path), newest run per suite.
 
     Only directories containing a recognized summary participate in selection.
@@ -120,6 +240,8 @@ def newest_runs(pin: str | None) -> dict[str, tuple[str, Path]]:
     found: dict[str, tuple[str, Path]] = {}
     if not RUNS.is_dir():
         return found
+    if manifests is None:
+        manifests = {}
     candidates = []
     for run in RUNS.iterdir():
         if not run.is_dir() or (pin is not None and run.name != pin):
@@ -142,6 +264,13 @@ def newest_runs(pin: str | None) -> dict[str, tuple[str, Path]]:
                     continue
             except (OSError, UnicodeError) as exc:
                 raise ValueError(f"cannot read {path}: {exc}") from exc
+            if stamp not in manifests:
+                manifests[stamp] = _read_manifest(path.parent.parent / "manifest.json")
+            manifest = manifests[stamp]
+            if manifest is not None and manifest["output_class"] == "scratch":
+                if pin is not None:
+                    raise ValueError(f"cannot promote scratch run {stamp}")
+                continue
             found[suite] = (stamp, path)
             break
     return found
@@ -175,7 +304,8 @@ def metric(row: dict[str, str], prefs: tuple[str, ...]) -> str:
 
 def build_block(pin: str | None) -> tuple[str, list[str]]:
     """Return (markdown block, warnings)."""
-    runs = newest_runs(pin)
+    manifests = {}
+    runs = newest_runs(pin, manifests=manifests)
     warnings: list[str] = []
     if not runs:
         where = f"run {pin}" if pin else str(RUNS)
@@ -209,6 +339,9 @@ def build_block(pin: str | None) -> tuple[str, list[str]]:
             if name not in models:
                 models.append(name)
 
+    notices = _compatibility_warnings(parsed, manifests)
+    warnings.extend(notices)
+
     # Staleness guard. "Newest per suite" silently mixes a fresh speed run with a
     # learn run from two base swaps ago — which is the exact drift this script was
     # written to kill, reintroduced one level down. A suite whose run began more
@@ -230,6 +363,8 @@ def build_block(pin: str | None) -> tuple[str, list[str]]:
     L += [f"_Generated by `./eval/promote.py` from "
           f"{'run ' + stamps[0] if len(stamps) == 1 else f'{len(stamps)} runs, {stamps[0]}–{stamps[-1]}'} "
           f"(`eval/runs/`). Do not hand-edit: re-run the script._", ""]
+    if notices:
+        L += ["> **Comparison notes.** " + ". ".join(notices) + ".", ""]
     if stale:
         L += [f"> ⚠ **Mixed run dates.** {len(stale)} suite(s) below "
               f"(_{', '.join(SUITES[s][0] for s in stale)}_) come from a run that began "

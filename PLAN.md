@@ -247,6 +247,20 @@ persona check could therefore replace a comparison result. The Make targets
 and pre-commit hook default to `.scratch/persona/` so verification stays
 separate. An explicit `OUT_ROOT` can still select the comparison directory.
 
+Promotion compares the selected runs by router model ID, including judges.
+A known difference in file metadata, built prompt digest, runtime build or a
+shared launch setting stops the update. Comparing each field independently
+keeps an unknown value in one run from hiding a conflict between two others.
+The built prompt includes its timestamp, so even a rebuild can change its
+digest. A conflict identifies differing recorded inputs, not a measured
+effect on scores.
+
+Missing manifests leave historical results visible with an unverified notice.
+Missing evidence, different model lineups, different revisions and uncommitted
+evaluation changes produce warnings. The 12-hour age check remains independent.
+Automatic selection skips scratch manifests. Malformed candidate manifests and
+explicit scratch pins stop promotion before any README write.
+
 The tool suite exists because the editor-agent pick rested on prompt-ingest
 speed, which says nothing about whether a model calls the right function or uses
 what the function returned. Its scoring is deterministic, and its tool results

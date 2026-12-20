@@ -12,6 +12,7 @@ the README says.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,103 @@ class PromotionCliTests(RunsDirCase):
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertIn(diagnostic, result.stderr)
                 self.assertNotIn(promote.START, result.stdout)
+
+    def manifest(self, stamp):
+        files = {k: {"name": k + ".gguf", "size": 20, "mtime_ns": 123}
+                 for k in ("model", "spec-draft-model", "mmproj")}
+        model = {"build_info": "b123", "prompt_sha256": "a" * 64, "files": files,
+                 "launch": {"temp": "0.2", "ctx-size": "131072", "n-cpu-moe": "28"}}
+        data = {"version": 1, "run_id": stamp, "output_class": "official",
+                "revision": "b" * 40, "dirty": False, "models": {"lite": model}}
+        path = self.runs / stamp / "manifest.json"
+        path.write_text(json.dumps(data))
+        return path, data
+
+    def test_legacy_and_mixed_lineups_remain_visible(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.write(self.STAMP, "code", "Passed", "4/5")
+        path = self.runs / self.STAMP / "code/summary.md"
+        path.write_text(path.read_text().replace("lite", "qwen"))
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("Unverified", "Different model lineups"):
+            self.assertIn(text, self.readme.read_text())
+            self.assertIn(text, result.stderr)
+        self.assertIn("4/5", self.readme.read_text())
+
+    def test_scratch_is_skipped_and_cannot_be_pinned(self):
+        later = self.STAMP + "-1"
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.write(later, "speed", "Gen tok/s", "99")
+        path, data = self.manifest(later)
+        data["output_class"] = "scratch"
+        path.write_text(json.dumps(data))
+        result = self.cli("--dry-run")
+        self.assertIn(self.STAMP + "/speed", result.stdout)
+        self.assertNotIn(later, result.stdout)
+        self.assert_rejected("scratch", "--run", later)
+
+    def test_invalid_manifest_stops_promotion(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        path, data = self.manifest(self.STAMP)
+        for raw in ("{", "[]", "{}", json.dumps(dict(data, version=2)),
+                    json.dumps(dict(data, run_id="wrong")), json.dumps(dict(data, dirty=1)),
+                    json.dumps(dict(data, models={"lite": []})),
+                    json.dumps(data).replace('"size": 20', '"size": -1'),
+                    json.dumps(data).replace('"temp": "0.2"', '"temp": true'),
+                    json.dumps(data).replace('"size": 20', '"size": "bad"')):
+            with self.subTest(raw=raw):
+                path.write_text(raw)
+                self.assert_rejected(str(path))
+
+    def test_conflicting_known_inputs_block_all_modes(self):
+        later = self.STAMP + "-1"
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.write(later, "code", "Passed", "4/5")
+        self.manifest(self.STAMP)
+        for field, value in (("prompt_sha256", "c" * 64), ("build_info", "b124"),
+                             ("files.model.name", "other.gguf"), ("files.mmproj.size", 30),
+                             ("files.spec-draft-model.mtime_ns", 456),
+                             ("launch.temp", "0.4"), ("launch.n-cpu-moe", "22")):
+            with self.subTest(field=field):
+                path, data = self.manifest(later)
+                item = data["models"]["lite"]
+                *parents, key = field.split(".")
+                for parent in parents:
+                    item = item[parent]
+                item[key] = value
+                path.write_text(json.dumps(data))
+                self.assert_rejected(field)
+        pinned = self.cli("--run", later, "--dry-run")
+        self.assertEqual(pinned.returncode, 0, pinned.stderr)
+        self.assertIn("4/5", pinned.stdout)
+
+    def test_missing_launch_evidence_is_visible_even_for_a_pin(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        path, data = self.manifest(self.STAMP)
+        data["models"]["lite"]["launch"] = {"ctx-size": "131072"}
+        path.write_text(json.dumps(data))
+        result = self.cli("--run", self.STAMP, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Incomplete", result.stdout)
+
+    def test_matching_inputs_and_uncertain_evidence(self):
+        later = self.STAMP + "-1"
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.write(later, "code", "Passed", "4/5")
+        self.manifest(self.STAMP)
+        path, data = self.manifest(later)
+        result = self.cli("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        data.update(revision="c" * 40, dirty=True)
+        data["models"]["lite"]["build_info"] = None
+        path.write_text(json.dumps(data))
+        result = self.cli("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("Incomplete", "Different Git revisions", "Uncommitted"):
+            self.assertIn(text, result.stdout)
+            self.assertIn(text, result.stderr)
 
     def test_failed_write(self):
         self.write(self.STAMP, "speed", "Gen tok/s", "80")
