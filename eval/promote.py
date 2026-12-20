@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -319,7 +320,20 @@ def main() -> int:
     if updated == current:
         print("README.md leaderboard already up to date")
         return 0
-    README.write_text(updated, encoding="utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=README.parent,
+                                         prefix=".README.md.", delete=False) as output:
+            temporary = Path(output.name)
+            output.write(updated)
+        temporary.chmod(README.stat().st_mode & 0o7777)
+        temporary.replace(README)
+    except OSError as exc:
+        print(f"promotion stopped: cannot replace {README}: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     print(f"README.md leaderboard updated from {RUNS}")
     return 0
 

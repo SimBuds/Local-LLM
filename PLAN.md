@@ -74,12 +74,26 @@ ordered names and contents of the Markdown files selected for assembly.
 Using the same file selection for both operations catches deletions and
 backdated edits without hashing the weights or recording private text in stamps.
 
-A missing output or an empty stamp triggers a rebuild. The builder clears
-the stamp before writing outputs and saves the fingerprint after all three
-writes succeed. A builder newer than its stamp also triggers a rebuild to
+A missing output or an empty stamp triggers a rebuild. A builder newer
+than its stamp also triggers a rebuild to
 keep the freshness check in `add-model --refit` valid. Make always rejoins
 `server.ini` and the per-model presets, so shared sampler edits need no prompt
 rebuild.
+
+### Replacing generated files safely
+
+Builders prepare each model's files in a private directory beside the outputs.
+A failed write leaves the previous files in place. Once all writes succeed,
+the builder moves the old stamp aside, replaces each output by rename and
+publishes the new stamp last. An interruption between renames can leave files
+from different builds. The missing stamp forces a retry on the next build.
+
+Make stages the combined preset and the deployment copy beside their respective
+destinations. Leaderboard promotion stages the README in its own directory.
+Each replacement preserves the existing file's permission bits. Readers see
+a complete old or new file at each output path. This guarantee applies to
+individual files and does not cover power loss. An uncatchable termination
+can leave temporary files behind.
 
 ### One shared sampler baseline
 

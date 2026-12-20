@@ -76,6 +76,55 @@ source ./build-common.sh
         self.make_build(env)
         return env
 
+    def test_failed_writes(self):
+        env = self.incremental_fixture()
+        deploy = self.root / "deployed"
+        deploy.mkdir()
+        (deploy / "models.ini").write_text("prior deployment")
+        (self.root / "memory/user.md").write_text("changed profile")
+        (self.root / "server.ini").write_text("version = 2")
+        env["PATH"] = f"{self.root}:{env['PATH']}"
+        for command, folder in (("awk", "models/a"), ("cat", "models"), ("cp", "deployed")):
+            with self.subTest(command=command):
+                stub = self.root / command
+                output = ' > "$2"' if command == "cp" else ""
+                stub.write_text(f"#!/bin/sh\necho partial{output}\necho injected >&2\nexit 7\n")
+                stub.chmod(0o755)
+                directory = self.root / folder
+                before = {p.name: p.read_bytes() if p.is_file() else None
+                          for p in directory.iterdir()}
+                result = subprocess.run(["make", "deploy", f"DEPLOY_DIR={deploy}"],
+                                        cwd=self.root, env=env, capture_output=True,
+                                        text=True, timeout=60)
+                stub.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("injected", result.stderr)
+                self.assertEqual(set(before), {p.name for p in directory.iterdir()})
+                for name, data in before.items():
+                    if data is not None:
+                        self.assertEqual((directory / name).read_bytes(), data, name)
+
+    def test_atomic_replacement(self):
+        env = self.incremental_fixture()
+        deploy = self.root / "deployed"
+        args = ["make", "deploy", f"DEPLOY_DIR={deploy}"]
+        subprocess.run(args, cwd=self.root, env=env, check=True, capture_output=True, timeout=60)
+        models = self.root / "models"
+        paths = [models / "models.ini", deploy / "models.ini", *(models / "a").iterdir()]
+        for path in paths:
+            path.chmod(0o640)
+        original = {p: p.stat().st_ino for p in paths}
+        (self.root / "memory/user.md").write_text("new profile")
+        (self.root / "server.ini").write_text("version = 2\n")
+        subprocess.run(args, cwd=self.root, env=env, check=True, capture_output=True, timeout=60)
+        self.assertIn("new profile", (models / "a/prompt.txt").read_text())
+        self.assertEqual((deploy / "models.ini").read_bytes(), (models / "models.ini").read_bytes())
+        self.assertIn("version = 2", (deploy / "models.ini").read_text())
+        for path, inode in original.items():
+            with self.subTest(path=path.name):
+                self.assertNotEqual(path.stat().st_ino, inode)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
     def test_incremental_build(self):
         env = self.incremental_fixture()
         models = self.root / "models"

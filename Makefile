@@ -47,6 +47,20 @@ all: build
 
 build: models/models.ini
 
+# Stage beside the target so the final rename stays on one filesystem.
+# The private directory lets cat and cp keep their usual new-file permissions.
+define write_preset
+	@set -eu; \
+	dest="$(1)"; \
+	stage=$$(mktemp -d "$${dest%/*}/.models.ini.XXXXXXXX"); \
+	test -d "$$stage"; \
+	trap 'if [ -f "$$stage/models.ini" ]; then rm -- "$$stage/models.ini"; fi; rmdir -- "$$stage"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	$(2); \
+	if [ -f "$$dest" ]; then chmod --reference="$$dest" "$$stage/models.ini"; fi; \
+	mv -T -- "$$stage/models.ini" "$$dest"
+endef
+
 # The router reads one preset file: the shared [*] settings, then one section
 # per model. A running server does not reload it — restart `make serve`.
 #
@@ -65,7 +79,7 @@ models/models.ini: server.ini $(STAMPS) FORCE
 	  n=$$(basename "$$d"); \
 	  case " $(MODELS) " in *" $$n "*) ;; *) echo "=== removing models/$$n (no build-$$n) ==="; rm -rf -- "models/$$n" ;; esac; \
 	done
-	cat server.ini $(PRESETS) > $@
+	$(call write_preset,$@,cat server.ini $(PRESETS) > "$$stage/models.ini")
 
 FORCE:
 
@@ -78,8 +92,8 @@ models/%/.built: build-% build-common.sh FORCE
 # never reaches the apps that depend on it. Restart the service after deploying.
 # The restart returns before the router listens, so the check after it waits.
 deploy: models/models.ini
-	mkdir -p $(DEPLOY_DIR)
-	cp models/models.ini $(DEPLOY_DIR)/models.ini
+	mkdir -p "$(DEPLOY_DIR)"
+	$(call write_preset,$(DEPLOY_DIR)/models.ini,cp models/models.ini "$$stage/models.ini")
 	@echo "deployed to $(DEPLOY_DIR)/models.ini, now: systemctl --user restart llama-server && ./scripts/llm status --wait 60"
 
 # --models-max 1 keeps one model resident at a time, so each gets the whole card

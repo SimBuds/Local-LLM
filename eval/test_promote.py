@@ -82,6 +82,33 @@ class PromotionCliTests(RunsDirCase):
                 self.assertIn(diagnostic, result.stderr)
                 self.assertNotIn(promote.START, result.stdout)
 
+    def test_failed_write(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        before = set(self.readme.parent.iterdir())
+        # Limit only this scratch process. Ignore SIGXFSZ so the write raises OSError.
+        script = """import resource, runpy, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (32, 32))
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", script, str(self.script)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("File too large", result.stderr)
+        self.assertEqual(self.readme.read_bytes(), self.original)
+        self.assertEqual(set(self.readme.parent.iterdir()), before)
+
+    def test_atomic_replacement(self):
+        self.write(self.STAMP, "speed", "Gen tok/s", "80")
+        self.readme.chmod(0o640)
+        inode = self.readme.stat().st_ino
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.readme.stat().st_ino, inode)
+        self.assertEqual(self.readme.stat().st_mode & 0o777, 0o640)
+        self.assertIn("80", self.readme.read_text())
+
     def test_no_runs_or_missing_pin(self):
         self.assert_rejected("no runs found")
         self.write(self.STAMP, "speed", "Gen tok/s", "80")

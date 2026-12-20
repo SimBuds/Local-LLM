@@ -97,8 +97,18 @@ if [[ ${1:-} == --if-changed && -f $STAMP && ! $0 -nt $STAMP &&
   exit 0
 fi
 
-# A failed rewrite must never leave a matching stamp beside partial outputs.
-: > "$STAMP"
+# Prepare the entire model before publishing any of its files.
+stage=$(mktemp -d "$OUT_DIR/.build.XXXXXXXX")
+[[ -d $stage ]]
+cleanup_stage() {
+  local path
+  for path in "$stage"/{system.txt,prompt.txt,preset.ini,.built,previous}; do
+    if [[ -f $path ]]; then rm -- "$path"; fi
+  done
+  rmdir -- "$stage"
+}
+trap cleanup_stage EXIT
+trap 'exit 1' HUP INT TERM
 
 {
   echo "=== SYSTEM METADATA ==="
@@ -114,14 +124,14 @@ fi
     echo "--- END FILE: $rel ---"
     echo
   done
-} > "$SYSTEM_FILE"
+} > "$stage/system.txt"
 
 # llama-server has no baked-in system prompt, so clients send prompt.txt as the
 # system message on every request. Strip per-file provenance markers from what the
 # model receives — it recites them ("Constraints from prompts/..."); they exist
 # only for human debugging in system.txt. Markdown headers in each file preserve
 # section structure.
-grep -vE '^--- (START|END) FILE: .* ---$' "$SYSTEM_FILE" > "$PROMPT_FILE"
+grep -vE '^--- (START|END) FILE: .* ---$' "$stage/system.txt" > "$stage/prompt.txt"
 
 {
   echo "[$MODEL_NAME]"
@@ -129,8 +139,23 @@ grep -vE '^--- (START|END) FILE: .* ---$' "$SYSTEM_FILE" > "$PROMPT_FILE"
   for p in "${PARAMS[@]}"; do echo "$p"; done
   for l in "${LOAD[@]}"; do echo "$l"; done
   echo
-} > "$PRESET_FILE"
-printf '%s\n' "$fingerprint" > "$STAMP"
+} > "$stage/preset.ini"
+printf '%s\n' "$fingerprint" > "$stage/.built"
+
+for file in system.txt prompt.txt preset.ini .built; do
+  if [[ -f $OUT_DIR/$file ]]; then
+    chmod --reference="$OUT_DIR/$file" "$stage/$file"
+  fi
+done
+
+# Invalidate the old stamp before the first rename. If a rename fails, the
+# missing stamp forces the next build to finish the set.
+if [[ -f $STAMP ]]; then
+  mv -T -- "$STAMP" "$stage/previous"
+fi
+for file in system.txt prompt.txt preset.ini .built; do
+  mv -T -- "$stage/$file" "$OUT_DIR/$file"
+done
 
 echo
 echo "✓ Built $MODEL_NAME from $BASE_MODEL"
