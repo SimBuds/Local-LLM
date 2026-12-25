@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""agent: chat with a local model that can list, read and write files in one folder.
+
+  ./scripts/agent --workspace DIR [--model NAME]
+
+Type a message and press Enter. `/new` starts the conversation over, and `/quit`
+or Ctrl-D leaves. Nothing is kept between runs.
+
+The model gets three tools: list_files, read_file and write_file. Each one runs
+a fixed program inside the bubblewrap sandbox from eval/_gateway.py, with the
+workspace as the only writable path and no network. The model never writes the
+command that runs. There is no shell tool.
+
+Tied to this repo on purpose, unlike scripts/llm: it calls the router through
+eval/_gateway.py and reuses the loop in eval/run-agent.py. LLM_URL overrides the
+router address (default http://localhost:8080).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+import time
+import urllib.error
+from pathlib import Path, PurePosixPath
+
+EVAL = Path(__file__).resolve().parent.parent / "eval"
+sys.path.insert(0, str(EVAL))
+import _gateway as gw  # noqa: E402
+
+# run-agent.py owns the loop. Its name has a hyphen, so it is loaded by path, the
+# way eval/run-pi.py loads it.
+_spec = importlib.util.spec_from_file_location("run_agent", EVAL / "run-agent.py")
+agent = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("run_agent", agent)   # @dataclass resolves its module here
+_spec.loader.exec_module(agent)
+
+PROMPT = (EVAL / "prompts" / "agent-chat.md").read_text(encoding="utf-8")
+DEFAULT_MODEL = "qwen4"   # README, Current picks: the everyday driver
+MAX_STEPS = 25            # model replies in one turn, tool calls included
+TURN_WALL_S = 600         # wall clock for one turn
+GEN_TIMEOUT = 300         # one model reply, a cold load included
+TOOL_TIMEOUT = 30         # one file tool
+READ_MAX = 32 * 1024      # bytes of one file the model may read
+LIST_MAX = 200            # entries of one folder shown
+
+_PATH = {"type": "string", "description": "Path inside the workspace, relative to it."}
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "list_files",
+        "description": "List one folder of the workspace. Folders end in /.",
+        "parameters": {"type": "object", "properties": {"path": {
+            "type": "string", "description": "Folder inside the workspace. Default: the top."}}}}},
+    {"type": "function", "function": {
+        "name": "read_file",
+        "description": f"Return the text of one file, up to {READ_MAX} bytes.",
+        "parameters": {"type": "object", "properties": {"path": _PATH}, "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "write_file",
+        "description": "Create a file or replace all of it. Missing folders are created.",
+        "parameters": {"type": "object", "properties": {
+            "path": _PATH, "content": {"type": "string", "description": "The whole new text."}},
+            "required": ["path", "content"]}}},
+]
+
+# Runs inside the sandbox as `python -I -c HELPER op path`, with the workspace as
+# the working directory. -I keeps a json.py or site file planted in the workspace
+# from being imported. The sandbox already hides everything outside the workspace
+# but its own /usr, /proc, /dev and a throwaway /tmp, and a symlink can still
+# point at those. So each path is resolved and must stay inside the workspace:
+# otherwise a write through such a link would report success and keep nothing.
+HELPER = r"""
+import os, sys
+op, rel, read_max, list_max = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+root = os.path.realpath(os.getcwd())
+target = os.path.realpath(os.path.join(root, rel))
+def fail(msg):
+    print(msg)
+    sys.exit(1)
+if target != root and not target.startswith(root + os.sep):
+    fail(f"{rel} leads outside the workspace")
+if op == "list":
+    if not os.path.isdir(target):
+        fail(f"{rel} is not a folder" if os.path.exists(target) else f"{rel} does not exist")
+    names = sorted(os.listdir(target))
+    for name in names[:list_max]:
+        full = os.path.join(target, name)
+        if os.path.isdir(full):
+            print(name + "/")
+        else:
+            print(f"{name}  ({os.lstat(full).st_size} bytes)")
+    if len(names) > list_max:
+        print(f"[{len(names) - list_max} more not shown]")
+    if not names:
+        print("[empty folder]")
+elif op == "read":
+    if os.path.isdir(target):
+        fail(f"{rel} is a folder, not a file")
+    if not os.path.isfile(target):
+        fail(f"{rel} does not exist")
+    size = os.path.getsize(target)
+    if size > read_max:
+        fail(f"{rel} is {size} bytes, over the {read_max} byte limit")
+    data = open(target, "rb").read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        fail(f"{rel} is not a text file")
+    if "\x00" in text:
+        fail(f"{rel} is not a text file")
+    sys.stdout.write(text)
+elif op == "write":
+    if os.path.isdir(target):
+        fail(f"{rel} is a folder, not a file")
+    data = sys.stdin.buffer.read()
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        fail(f"could not write {rel}: {e.strerror}")
+    print(f"wrote {len(data)} bytes to {rel}")
+"""
+
+OPS = {"list_files": "list", "read_file": "read", "write_file": "write"}
+
+
+def check_workspace(text: str) -> str:
+    """The workspace as an absolute path. Exits when the folder must not be used."""
+    path = Path(text).expanduser().resolve()
+    if not path.exists():
+        raise SystemExit(f"ERROR: workspace {path} does not exist. Create the folder first.")
+    if not path.is_dir():
+        raise SystemExit(f"ERROR: workspace {path} is not a folder.")
+    home = Path.home().resolve()
+    if path == home or path in home.parents:
+        raise SystemExit(
+            f"ERROR: workspace {path} is your home folder or holds it.\n"
+            f"  The model can write anywhere in the workspace. Give it a folder of its own.")
+    return str(path)
+
+
+def _bad_path(path: object) -> str | None:
+    """Why `path` is refused before anything runs, or None when it may be tried."""
+    if not isinstance(path, str) or not path.strip():
+        return "the path must be a non-empty string"
+    pure = PurePosixPath(path)
+    if pure.is_absolute():
+        return f"{path} is an absolute path. Give a path relative to the workspace"
+    if ".." in pure.parts:
+        return f"{path} leads outside the workspace"
+    return None
+
+
+def execute_call(call: dict, workspace: str) -> tuple[str, bool]:
+    """Run one file tool. Returns (text for the model, whether the call was well formed)."""
+    name = call.get("name")
+    if name not in OPS:
+        return f"error: unknown tool {name!r}. The tools are {', '.join(OPS)}.", False
+    args = call.get("arguments")
+    if not call.get("arguments_ok") or not isinstance(args, dict):
+        return "error: the arguments must be a JSON object. Nothing was done.", False
+    path = args.get("path", ".") if name == "list_files" else args.get("path")
+    content = args.get("content") if name == "write_file" else None
+    if name == "write_file" and not isinstance(content, str):
+        return 'error: write_file needs a string "content". Nothing was written.', False
+    bad = _bad_path(path)
+    if bad:
+        return f"error: {bad}. Nothing was done.", False
+    code, out = gw.sandbox_exec(
+        [sys.executable, "-I", "-c", HELPER, OPS[name], path, str(READ_MAX), str(LIST_MAX)],
+        workspace, TOOL_TIMEOUT, stdin=content)
+    if code is None:
+        return f"error: {name} timed out after {TOOL_TIMEOUT}s.", True
+    if code != 0:
+        return f"error: {out.strip() or f'{name} failed'}", True
+    return out, True
+
+
+STOPPED = {
+    "step-cap": f"Stopped: the model used all {MAX_STEPS} steps of this turn without finishing.",
+    "wall-clock": f"Stopped: this turn passed its {TURN_WALL_S} second limit.",
+    "context": "Stopped: the conversation no longer fits the model's context. Type /new to start over.",
+    "gen-timeout": f"Stopped: the model did not answer within {GEN_TIMEOUT} seconds.",
+    "gen-fail": "Stopped: the router did not answer.",
+}
+
+
+def turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
+         n_ctx: int) -> list[dict]:
+    """Send one message and print the answer. Returns the conversation to carry on from.
+
+    A turn that does not finish leaves the conversation as it was, so the next
+    message does not build on half an answer. Files it wrote stay written.
+    """
+    def execute(call: dict) -> tuple[str, bool]:
+        result, well_formed = execute_call(call, workspace)
+        path = (call.get("arguments") or {}).get("path", "") if call.get("arguments_ok") else ""
+        first = result.splitlines()[0] if result.strip() else ""
+        shown = first if result.startswith(("error:", "wrote ")) else f"{len(result)} characters"
+        print(f"  [{call.get('name')} {path}] {shown}", file=sys.stderr)
+        return result, well_formed
+
+    out = agent.run_loop(model, think, message, TOOLS, PROMPT, execute,
+                         {"num_predict": agent.NUM_PREDICT}, GEN_TIMEOUT,
+                         time.monotonic() + TURN_WALL_S, n_ctx, MAX_STEPS, history=history)
+    if out["stop"] != "done":
+        detail = f" ({out['exc']})" if "exc" in out else ""
+        print(f"{STOPPED[out['stop']]}{detail}\n"
+              f"  This turn is not kept in the conversation. Files it wrote are still there.",
+              file=sys.stderr)
+        return history
+    print(out["messages"][-1]["content"])
+    return out["messages"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Chat with a local model that can list, read and write files in one folder.")
+    ap.add_argument("--workspace", required=True,
+                    help="the one folder the model's tools may touch. It must exist")
+    ap.add_argument("--model", default=DEFAULT_MODEL,
+                    help=f"router model name, or NAME:think (default {DEFAULT_MODEL})")
+    args = ap.parse_args()
+
+    workspace = check_workspace(args.workspace)
+    name, think = gw.resolve_model(args.model)
+    gw.preflight([args.model])
+    try:
+        gw.sandbox_exec(["true"], workspace, TOOL_TIMEOUT)
+    except gw.SandboxUnavailable as e:
+        raise SystemExit(f"ERROR: the file tools need a working sandbox.\n  {e}")
+    try:
+        n_ctx = gw.require_ctx([args.model], agent.REQUIRED_CTX)[args.model]
+    except (gw.LoadFailed, urllib.error.URLError, TimeoutError) as e:
+        raise SystemExit(f"ERROR: could not load {name}: {e}")
+
+    print(f"{name} in {workspace}. /new starts over, /quit leaves.", file=sys.stderr)
+    history: list[dict] = []
+    while True:
+        try:
+            line = input("> ").strip()
+        except EOFError:
+            return 0
+        if not line:
+            continue
+        if line == "/quit":
+            return 0
+        if line == "/new":
+            history = []
+            print("New conversation.", file=sys.stderr)
+            continue
+        history = turn(name, think, line, history, workspace, n_ctx)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

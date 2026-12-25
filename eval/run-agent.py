@@ -114,16 +114,19 @@ def _timed_out(exc: BaseException) -> bool:
 
 def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system: str,
              execute, options: dict, timeout: int, deadline: float, n_ctx: int,
-             max_steps: int) -> dict:
+             max_steps: int, history: list[dict] | None = None) -> dict:
     """Drive one attempt until the model stops, a limit is hit, or a call fails.
 
     The caller supplies the tools on offer, the system prompt, and `execute`,
     which takes one parsed tool call and returns (text for the model, whether the
     call was well formed). The loop itself knows nothing about what a tool does.
 
+    `history` is an earlier conversation that `instruction` carries on from, for
+    a caller that chats over several turns. It is copied, never changed.
+
     `stop` is one of: done, step-cap, wall-clock, context, gen-timeout, gen-fail.
     """
-    messages: list[dict] = [{"role": "user", "content": instruction}]
+    messages: list[dict] = [*(history or []), {"role": "user", "content": instruction}]
     out = {"stop": "step-cap", "steps": 0, "bad_calls": 0, "prompt_tokens": 0,
            "tok_per_s": 0.0, "messages": messages}
     speeds = []

@@ -19,12 +19,21 @@ A local AI context stack for one workstation. It assembles a system prompt from
 plain Markdown, pins per-model runtime settings, and serves the result through
 one llama.cpp router that other applications on the same box call over HTTP.
 
-The repo builds two things and owns nothing else:
+The repo builds two things and owns nothing else, apart from one small client
+of its own:
 
 1. **A prompt stack.** `memory/`, then `prompts/`, assembled
    in that order into `models/<name>/prompt.txt`.
 2. **A router preset.** `server.ini` plus one section per model, joined into
    `models/models.ini`, which llama-server reads.
+
+Since 2026-12-25 it also holds `scripts/agent`, a terminal chat whose model can
+list, read and write files in one workspace folder. It exists because Casey
+wants a local agent like the Hermes bot that does not need the VM, reached in
+the end through the Hub in `~/Apps/Server`. It reuses the agent suite's loop
+and sandbox, and offers file tools only, with no shell, so that text the model
+reads cannot make it run a command. Web search, page reading and an interface
+for the Hub are planned and not built.
 
 The weights are not part of the repo. Neither is the llama.cpp build, the
 deployed preset, or the service unit. Those live outside it and belong to the

@@ -173,7 +173,7 @@ EOF
 ├── prompts/              # behavior controls, run every turn
 ├── memory/user.md        # durable user profile (gitignored, see *.example.md)
 ├── eval/                 # benchmark runners, tasks, and offline unit tests
-├── scripts/              # llm (terminal client, installed to ~/.local/bin), llama-update, verify-build
+├── scripts/              # llm (terminal client, installed to ~/.local/bin), agent (chat with file tools), llama-update, verify-build
 ├── .claude/skills/verify # how an AI agent verifies a change here without touching the live service
 ├── pi/                   # Pi coding-agent config for a VM guest (see *Use With Pi*)
 ├── systemd/              # the llama-server user service unit
@@ -731,6 +731,44 @@ llm status
 - An unknown model lists the available names.
 
 `LLM_URL` points `llm` at another router, such as a test one on port 8081.
+
+### Terminal agent: `agent`
+
+`scripts/agent` is a chat in the terminal with a model that can list, read and
+write files in one folder. It is the first part of a local agent in the manner
+of the Hermes bot. It has no shell, no web search and no web access yet.
+
+```bash
+# Runs in: local terminal, as your user, from the repo root. Safe to re-run.
+mkdir -p ~/agent-work
+./scripts/agent --workspace ~/agent-work
+```
+
+- **`--workspace` is required and must exist.** It is the one folder the tools
+  can touch. Your home folder, and any folder that holds it, is refused.
+- **`--model NAME`** picks a router model, `qwen4` by default. `NAME:think`
+  turns thinking on. `qwen4` is also the model the agent is tested with, by
+  Casey's decision of 2026-12-25.
+- **Three tools:** `list_files`, `read_file` (text files up to 32 KiB) and
+  `write_file` (the whole file at once). Paths are relative to the workspace.
+- **Each tool runs a fixed program in the bubblewrap sandbox** the agent suite
+  uses, with the workspace as the only writable path and no network. The model
+  never writes the command. A path that leaves the workspace, by `..`, by an
+  absolute path or through a symlink, gets an error and touches nothing.
+- **At the prompt:** `/new` starts the conversation over, and `/quit` or Ctrl-D
+  leaves. Nothing is kept between runs.
+- **Tool calls are shown on stderr**, one line each, without the text of a file
+  that was read. The answer goes to stdout.
+- **A turn that does not finish is not kept.** After a timeout, 25 steps with no
+  answer, or a full context, the conversation stays as it was before that
+  message. Files written during the turn stay. A full context needs `/new`.
+- **It sends its own short system prompt**, `eval/prompts/agent-chat.md`, not
+  the persona stack in `prompt.txt`.
+- **It needs this repo.** Unlike `llm`, it calls the router through
+  `eval/_gateway.py` and reuses the loop in `eval/run-agent.py`, so it is run
+  from the checkout and not installed. `LLM_URL` points it at another router.
+- **It uses the live router by default**, so a chat loads its model there and
+  evicts whichever model another app had loaded.
 
 ### Contract for apps
 
