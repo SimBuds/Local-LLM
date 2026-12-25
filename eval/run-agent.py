@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gateway import (  # noqa: E402
     REPO_ROOT, SandboxUnavailable, add_seed_arg, after_failure, attempt_seed, avg_tps, chat,
     ci_str, close_call_note, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight,
-    rel_path, resolve_model, sample_caveat, sandbox_exec, seed_opts, served_ctx, spread_note,
+    rel_path, require_ctx, resolve_model, sample_caveat, sandbox_exec, seed_opts, spread_note,
     tok_per_s,
 )
 import desk  # noqa: E402
@@ -93,17 +93,6 @@ def require_sandbox() -> None:
             sandbox_exec(["true"], td, 10)
     except SandboxUnavailable as e:
         raise SystemExit(f"ERROR: run-agent.py needs a working sandbox.\n  {e}")
-
-
-def require_ctx(models: list[str], required: int) -> dict[str, int]:
-    """Served n_ctx per model spec. Aborts when any model serves less than `required`."""
-    served = {spec: served_ctx(resolve_model(spec)[0]) for spec in models}
-    short = [f"{spec} ({ctx})" for spec, ctx in served.items() if ctx < required]
-    if short:
-        raise SystemExit(
-            f"ERROR: served context below the {required} this suite needs: {', '.join(short)}\n"
-            f"  Raise ctx-size in server.ini, then `make build` and restart the router.")
-    return served
 
 
 def execute_call(call: dict, workdir: str, cmd_timeout: int = CMD_TIMEOUT) -> tuple[str, bool]:

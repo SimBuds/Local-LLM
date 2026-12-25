@@ -604,6 +604,88 @@ class ServedCtxTests(GatewayCase):
             gw.served_ctx("lite")
 
 
+class RequireCtxTests(GatewayCase):
+    """require_ctx() stops a run whose models serve less context than it needs."""
+
+    def serving(self, **ctx_by_model):
+        patcher = mock.patch.object(gw, "served_ctx", side_effect=lambda m: ctx_by_model[m])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_served_equal_to_required_passes(self):
+        self.serving(lite=65536)
+        self.assertEqual(gw.require_ctx(["lite"], 65536), {"lite": 65536})
+
+    def test_served_above_required_passes(self):
+        self.serving(lite=65536)
+        self.assertEqual(gw.require_ctx(["lite"], 32768), {"lite": 65536})
+
+    def test_served_below_required_aborts_with_both_numbers_and_the_fix(self):
+        self.serving(lite=32768)
+        with self.assertRaises(SystemExit) as cm:
+            gw.require_ctx(["lite"], 65536)
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("ERROR: served context below the 65536 this run needs"), msg)
+        self.assertIn("lite (32768)", msg)
+        # ctx-size left the build-* scripts for server.ini on 2026-10-09.
+        self.assertIn("ctx-size in server.ini", msg)
+        self.assertNotIn("build-*", msg)
+
+    def test_only_the_short_models_are_named(self):
+        self.serving(lite=65536, qwen=32768, gemma=65536, qwen4=4096)
+        with self.assertRaises(SystemExit) as cm:
+            gw.require_ctx(["gemma", "qwen", "lite", "qwen4"], 65536)
+        msg = str(cm.exception)
+        self.assertIn("qwen (32768), qwen4 (4096)", msg)
+        self.assertNotIn("lite (", msg)
+        self.assertNotIn("gemma (", msg)
+
+    def test_every_model_is_reported_when_all_pass(self):
+        self.serving(lite=65536, qwen=131072)
+        self.assertEqual(gw.require_ctx(["qwen", "lite"], 65536),
+                         {"qwen": 131072, "lite": 65536})
+
+    def test_think_spec_is_looked_up_by_model_name(self):
+        self.serving(qwen=65536)
+        self.assertEqual(gw.require_ctx(["qwen:think"], 65536), {"qwen:think": 65536})
+
+    def test_no_models_passes_with_nothing_read(self):
+        self.serve()
+        self.assertEqual(gw.require_ctx([], 65536), {})
+        self.assertEqual(self.requests, [])
+
+    def test_props_without_n_ctx_is_a_load_failure_not_a_pass(self):
+        self.serve({"build_info": "b10968-41abbfd59"})
+        with self.assertRaisesRegex(gw.LoadFailed, "n_ctx"):
+            gw.require_ctx(["lite"], 65536)
+
+    def test_n_ctx_that_is_not_a_number_is_a_load_failure(self):
+        self.serve({"default_generation_settings": {"n_ctx": "65536"}})
+        with self.assertRaisesRegex(gw.LoadFailed, "n_ctx"):
+            gw.require_ctx(["lite"], 65536)
+
+    def test_router_failure_is_not_reported_as_a_short_context(self):
+        self.serve(urllib.error.URLError("connection refused"))
+        with self.assertRaises(urllib.error.URLError):
+            gw.require_ctx(["lite"], 65536)
+
+    def test_the_runners_use_this_check_and_keep_no_copy(self):
+        import importlib.util
+        here = Path(__file__).resolve().parent
+        loaded = {}
+        for name in ("run-agent.py", "run-json.py", "run-pi.py"):
+            spec = importlib.util.spec_from_file_location(f"ctx_caller_{len(loaded)}", here / name)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module   # @dataclass resolves its module here
+            self.addCleanup(sys.modules.pop, spec.name, None)
+            spec.loader.exec_module(module)
+            loaded[name] = module
+        self.assertIs(loaded["run-agent.py"].require_ctx, gw.require_ctx)
+        self.assertIs(loaded["run-json.py"].require_ctx, gw.require_ctx)
+        # Pi reaches the check through the agent module it loads.
+        self.assertIs(loaded["run-pi.py"].agent.require_ctx, gw.require_ctx)
+
+
 class HasProjectorTests(GatewayCase):
     """has_projector() reads the router's own spawn arguments, so it says what
     the served model will load, not what a builder in the repo declares."""

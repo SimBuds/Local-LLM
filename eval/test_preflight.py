@@ -71,7 +71,7 @@ class PreflightBeforeRunDirTests(unittest.TestCase):
 
     def test_run_json_preflights_before_reading_served_context(self):
         self.assert_preflights_first("run-json.py",
-                                     served_ctx="served_ctx called before preflight")
+                                     require_ctx="served context read before preflight")
 
     def test_run_speed(self):
         self.assert_preflights_first("run-speed.py")
@@ -83,7 +83,7 @@ class PreflightBeforeRunDirTests(unittest.TestCase):
     def test_run_agent_preflights_before_sandbox_probe_and_served_context(self):
         self.assert_preflights_first("run-agent.py",
                                      require_sandbox="sandbox probed before preflight",
-                                     served_ctx="served_ctx called before preflight")
+                                     require_ctx="served context read before preflight")
 
 
 class RunnersUseGatewayPreflightTests(unittest.TestCase):

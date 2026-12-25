@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODEL_NAME="rana"
+# Added 2026-12-22 by ./add-model.
+BASE_MODEL="Qwen3.5-9B-RANA-abliterated-Q4_K_M.gguf"
+
+# Per-model load params. The shared sampler baseline lives in server.ini [*],
+# identical for every model, so PARAMS is deliberately absent here.
+LOAD=(
+  'n-gpu-layers = 99'
+  'ubatch-size = 128'
+  "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf"
+  'no-mmproj-offload = true'
+)
+
+# Shared assembly, see build-common.sh.
+source "$(dirname "${BASH_SOURCE[0]}")/build-common.sh"

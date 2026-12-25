@@ -55,6 +55,13 @@ the model). The markers are stripped because the model recites them: it would
 answer with "Constraints from prompts/...". Clients send `prompt.txt` as the
 system message on every request.
 
+`prompt.txt` keeps the five-line build header (router name, base file, build
+time). It is not only for people: `prompts/system.md` points the model at it
+for the name of its base. Measured on 2026-12-25, removing it left no model
+able to name its base and took `qwen4` from 9 and 7 of 10 to 0 of 10 on the
+`fields_echo` rule (`TESTING.md`, *The build header in `prompt.txt`*). A change
+to the header is a prompt change and gets the same persona measurement.
+
 Assembly order is user context first and behavior rules last, with files sorted
 within each directory. A `knowledge/` directory of reference context used to be
 assembled ahead of both, and was removed on 2026-09-16.

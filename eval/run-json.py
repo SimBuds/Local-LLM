@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gateway import (  # noqa: E402
     REPO_ROOT, add_seed_arg, after_failure, attempt_seed, avg_tps, ci_str, close_call_note,
     generate, get_effective_think, head_to_head_section, new_run_dir, positive_int, preflight, rel_path,
-    resolve_model, sample_caveat, seed_opts, served_ctx, spread_note, tok_per_s,
+    require_ctx, resolve_model, sample_caveat, seed_opts, spread_note, tok_per_s,
 )
 from json_tasks import LONG_TASKS, TASKS, JsonTask, build_context  # noqa: E402
 
@@ -179,23 +179,6 @@ def build_prompt(task: JsonTask) -> str:
         f"Output only JSON.\n\n"
         f"--- DOCUMENT START ---\n{task.context}\n--- DOCUMENT END ---"
     )
-
-
-def require_ctx(models: list[str], required: int) -> dict[str, int]:
-    """Served n_ctx per model spec. Aborts when any model serves less than `required`.
-
-    Runs before the run dir exists, so a too-small context stops the run instead of
-    every attempt failing on the server's context-size 400 and the summary reading
-    as a model that cannot do the task.
-    """
-    served = {spec: served_ctx(resolve_model(spec)[0]) for spec in models}
-    short = [f"{spec} ({ctx})" for spec, ctx in served.items() if ctx < required]
-    if short:
-        raise SystemExit(
-            f"ERROR: served context below --num-ctx {required}: {', '.join(short)}\n"
-            f"  Raise ctx-size in that model's build-* script, then `make build` "
-            f"and restart `make serve`.")
-    return served
 
 
 def run_attempt(model: str, task: JsonTask, n: int, total: int, timeout: int,

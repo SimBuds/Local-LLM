@@ -1074,8 +1074,13 @@ class BusyRouterTests(AddModelTestCase):
         self.assertEqual(self.urls_file.read_text(), "")
 
 
-class HuggingFaceLookupTests(AddModelTestCase):
-    """The repo lookup. No live network: a fake curl serves a captured fixture."""
+class HuggingFaceCase(AddModelTestCase):
+    """A fake curl that serves a captured fixture. No live network.
+
+    Holds no tests. The classes below share this setup, and until 2026-12-25 two
+    of them inherited it from HuggingFaceLookupTests, so each of its 27 tests ran
+    three times.
+    """
 
     def setUp(self) -> None:
         super().setUp()
@@ -1095,6 +1100,10 @@ class HuggingFaceLookupTests(AddModelTestCase):
 
     def urls(self) -> str:
         return self.urls_file.read_text()
+
+
+class HuggingFaceLookupTests(HuggingFaceCase):
+    """The repo lookup."""
 
     def test_bare_org_repo_hits_the_tree_endpoint(self):
         self.lookup("DavidAU/Some-GGUF")
@@ -1663,7 +1672,7 @@ class FitProvenanceTests(AddModelTestCase):
         self.assertIn("2150 MiB free", line)
 
 
-class StagedRepoPickTests(HuggingFaceLookupTests):
+class StagedRepoPickTests(HuggingFaceCase):
     """ORG/REPO carries straight on into the scaffold when the pick is staged."""
 
     def stage(self, claimed_by: str | None) -> None:
@@ -1686,7 +1695,7 @@ class StagedRepoPickTests(HuggingFaceLookupTests):
         self.assertTrue((self.repo / "build-fresh").exists())
 
 
-class ChecksumHandoffTests(HuggingFaceLookupTests):
+class ChecksumHandoffTests(HuggingFaceCase):
     """The download block verifies against HuggingFace's checksum, not by eye."""
 
     def check_lines(self, out: str) -> list[str]:

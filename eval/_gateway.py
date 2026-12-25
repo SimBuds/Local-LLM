@@ -476,6 +476,22 @@ def served_ctx(model: str, timeout: int = 300) -> int:
     return n_ctx
 
 
+def require_ctx(models: list[str], required: int) -> dict[str, int]:
+    """Served n_ctx per model spec. Aborts when any model serves less than `required`.
+
+    Call it after preflight() and before the run dir exists. A context that is too
+    small then stops the run, instead of every attempt failing on the server's
+    context-size 400 and the summary reading as a model that cannot do the task.
+    """
+    served = {spec: served_ctx(resolve_model(spec)[0]) for spec in models}
+    short = [f"{spec} ({ctx})" for spec, ctx in served.items() if ctx < required]
+    if short:
+        raise SystemExit(
+            f"ERROR: served context below the {required} this run needs: {', '.join(short)}\n"
+            f"  Raise ctx-size in server.ini, then `make build` and restart the router.")
+    return served
+
+
 def has_projector(model: str) -> bool:
     """True if the router starts `model` with a vision projector.
 

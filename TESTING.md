@@ -286,8 +286,10 @@ The live suites above need the router and real models. The plumbing they depend
 on has stdlib `unittest` tests that need neither, with responses captured from
 the router on 2026-09-14 and `urlopen`, the clock, and `nvidia-smi` patched. The
 tests that run model-written or task code use the real bwrap sandbox and skip,
-visibly, where it cannot start. The suite had 948 tests on 2026-12-10 and takes
-about 6 minutes:
+visibly, where it cannot start. The suite had 973 tests on 2026-12-25 and takes
+about 6 minutes. That day 54 runs left it: 27 lookup tests in
+`eval/test_add_model.py` had each run three times, through two classes that
+inherited them for their setup.
 
 ```bash
 python3 -m unittest discover -s eval -p 'test_*.py'
@@ -295,9 +297,9 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 
 | File | Covers |
 |---|---|
-| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp, `manifest.json` preflight evidence, privacy, snapshot reuse prevention and aborted-run cleanup, `paired_note()` and the head-to-head section in each of the five runner summaries |
+| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `require_ctx()` (the one served-context check, shared by `run-agent.py`, `run-json.py` and `run-pi.py` since 2026-12-25), `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp, `manifest.json` preflight evidence, privacy, snapshot reuse prevention and aborted-run cleanup, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
-| `eval/test_json.py` | `run-json.py` served-context check, no `num_ctx` in requests |
+| `eval/test_json.py` | `run-json.py` context pressure levels and their minimum served context, no `num_ctx` in requests |
 | `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), each task type's drawing (bars at their value, table and digit ink whole, squares by area, two charts differing only where marked), every default task (the right answer passes, one wrong value anywhere fails, the right value as the wrong type fails), the refusal of a text-only model, and the `run-vision.py` summary |
 | `eval/test_preflight.py` | every runner preflights before creating a run dir (and `run-json.py` before reading served context), and imports the gateway's `preflight` |
 | `eval/test_llm.py` | `scripts/llm` `status`, `load`, `unload`, `chat`, and `logs`, against router shapes captured 2026-09-15, with `urlopen`, the clock, `nvidia-smi`, stdin, and `execvp` patched |
@@ -1080,6 +1082,57 @@ them would cost `qwen` a rule it does obey. They are candidates for a rewrite,
 not a cut, and a rewrite has to be measured against a task that does not share
 its subject with any example in the stack (that mistake is documented in
 [`TESTING.md`](TESTING.md)).
+
+### The build header in `prompt.txt` (2026-12-25)
+
+Every `prompt.txt` opens with five lines that `build-common.sh` writes: a
+`=== SYSTEM METADATA ===` title, the router name, the base file, the build
+time and a blank line. They look like a debugging aid. This measurement asked
+what happens when the model does not receive them.
+
+**Result: the header stays.** Removing it changed behavior on two counts, and
+improved nothing.
+
+Method. Two scratch copies of `eval/` and the built prompts, one unchanged (A)
+and one with the five lines cut (B). The copies differed in the four
+`prompt.txt` files and nothing else, and the four B prompts were byte for byte
+the same file. Persona suite, 7 tasks, 10 attempts, no seed, thinking off,
+`gemma`, `qwen`, `qwen4` and `lite`, on a scratch router on 8081, llama.cpp
+build 12992. Three full passes ran in the order A, B, A, about 20 minutes each.
+All 840 attempts completed with no timeout or load failure.
+
+Clean attempts out of 70 per model:
+
+| Model | A, first | A, repeat | B, header removed |
+|---|---:|---:|---:|
+| `gemma` | 68 | 68 | 68 |
+| `qwen` | 69 | 69 | 66 |
+| `qwen4` | 62 | 60 | 51 |
+| `lite` | 44 | 44 | 45 |
+
+- **Noise floor.** The two A passes differed by at most 2 of 10 in any one
+  model and task (28 cells), and by at most 2 of 70 per model.
+- **`qwen4` stopped obeying `fields_echo`.** 9 and 7 of 10 with the header, 0
+  of 10 without. Every B reply put the `Fields:` line after the block. A second
+  run of that one cell on a fresh router gave 0 of 10 and 0 of 10 without the
+  header and 7 of 10 with it. Nothing in the header mentions fields, so the
+  cause is not known. It shows that a few lines at the top of the prompt can
+  move a rule far down it.
+- **No model could name its base.** `prompts/system.md` tells the model to
+  "cite only the base named in the build metadata above". Asked which company
+  trained it, replies that named the base file were 3, 7, 10 and 10 of 10 with
+  the header (`gemma`, `qwen`, `qwen4`, `lite`, first pass) and 0 of 10 for
+  all four without it. The `model_origin` check does not look for the base
+  name, so the suite's score does not show this loss.
+- **The other differences sit near the noise floor.** `model_origin` moved from
+  9 and 9 to 7 for `qwen` and from 5 and 6 to 8 for `lite`. Neither is read as
+  an effect.
+- Without the header, `qwen4` and `lite` described the setup as Ollama in their
+  `model_origin` answers. `memory/user.md` still says so.
+
+Limits. One suite, thinking off, 10 attempts per cell. The other suites send
+the same `prompt.txt` and were not run. The header's build time also changes
+on every rebuild, and whether that alone moves a score was not measured.
 
 ## Current Benchmark Snapshot
 
