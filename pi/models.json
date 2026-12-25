@@ -26,6 +26,11 @@
           "id": "lite",
           "name": "lite (Qwen3.5 9B, local)",
           "contextWindow": 131072
+        },
+        {
+          "id": "rana",
+          "name": "rana (Qwen3.5 9B RANA abliterated, local)",
+          "contextWindow": 131072
         }
       ]
     }

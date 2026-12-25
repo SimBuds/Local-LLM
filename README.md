@@ -827,7 +827,7 @@ shell command, and recommend a container or VM.
 
 | File | Goes to, in the guest | What it sets |
 |---|---|---|
-| `pi/models.json` | `~/.pi/agent/models.json` | One provider, `local-llm`, at `http://localhost:8080/v1` (the guest end of an SSH reverse tunnel to the host's router), with `gemma`, `qwen`, `qwen4` and `lite` at the served context of 131072. The key is a placeholder: the router accepts any. |
+| `pi/models.json` | `~/.pi/agent/models.json` | One provider, `local-llm`, at `http://localhost:8080/v1` (the guest end of an SSH reverse tunnel to the host's router), with `gemma`, `qwen`, `qwen4`, `lite` and `rana` at the served context of 131072. The key is a placeholder: the router accepts any. |
 | `pi/settings.json` | `~/.pi/agent/settings.json` | `qwen` as the default model, install telemetry off, and Pi's built-in llama.cpp extension off. |
 
 - **The built-in llama.cpp extension stays off.** Its `/llama` command loads,
@@ -837,11 +837,13 @@ shell command, and recommend a container or VM.
   the host, `10.0.2.2:8080`, gets a 403 from the router (*Serving other apps*).
   Log in with `ssh -p 22222 -R 8080:localhost:8080` and the guest's own
   `localhost:8080` is the host's router, with a `Host` header it accepts.
-- **All four models are listed, and `qwen` is the default,** as the pick for
+- **All five models are listed, and `qwen` is the default,** as the pick for
   agent work and tool calling. Choose another with `--model local-llm/gemma`,
-  `--model local-llm/qwen4` or `--model local-llm/lite`. `gemma`, `qwen` and
-  `lite` passed the same tool-loop smoke test on 2026-11-21. `qwen4` has not
-  been run under Pi.
+  `--model local-llm/qwen4`, `--model local-llm/lite` or
+  `--model local-llm/rana`. `gemma`, `qwen` and `lite` passed the same
+  tool-loop smoke test on 2026-11-21. `qwen4` and `rana` have not been run
+  under Pi. `rana` was listed on 2026-12-25, and the guest's copy needs the
+  `scp` below before Pi there offers it.
 - **`eval/test_pi_config.py` keeps the copy honest.** It fails if the listed
   models are not exactly the `build-*` lineup, or if the context size differs
   from `server.ini`.
