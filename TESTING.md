@@ -286,7 +286,7 @@ The live suites above need the router and real models. The plumbing they depend
 on has stdlib `unittest` tests that need neither, with responses captured from
 the router on 2026-09-14 and `urlopen`, the clock, and `nvidia-smi` patched. The
 tests that run model-written or task code use the real bwrap sandbox and skip,
-visibly, where it cannot start. The suite had 1153 tests on 2026-12-26 and takes
+visibly, where it cannot start. The suite had 1154 tests on 2026-12-26 and takes
 about 6 minutes. That day 54 runs left it, before the 81 agent chat tests joined: 27 lookup tests in
 `eval/test_add_model.py` had each run three times, through two classes that
 inherited them for their setup.

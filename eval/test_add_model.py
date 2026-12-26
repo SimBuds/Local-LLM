@@ -309,6 +309,16 @@ class NameValidationTests(AddModelTestCase):
         self.assertFalse((self.repo / "build-qwen4").exists())
         self.assertTrue((self.repo / "build-fresh").exists())
 
+    def test_rana_is_a_contract_name_even_without_its_builder(self):
+        # The Hub in ~/Apps/Server prefers `rana` for Chat (read 2026-12-25). The
+        # refusal comes from the contract, so it would outlive build-rana.
+        self.assertFalse((self.repo / "build-rana").exists())
+        r = self.run_add_model(stdin="rana\nfresh\n", args=["free-plain.gguf"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("'rana' is part of the router contract", r.stdout + r.stderr)
+        self.assertFalse((self.repo / "build-rana").exists())
+        self.assertTrue((self.repo / "build-fresh").exists())
+
     def test_freedom_is_a_contract_name(self):
         # Friends-Hermes calls the router as `freedom` since 2026-11-09.
         r = self.run_add_model(stdin="freedom\nfresh\n", args=["free-plain.gguf"])

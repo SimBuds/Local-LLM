@@ -228,7 +228,7 @@ GGUF stops with the reason.
 - It refuses a GGUF that a builder already names in `BASE_MODEL`, and names that
   builder.
 - It asks for the router name and refuses one that is malformed, taken, or part
-  of the `gemma` / `qwen` / `qwen4` / `lite` contract, or the retired name `freedom`.
+  of the `gemma` / `qwen` / `qwen4` / `lite` / `rana` contract, or the retired name `freedom`.
 - It reads the GGUF header for MTP heads and emits `spec-type = draft-mtp` only
   when they exist.
 - When the model has no heads of its own, it looks in `$GGUF_DIR` for a file
@@ -626,7 +626,7 @@ nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
 
 ## Serving other apps
 
-The router is a machine-level service. Jobhunt, SEO-LLM, Auto-Agent,
+The router is a machine-level service. Jobhunt, SEO-LLM, Auto-Agent, the Hub,
 Friends-Hermes, this repo's evals and editors are all clients of `http://localhost:8080`:
 
 - SEO-LLM calls `qwen` by default, with `gemma` as an option for its verify
@@ -634,6 +634,9 @@ Friends-Hermes, this repo's evals and editors are all clients of `http://localho
   2026-12-04). `qwen4` is served since 2026-12-04. Auto-Agent's Hermes bot
   is pinned to it (read 2026-12-07) and sends it photos, so `qwen4` is a
   contract name since that day.
+- The Hub in `~/Apps/Server` calls the router for its Chat. It prefers `rana`
+  when served, then `qwen4`, `qwen`, `gemma` and `lite` (read 2026-12-25), and
+  its Chat accepts photos. `rana` is a contract name since 2026-12-26.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
