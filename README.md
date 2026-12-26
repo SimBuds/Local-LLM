@@ -784,8 +784,16 @@ mkdir -p ~/agent-work
 - **A 429, 500, 502, 503 or 504 reply is retried twice,** after 2 and then 4
   seconds. A `Retry-After` in seconds replaces that wait, and one over 30
   seconds ends the retries. After the last retry the model is told the status.
-- **There is no cache yet,** and the spacing is kept in memory for one run of
-  the command. One turn can make at most 25 tool calls.
+- **A page that gave text is kept for an hour** in
+  `~/.cache/local-llm-agent/pages` and reused, across chats and workspaces. A
+  second read asks the site for nothing, and the model is told it is a saved
+  copy and how old. `AGENT_CACHE_DIR` moves the folder, and `XDG_CACHE_HOME`
+  is honored. Errors and robots.txt are not kept. Each new page stored deletes
+  the copies past the hour. Delete the folder to start fresh.
+- **The folder is outside the workspace** and private to your user, so the
+  model's file tools cannot read or change it.
+- **The spacing is kept in memory** for one run of the command. One turn can
+  make at most 25 tool calls.
 - **At the prompt:** `/new` starts the conversation over, and `/quit` or Ctrl-D
   leaves. Nothing is kept between runs.
 - **Tool calls are shown on stderr**, one line each, without the text of a file

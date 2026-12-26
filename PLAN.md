@@ -39,7 +39,9 @@ chat still works offline. It opens a web page through `scripts/_web.py`, which
 refuses every address on this machine or a private network, checked on the
 connection itself, because the model picks the address and a page can try to
 steer it. It spaces out its requests to each host and retries a 429 or 5xx
-after a wait. A cache and an interface for the Hub are planned and not built.
+after a wait. A page that gave text is kept for an hour under `~/.cache`,
+outside the workspace, so a repeat read asks the site for nothing. An
+interface for the Hub is planned and not built.
 
 The weights are not part of the repo. Neither is the llama.cpp build, the
 deployed preset, or the service unit. Those live outside it and belong to the
