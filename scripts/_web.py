@@ -12,8 +12,10 @@ this file is written to be read on its own:
     same way.
   - robots.txt is fetched through the same guard and obeyed.
   - Text and HTML only, with limits on size and time.
+  - Requests to one host are spaced out, by the site's own crawl delay when it
+    declares a longer one, and a 429 or 5xx reply is retried after a wait.
 
-There is no cache and no pause between requests here. Standard library only.
+There is no cache here. Standard library only.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import http.client
 import ipaddress
 import os
 import socket
+import time
 import urllib.parse
 import urllib.robotparser
 from html.parser import HTMLParser
@@ -35,6 +38,11 @@ PAGE_MAX = 2 * 2**20       # bytes of a page that are read
 ROBOTS_MAX = 512 * 1024    # bytes of a robots.txt that are read
 TEXT_MAX = 12000           # characters of page text given to the model
 REDIRECTS = 5              # redirects followed for one page
+HOST_GAP = 1.0             # seconds between two requests to one host
+WAIT_MAX = 30              # the longest wait a site may ask for. Longer is refused, not slept
+RETRIES = 2                # retries of one request that answered with a status below
+BACKOFF = 2.0              # seconds before the first retry, doubled for each one after
+RETRY_STATUS = (429, 500, 502, 503, 504)
 TEXT_TYPES = ("text/", "application/xhtml+xml")
 
 
@@ -91,6 +99,37 @@ def _guarded_connection(address, timeout=None, source_address=None):
     return sock
 
 
+# Tests stand these two in, so that no test really waits.
+_clock = time.monotonic
+_sleep = time.sleep
+_last: dict[str, float] = {}   # host name to the time of the last request sent to it
+
+
+def _gap(parts: urllib.parse.SplitResult) -> float:
+    """Seconds this host wants between requests: its crawl delay if that is longer."""
+    rules = _robots.get(f"{parts.scheme}://{parts.netloc}")
+    delay = rules.crawl_delay(AGENT_NAME) if isinstance(rules, urllib.robotparser.RobotFileParser) else None
+    return max(HOST_GAP, float(delay or 0))
+
+
+def _wait_for(host: str, gap: float) -> None:
+    """Sleep until `gap` seconds have passed since the last request to `host`."""
+    if host in _last:
+        wait = _last[host] + gap - _clock()
+        if wait > WAIT_MAX:
+            raise Refused(f"{host} asks for {gap:g} seconds between requests, "
+                          f"which is longer than is waited here")
+        if wait > 0:
+            _sleep(wait)
+    _last[host] = _clock()
+
+
+def _retry_wait(resp: http.client.HTTPResponse, attempt: int) -> float:
+    """Seconds before retrying: the site's Retry-After in seconds, or a doubling backoff."""
+    asked = (resp.getheader("Retry-After") or "").strip()
+    return float(asked) if asked.isdigit() else BACKOFF * 2 ** attempt
+
+
 def _get(url: str, robots: bool = True) -> tuple[str, http.client.HTTPResponse,
                                                  http.client.HTTPConnection]:
     """GET `url`, following checked redirects.
@@ -104,17 +143,26 @@ def _get(url: str, robots: bool = True) -> tuple[str, http.client.HTTPResponse,
             raise Refused(f"the site's robots.txt does not allow reading {url}, "
                           f"or the site failed to serve it")
         cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        conn = cls(parts.hostname, parts.port, timeout=PAGE_TIMEOUT)
-        conn._create_connection = _guarded_connection
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-        try:
-            conn.request("GET", path, headers={
-                "User-Agent": user_agent(), "Accept": "text/html, text/plain;q=0.9, */*;q=0.1",
-                "Accept-Encoding": "identity"})
-            resp = conn.getresponse()
-        except BaseException:
+        for attempt in range(RETRIES + 1):
+            _wait_for(parts.hostname, _gap(parts))
+            conn = cls(parts.hostname, parts.port, timeout=PAGE_TIMEOUT)
+            conn._create_connection = _guarded_connection
+            try:
+                conn.request("GET", path, headers={
+                    "User-Agent": user_agent(), "Accept": "text/html, text/plain;q=0.9, */*;q=0.1",
+                    "Accept-Encoding": "identity"})
+                resp = conn.getresponse()
+            except BaseException:
+                conn.close()
+                raise
+            if resp.status not in RETRY_STATUS or attempt == RETRIES:
+                break
+            wait = _retry_wait(resp, attempt)
+            if wait > WAIT_MAX:
+                break   # the caller reports the error reply
             conn.close()
-            raise
+            _sleep(wait)
         if resp.status in (301, 302, 303, 307, 308) and resp.getheader("Location"):
             target = urllib.parse.urljoin(url, resp.getheader("Location"))
             conn.close()
@@ -130,9 +178,9 @@ _robots: dict[str, urllib.robotparser.RobotFileParser | bool] = {}
 def allowed_by_robots(parts: urllib.parse.SplitResult) -> bool:
     """Whether the site's robots.txt lets this agent read the address.
 
-    A site with no robots.txt (a 4xx reply) allows everything. One that answers
-    its robots.txt with a server error allows nothing, since its rules are
-    unknown. Each site that answers is asked once per run of the command.
+    A site with no robots.txt (a 4xx reply) allows everything. One that still
+    answers its robots.txt with a server error after the retries allows nothing,
+    since its rules are unknown. Each site that answers is asked once per run of the command.
 
     A refused address, or a site that cannot be reached at all, is not a robots
     answer. Those are raised, so the model is told the real reason.

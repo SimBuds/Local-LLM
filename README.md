@@ -777,8 +777,15 @@ mkdir -p ~/agent-work
   the home network), a page the site's robots.txt disallows, anything that is
   not text or HTML, and a page over 2 MiB. The address check is made on the
   connection itself and on every redirect, in `scripts/_web.py`.
-- **There is no pause between page requests and no cache yet.** One turn can
-  make at most 25 requests.
+- **Requests to one host are at least 1 second apart,** the robots.txt request
+  included. A longer `Crawl-delay` in the site's robots.txt replaces the
+  second. A wait of more than 30 seconds is refused with the reason and never
+  slept, so one site cannot use up a turn.
+- **A 429, 500, 502, 503 or 504 reply is retried twice,** after 2 and then 4
+  seconds. A `Retry-After` in seconds replaces that wait, and one over 30
+  seconds ends the retries. After the last retry the model is told the status.
+- **There is no cache yet,** and the spacing is kept in memory for one run of
+  the command. One turn can make at most 25 tool calls.
 - **At the prompt:** `/new` starts the conversation over, and `/quit` or Ctrl-D
   leaves. Nothing is kept between runs.
 - **Tool calls are shown on stderr**, one line each, without the text of a file

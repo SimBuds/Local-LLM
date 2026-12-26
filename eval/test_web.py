@@ -97,8 +97,16 @@ class WebCase(unittest.TestCase):
 
     def setUp(self):
         self.site = self.start_site()
+        # A clock that only moves when the reader sleeps, so no test really waits.
+        self.now, self.sleeps = 1000.0, []
+
+        def sleep(seconds):
+            self.sleeps.append(round(seconds, 3))
+            self.now += seconds
+
         for target, attr, value in ((web, "CONTACT", "test@example.invalid"), (web, "_robots", {}),
-                                    (web, "PAGE_TIMEOUT", 5)):
+                                    (web, "PAGE_TIMEOUT", 5), (web, "_last", {}),
+                                    (web, "_clock", lambda: self.now), (web, "_sleep", sleep)):
             patcher = mock.patch.object(target, attr, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -385,7 +393,9 @@ class RobotsTests(WebCase):
         self.robots("server error", status=500)
         url = self.site.page("/herons")
         self.assertIn("the site failed to serve it", web.read_page(url)[0])
-        self.assertEqual(self.paths(), ["/robots.txt"])
+        # Asked again after each wait, and the page itself is never requested.
+        self.assertEqual(self.paths(), ["/robots.txt"] * (web.RETRIES + 1))
+        self.assertEqual(self.sleeps, [2.0, 4.0])
 
     def test_each_site_is_asked_for_robots_once(self):
         self.robots("User-agent: *\nAllow: /\n")
@@ -399,6 +409,180 @@ class RobotsTests(WebCase):
         self.site.page("/old", b"", status=302, Location="/private/page")
         self.assertIn("robots.txt does not allow", web.read_page(self.site.base + "/old")[0])
         self.assertNotIn("/private/page", self.paths())
+
+
+class PauseTests(WebCase):
+    """The gap between requests to one host. A site with no robots.txt answers
+    that request with a 404, which still counts as a request to the host."""
+
+    def test_first_request_to_a_host_does_not_wait(self):
+        web._get(self.site.page("/a"), robots=False)[2].close()
+        self.assertEqual(self.sleeps, [])
+
+    def test_second_request_inside_the_gap_waits_the_rest_of_it(self):
+        url = self.site.page("/a")
+        web._get(url, robots=False)[2].close()
+        self.now += 0.25
+        web._get(url, robots=False)[2].close()
+        self.assertEqual(self.sleeps, [0.75])
+
+    def test_second_request_after_the_gap_does_not_wait(self):
+        url = self.site.page("/a")
+        web._get(url, robots=False)[2].close()
+        self.now += web.HOST_GAP
+        web._get(url, robots=False)[2].close()
+        self.assertEqual(self.sleeps, [])
+
+    def test_two_hosts_do_not_wait_for_each_other(self):
+        other = self.start_site()
+        web._get(self.site.page("/a"), robots=False)[2].close()
+        with mock.patch.object(web, "public_address", lambda ip: True):
+            web._get(other.page("/b").replace("127.0.0.1", "localhost"), robots=False)[2].close()
+        self.assertEqual(self.sleeps, [])
+
+    def test_the_robots_request_counts_so_the_page_waits(self):
+        self.assertTrue(web.read_page(self.site.page("/a"))[0].startswith("Page text from"))
+        self.assertEqual(self.paths(), ["/robots.txt", "/a"])
+        self.assertEqual(self.sleeps, [1.0])
+
+    def test_a_redirect_to_the_same_host_waits(self):
+        self.site.page("/old", b"", status=302, Location="/new")
+        self.site.page("/new")
+        web._get(self.site.base + "/old", robots=False)[2].close()
+        self.assertEqual(self.sleeps, [1.0])
+
+    def test_a_redirect_to_another_host_does_not_wait(self):
+        other = self.start_site()
+        target = other.page("/new").replace("127.0.0.1", "localhost")
+        self.site.page("/old", b"", status=302, Location=target)
+        with mock.patch.object(web, "public_address", lambda ip: True):
+            final, _, conn = web._get(self.site.base + "/old", robots=False)
+        conn.close()
+        self.assertEqual(final, target)
+        self.assertEqual(self.sleeps, [])
+
+    def crawl_delay(self, seconds: int) -> None:
+        self.site.page("/robots.txt", f"User-agent: *\nCrawl-delay: {seconds}\n".encode(),
+                       kind="text/plain")
+
+    def test_a_longer_crawl_delay_replaces_the_gap(self):
+        self.crawl_delay(7)
+        web.read_page(self.site.page("/a"))
+        web.read_page(self.site.page("/b"))
+        self.assertEqual(self.sleeps, [7.0, 7.0])
+
+    def test_a_shorter_crawl_delay_leaves_the_gap(self):
+        with mock.patch.object(web, "HOST_GAP", 3.0):
+            self.crawl_delay(1)
+            web.read_page(self.site.page("/a"))
+        self.assertEqual(self.sleeps, [3.0])
+
+    def test_a_crawl_delay_at_the_longest_wait_is_slept(self):
+        self.crawl_delay(web.WAIT_MAX)
+        self.assertTrue(web.read_page(self.site.page("/a"))[0].startswith("Page text from"))
+        self.assertEqual(self.sleeps, [float(web.WAIT_MAX)])
+
+    def test_a_crawl_delay_over_the_longest_wait_refuses_and_never_asks_for_the_page(self):
+        self.crawl_delay(web.WAIT_MAX + 1)
+        text, ok = web.read_page(self.site.page("/a"))
+        self.assertEqual(text, f"error: 127.0.0.1 asks for {web.WAIT_MAX + 1} seconds between "
+                               f"requests, which is longer than is waited here.")
+        self.assertTrue(ok)
+        self.assertEqual(self.paths(), ["/robots.txt"])
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_long_crawl_delay_that_has_mostly_passed_is_waited_out(self):
+        self.crawl_delay(web.WAIT_MAX + 30)
+        web.read_page(self.site.page("/a"))
+        self.now += 40
+        self.assertTrue(web.read_page(self.site.page("/a"))[0].startswith("Page text from"))
+        self.assertEqual(self.sleeps, [20.0])
+
+
+class RetryTests(WebCase):
+    """Replies in RETRY_STATUS are retried. `replies` answers one path in order,
+    repeating its last entry."""
+
+    def replies(self, path: str, *statuses, **headers) -> str:
+        left = list(statuses)
+        site = self.site
+
+        class Routes(dict):
+            def get(self, key, default=None):
+                if key != path:
+                    return dict.get(self, key, default)
+                status = left.pop(0) if len(left) > 1 else left[0]
+                extra = headers if status != 200 else {}
+                return (status, {"Content-Type": "text/plain", **extra}, b"the page")
+
+        site.routes = Routes(site.routes)
+        return site.base + path
+
+    def read(self, url: str) -> str:
+        final, resp, conn = web._get(url, robots=False)
+        try:
+            return f"{resp.status} {resp.read().decode()}"
+        finally:
+            conn.close()
+
+    def test_a_429_then_a_page_gives_the_page_after_one_wait(self):
+        self.assertEqual(self.read(self.replies("/p", 429, 200)), "200 the page")
+        self.assertEqual(self.sleeps, [2.0])
+        self.assertEqual(self.paths(), ["/p", "/p"])
+
+    def test_every_retry_status_is_retried(self):
+        for status in (429, 500, 502, 503, 504):   # written out, not read from the code
+            with self.subTest(status=status):
+                self.assertEqual(self.read(self.replies(f"/s{status}", status, 200)), "200 the page")
+
+    def test_two_failures_then_a_page_wait_two_then_four_seconds(self):
+        self.assertEqual(self.read(self.replies("/p", 503, 503, 200)), "200 the page")
+        self.assertEqual(self.sleeps, [2.0, 4.0])
+
+    def test_three_failures_report_the_error_after_exactly_three_requests(self):
+        url = self.replies("/p", 503)
+        with mock.patch.object(web, "allowed_by_robots", lambda parts: True):
+            self.assertEqual(web.read_page(url), (f"error: {url} answered HTTP 503.", True))
+        self.assertEqual(self.paths(), ["/p", "/p", "/p"])
+        self.assertEqual(self.sleeps, [2.0, 4.0])
+
+    def test_a_404_is_not_retried(self):
+        self.assertEqual(self.read(self.replies("/p", 404, 200))[:3], "404")
+        self.assertEqual(self.paths(), ["/p"])
+        self.assertEqual(self.sleeps, [])
+
+    def test_retry_after_in_seconds_replaces_the_backoff(self):
+        self.assertEqual(self.read(self.replies("/p", 429, 200, Retry_After="5")), "200 the page")
+        self.assertEqual(self.sleeps, [5.0])
+
+    def test_retry_after_of_zero_still_keeps_the_gap(self):
+        self.assertEqual(self.read(self.replies("/p", 429, 200, Retry_After="0")), "200 the page")
+        self.assertEqual(self.sleeps, [0.0, 1.0])
+
+    def test_retry_after_at_the_longest_wait_is_slept(self):
+        url = self.replies("/p", 429, 200, Retry_After=str(web.WAIT_MAX))
+        self.assertEqual(self.read(url), "200 the page")
+        self.assertEqual(self.sleeps, [float(web.WAIT_MAX)])
+
+    def test_retry_after_over_the_longest_wait_reports_the_error_without_retrying(self):
+        url = self.replies("/p", 429, 200, Retry_After=str(web.WAIT_MAX + 1))
+        self.assertEqual(self.read(url)[:3], "429")
+        self.assertEqual(self.paths(), ["/p"])
+        self.assertEqual(self.sleeps, [])
+
+    def test_retry_after_as_a_date_or_junk_uses_the_backoff(self):
+        for value in ("Wed, 21 Oct 2026 07:28:00 GMT", "soon", "-5", "1.5"):
+            with self.subTest(value=value):
+                self.sleeps.clear()
+                web._last.clear()
+                self.assertEqual(self.read(self.replies("/p", 503, 200, Retry_After=value)),
+                                 "200 the page")
+                self.assertEqual(self.sleeps, [2.0])
+
+    def test_a_robots_that_recovers_is_used(self):
+        url = self.replies("/robots.txt", 503, 404)
+        self.assertTrue(web.read_page(self.site.page("/a"))[0].startswith("Page text from"))
+        self.assertEqual(self.paths(), ["/robots.txt", "/robots.txt", "/a"])
 
 
 class AgentWiringTests(WebCase):
