@@ -36,9 +36,9 @@ reads cannot make it run a command. It searches the web through a SearXNG
 container on this machine, chosen over a keyed search API so that no account
 is needed. The search tool is offered only while that service answers, so the
 chat still works offline. It opens a web page through `scripts/_web.py`, which
-refuses every address on this machine or a private network, checked on the
-connection itself, because the model picks the address and a page can try to
-steer it. It spaces out its requests to each host and retries a 429 or 5xx
+refuses every address on this machine or a private network, checked before
+it connects and again on the connection itself, because the model picks the
+address and a page can try to steer it. It spaces out its requests to each host and retries a 429 or 5xx
 after a wait. A page that gave text is kept for an hour under `~/.cache`,
 outside the workspace, so a repeat read asks the site for nothing. With
 `--json` it runs one turn for another program: one JSON request on stdin, one

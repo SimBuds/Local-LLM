@@ -91,6 +91,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def resolving(case: unittest.TestCase, names: dict[str, list[str]]):
+    """Stand in the name lookup: each name answers with its listed addresses, and
+    anything else answers with itself, as an address literal does."""
+    def lookup(host, port, *args, **kwargs):
+        family = {True: socket.AF_INET6, False: socket.AF_INET}
+        return [(family[":" in ip], socket.SOCK_STREAM, 6, "", (ip, port))
+                for ip in names.get(host, [host])]
+    return mock.patch.object(web.socket, "getaddrinfo", side_effect=lookup)
+
+
 class WebCase(unittest.TestCase):
     """One site on 127.0.0.1, a contact address, and an empty robots memory."""
 
@@ -253,7 +263,8 @@ class LimitsAndErrorsTests(WebCase):
         self.assertTrue(text.startswith("error:"), text)
 
     def test_a_name_that_does_not_resolve_is_a_plain_error(self):
-        with mock.patch.object(web.socket, "create_connection",
+        # The lookup itself is stood in, so the suite asks no real name server.
+        with mock.patch.object(web.socket, "getaddrinfo",
                                side_effect=socket.gaierror(-2, "Name or service not known")):
             text, _ = web.read_page("http://no-such-host.invalid/")
         self.assertIn("could not be read", text)
@@ -322,6 +333,14 @@ class RedirectTests(WebCase):
         self.assertNotIn("INNER SECRET", text)
         self.assertEqual(inner.seen, [])
 
+    def test_redirect_to_a_private_address_opens_no_connection_to_it(self):
+        inner = self.start_site("127.0.0.2")
+        self.site.page("/old", b"", status=302, Location=inner.page("/admin"))
+        with mock.patch.object(web.socket, "create_connection",
+                               wraps=socket.create_connection) as made:
+            web.read_page(self.site.base + "/old")
+        self.assertEqual({c.args[0][0] for c in made.call_args_list}, {"127.0.0.1"})
+
 
 class AddressGuardTests(WebCase):
     """The real address check, with nothing stood in."""
@@ -346,6 +365,28 @@ class AddressGuardTests(WebCase):
             self.assertTrue(ok)
         self.assertEqual(self.site.seen, [])
 
+    def test_local_and_private_addresses_are_refused_before_any_connection(self):
+        port = self.site.server_address[1]
+        hosts = ("127.0.0.1", "localhost", "[::1]", "10.0.0.5", "192.168.1.10", "169.254.169.254")
+        with mock.patch.object(web.socket, "create_connection",
+                               wraps=socket.create_connection) as made:
+            for host in hosts:
+                with self.subTest(host=host):
+                    text, _ = web.read_page(f"http://{host}:{port}/")
+                    self.assertEqual(text, f"error: {host.strip('[]')} is on this machine or a "
+                                           f"private network, which is never read.")
+        made.assert_not_called()
+
+    def test_a_name_with_one_private_address_among_public_ones_is_refused_unconnected(self):
+        names = {"last.example": ["93.184.216.34", "2606:4700::1111", "127.0.0.1"],
+                 "first.example": ["192.168.1.10", "93.184.216.34"]}
+        with resolving(self, names), mock.patch.object(web.socket, "create_connection") as made:
+            for name in names:
+                text, _ = web.read_page(f"http://{name}/")
+                self.assertEqual(text, f"error: {name} is on this machine or a private "
+                                       f"network, which is never read.")
+        made.assert_not_called()
+
     def test_the_check_uses_the_address_the_socket_reached_not_the_name(self):
         # A name that looked public when resolved can connect somewhere private.
         # Whatever the name, a socket that ends up on the loopback is refused.
@@ -360,6 +401,58 @@ class AddressGuardTests(WebCase):
             text, _ = web.read_page("http://8.8.8.8/")
         self.assertIn("this machine or a private network", text)
         self.assertEqual(self.site.seen, [])
+
+
+class ResolveTests(WebCase):
+    """Which addresses a name is connected to. 127.0.0.1 stands for a public address
+    here, and 127.0.0.9 for a public address where nothing answers."""
+
+    ALLOW = ("127.0.0.1", "127.0.0.9")
+
+    def read(self, names: dict[str, list[str]]) -> tuple[str, list]:
+        url = self.site.page("/a").replace("127.0.0.1", "site.example")
+        with resolving(self, names), mock.patch.object(
+                web.socket, "create_connection", wraps=socket.create_connection) as made, \
+                mock.patch.object(web, "allowed_by_robots", lambda parts: True):
+            text, _ = web.read_page(url)
+        return text, [c.args[0] for c in made.call_args_list]
+
+    def test_a_name_is_connected_to_by_the_address_that_was_checked(self):
+        text, made = self.read({"site.example": ["127.0.0.1"]})
+        self.assertTrue(text.startswith("Page text from http://site.example"), text)
+        self.assertEqual(made, [("127.0.0.1", self.site.server_address[1])])
+
+    def test_the_request_still_names_the_host(self):
+        seen = []
+        real = web.http.client.HTTPConnection.putheader
+
+        def spy(conn, header, *values):
+            seen.append((header, *values))
+            return real(conn, header, *values)
+
+        with mock.patch.object(web.http.client.HTTPConnection, "putheader", spy):
+            self.read({"site.example": ["127.0.0.1"]})
+        self.assertIn(("Host", f"site.example:{self.site.server_address[1]}"), seen)
+
+    def test_a_failed_address_is_followed_by_the_next_one(self):
+        text, made = self.read({"site.example": ["127.0.0.9", "127.0.0.1"]})
+        self.assertTrue(text.startswith("Page text from"), text)
+        self.assertEqual([ip for ip, _ in made], ["127.0.0.9", "127.0.0.1"])
+
+    def test_the_first_address_that_answers_is_the_only_one_used(self):
+        _, made = self.read({"site.example": ["127.0.0.1", "127.0.0.9"]})
+        self.assertEqual([ip for ip, _ in made], ["127.0.0.1"])
+
+    def test_when_every_address_fails_the_error_is_plain(self):
+        text, made = self.read({"site.example": ["127.0.0.9", "127.0.0.9"]})
+        self.assertIn("could not be read", text)
+        self.assertIn("refused", text.lower())
+        self.assertEqual(len(made), 1)   # the same address is not tried twice
+
+    def test_a_name_with_no_address_is_a_plain_error(self):
+        text, made = self.read({"site.example": []})
+        self.assertIn("could not be read (site.example has no address)", text)
+        self.assertEqual(made, [])
 
 
 class RobotsTests(WebCase):

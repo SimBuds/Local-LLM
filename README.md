@@ -778,8 +778,11 @@ mkdir -p ~/agent-work
 - **What `read_page` will not open:** anything but `http` and `https`, any
   address on this machine or a private network (the router on 8080, the Hub,
   the home network), a page the site's robots.txt disallows, anything that is
-  not text or HTML, and a page over 2 MiB. The address check is made on the
-  connection itself and on every redirect, in `scripts/_web.py`.
+  not text or HTML, and a page over 2 MiB. The host is resolved and checked
+  before anything is connected to, so a refused address gets no connection at
+  all. A name with even one private address among its answers is refused. The
+  connected socket is checked again, and so is every redirect, in
+  `scripts/_web.py`.
 - **Requests to one host are at least 1 second apart,** the robots.txt request
   included. A longer `Crawl-delay` in the site's robots.txt replaces the
   second. A wait of more than 30 seconds is refused with the reason and never

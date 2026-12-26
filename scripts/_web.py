@@ -6,7 +6,8 @@ this file is written to be read on its own:
 
   - Only http and https, and never an address on this machine or a private
     network. That keeps a page from sending the agent to the router on 8080,
-    the Hub, or anything else at home. The check is made on the socket after it
+    the Hub, or anything else at home. The host is resolved and checked
+    before anything is connected to, and the socket is checked again after it
     connects, so a name that resolves to a public address when checked and a
     private one when used cannot get through. Every redirect is checked the
     same way.
@@ -105,17 +106,39 @@ def public_address(ip: str) -> bool:
 
 
 def _guarded_connection(address, timeout=None, source_address=None):
-    """socket.create_connection, refusing a peer that is not a public address.
+    """socket.create_connection, refusing a host that is not on the public internet.
 
     http.client calls this to open its socket, for https before any TLS. The
-    peer is read from the connected socket, so it is the address really in use.
+    host is resolved first, and if any of its addresses is not public nothing
+    is connected to. The connection is then made to those addresses and not to
+    the name, since a second lookup could answer differently. The peer of the
+    connected socket is checked as well, so the address really in use is public.
     """
-    sock = socket.create_connection(address, timeout, source_address)
-    peer = sock.getpeername()[0]
-    if not public_address(peer):
-        sock.close()
-        raise Refused(f"{address[0]} is on this machine or a private network, which is never read")
-    return sock
+    host, port = address
+    # A message, not an exception object: an exception kept in a local of the
+    # frame that raises it is a cycle, which would hold the caller's sockets open.
+    private = f"{host} is on this machine or a private network, which is never read"
+    ips = list(dict.fromkeys(info[4][0] for info in
+                             socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    if not all(public_address(ip) for ip in ips):
+        raise Refused(private)
+    failures: list[OSError] = []
+    try:
+        for ip in ips:
+            try:
+                sock = socket.create_connection((ip, port), timeout, source_address)
+            except OSError as e:
+                failures.append(e)
+                continue
+            if not public_address(sock.getpeername()[0]):
+                sock.close()
+                raise Refused(private)
+            return sock
+        raise failures[-1] if failures else OSError(f"{host} has no address")
+    finally:
+        # A kept error holds this frame, and the frame holds the socket: a cycle
+        # that would keep the socket open until the collector runs.
+        failures.clear()
 
 
 # Tests stand these two in, so that no test really waits.
