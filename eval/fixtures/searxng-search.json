@@ -1,0 +1,397 @@
+{
+ "query": "llama.cpp",
+ "results": [
+  {
+   "template": "default.html",
+   "title": "ggml-org/llama.cpp: LLM inference in C/C++ - GitHub",
+   "content": "Description. The main goal of llama.cpp is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcRF7jpqMMuPdU2mFwmlWMk2iPphR7gH2vttMRdunybeONNQTogrul5UFFkB",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    1,
+    1
+   ],
+   "score": 4.0,
+   "category": "general",
+   "url": "https://github.com/ggml-org/llama.cpp",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "github.com",
+    "/ggml-org/llama.cpp",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "Llama.cpp - Run LLM Inference in C/C++",
+   "content": "Llama.cpp (LLaMA C++) allows you to run efficient Large Language Model Inference in pure C/C++. You can run any powerful artificial intelligence model including all LLaMa models, Falcon and RefinedWeb, Mistral models, Gemma from Google, Phi, Qwen, Yi, Solar 10.7B and Alpaca. You do not need to pay to use Llama.cpp or buy a subscription. It is completely free, open-source, constantly updated ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcRtxkEuGUEYDKrUsgDQI39LyaI3buDZxflxCiO9LPtWafx5tI8DOtK9tJs",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    2,
+    2
+   ],
+   "score": 2.0,
+   "category": "general",
+   "url": "https://llama-cpp.com/",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "llama-cpp.com",
+    "/",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "Llama · Your AI, on your computer",
+   "content": "By the llama.cpp team and Hugging Face Your AI. On your computer. Llama is a tiny menu bar app that runs the latest open models on your Mac. Llama is a system tray app that runs the latest open models on your PC. Llama is an app for Mac and Windows that runs the latest open models on your computer. Chat with them, or use them in your other apps.",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcQdz7dTlnBiaYTxJygftNekjP_DNwF1xyGuT7Ezn_ypfWw6pDM_AMvh_efg",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    4,
+    4
+   ],
+   "score": 1.0,
+   "category": "general",
+   "url": "https://llama.app/",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "llama.app",
+    "/",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "Releases · ggml-org/llama.cpp - GitHub",
+   "content": "No results found · Ubuntu x64 (CPU) · Ubuntu arm64 (CPU) · Ubuntu 24.04 s390x (CPU) · Ubuntu 26.04 s390x (CPU) · Ubuntu 26.04 s390x (zDNN) · Ubuntu x64 (Vulkan) ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcRF7jpqMMuPdU2mFwmlWMk2iPphR7gH2vttMRdunybeONNQTogrul5UFFkB",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    17,
+    3
+   ],
+   "score": 0.7843137254901961,
+   "category": "general",
+   "url": "https://github.com/ggml-org/llama.cpp/releases",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "github.com",
+    "/ggml-org/llama.cpp/releases",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "I Switched From Ollama And LM Studio To llama.cpp And Absolutely Loving It",
+   "content": "It won't give you the low-level control llama.cpp does, power users will still prefer the CLI for tuning and scripting, but for anyone who just wants a private ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcRsBqdU7XvCT6f3tcbjBs9r3OwVtDUwnZui-THmixG4qtsxVC4UGXO5pD4",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    19,
+    9
+   ],
+   "score": 0.32748538011695905,
+   "category": "general",
+   "url": "https://itsfoss.com/llama-cpp/",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "itsfoss.com",
+    "/llama-cpp/",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "llama.cpp v1.0.0 : A stronger foundation for the local AI ecosystem",
+   "content": "Nov 13, 2026 ... llama.cpp v1.0.0 : A stronger foundation for the local AI ecosystem ... llama.cpp makes it possible to run multi-modal LLMs across a wide range of ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcSA2dkgPsRS_5ZHV724LG1RFKXaUvK43G7p0qNyCI2VxRCr01Y2tlxxmC0",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    5
+   ],
+   "score": 0.2,
+   "category": "general",
+   "url": "https://huggingface.co/blog/ggml-org/llama-cpp-v1",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "huggingface.co",
+    "/blog/ggml-org/llama-cpp-v1",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "Llama.cpp - blender_mcp - Blender Projects",
+   "content": "Setup. You will need to set things up once. Afterwards you can just follow the Running commands again. ... You should see the MCP Server. After you save the ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcQ4WHX2SBN-0UssYyc_azMyIy_hpPQUjpSKQFZQPgJvr5h1Nw0kBJqGrYA",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    6
+   ],
+   "score": 0.16666666666666666,
+   "category": "general",
+   "url": "https://projects.blender.org/lab/blender_mcp/wiki/Llama.cpp",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "projects.blender.org",
+    "/lab/blender_mcp/wiki/Llama.cpp",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "What Is llama.cpp? How It Differs from Ollama - RuneLab",
+   "content": "Nov 18, 2026 ... llama.cpp is an open-source C/C++ inference library and server that runs LLMs and multimodal models with minimal setup on a wide range of ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcTEQY73AGKCfKB9Dx4PTAZ5a1lSKg1RmLF3BfNGZ46C5VbsbPobykTlmu0",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    7
+   ],
+   "score": 0.14285714285714285,
+   "category": "general",
+   "url": "https://runelab.ai/en/blog/post/what-is-llama-cpp",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "runelab.ai",
+    "/en/blog/post/what-is-llama-cpp",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "Local AI Engine (llama.cpp) - Jan Docs",
+   "content": "The llama.cpp engine is built into Jan and updates together with the app, so there is no separate engine version to download or pick. Settings > Model Providers ...",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "https://encrypted-tbn0.gstatic.com/images?q=tbn%3AANd9GcRKSAZ9-d61K8YMtgxQbZQ6qyMSIG1QS0hLEZD8iOonw5lGGnHlagQw5TM",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    9
+   ],
+   "score": 0.1111111111111111,
+   "category": "general",
+   "url": "https://docs.jan.ai/desktop/local-engine/llama-cpp",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "docs.jan.ai",
+    "/desktop/local-engine/llama-cpp",
+    "",
+    "",
+    ""
+   ]
+  },
+  {
+   "template": "default.html",
+   "title": "llama.cpp - Wikipedia",
+   "content": "llama.cpp is an open-source software library that performs inference on various large language models such as Meta's Llama model. [4] It is co-developed alongside the GGML project, a general-purpose tensor library.",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": null,
+   "pubdate": "",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "duckduckgo",
+    "google cse"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    3,
+    5
+   ],
+   "score": 1.0666666666666667,
+   "category": "general",
+   "url": "https://en.wikipedia.org/wiki/Llama.cpp",
+   "engine": "google cse",
+   "parsed_url": [
+    "https",
+    "en.wikipedia.org",
+    "/wiki/Llama.cpp",
+    "",
+    "",
+    ""
+   ]
+  }
+ ],
+ "answers": [
+  {
+   "url": "https://en.wikipedia.org/wiki/Llama.cpp",
+   "engine": "duckduckgo",
+   "parsed_url": [
+    "https",
+    "en.wikipedia.org",
+    "/wiki/Llama.cpp",
+    "",
+    "",
+    ""
+   ],
+   "template": "answer/legacy.html",
+   "answer": "llama.cpp is an open source software library that performs inference on various large language models such as Llama. It is co-developed alongside the GGML project, a general-purpose tensor library. Command-line tools are included with the library, alongside a server with a simple web interface. More at Wikipedia"
+  }
+ ],
+ "corrections": [],
+ "infoboxes": [],
+ "suggestions": [],
+ "unresponsive_engines": []
+}

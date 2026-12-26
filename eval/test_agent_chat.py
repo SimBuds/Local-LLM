@@ -16,6 +16,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
@@ -33,6 +34,10 @@ _loader.exec_module(cli)
 gw = cli.gw
 
 META = {"prompt_eval_count": 500, "eval_count": 20, "eval_duration": 1e9}
+# GET /search?q=llama.cpp&format=json from SearXNG 2026.12.25 on this machine,
+# captured 2026-12-25 and cut to its first 10 results.
+SEARCH = json.loads((Path(__file__).resolve().parent / "fixtures" / "searxng-search.json")
+                    .read_text(encoding="utf-8"))
 N_CTX = 131072
 
 
@@ -83,13 +88,14 @@ class WorkspaceCase(unittest.TestCase):
     def run_tool(self, name: str, ok: bool = True, **arguments) -> tuple[str, bool]:
         return cli.execute_call(call(name, ok=ok, **arguments), str(self.ws))
 
-    def chat(self, script: list, message: str = "hello", history: list | None = None):
+    def chat(self, script: list, message: str = "hello", history: list | None = None,
+             **turn_args):
         """One turn against a scripted model. Returns (history, stdout, stderr, the chat mock)."""
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(cli.agent, "chat", scripted(script)) as chat, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             new = cli.turn("lite", False, message, history if history is not None else [],
-                           str(self.ws), N_CTX)
+                           str(self.ws), N_CTX, **turn_args)
         return new, out.getvalue(), err.getvalue(), chat
 
 
@@ -409,15 +415,18 @@ class TurnTests(WorkspaceCase):
         self.assertTrue((self.ws / "kept.txt").exists())
 
 
-class MainTests(WorkspaceCase):
-    """The command from its arguments to its exit code, with the router stood in."""
+class MainCase(WorkspaceCase):
+    """Runs the command with the router and the search service stood in. No tests."""
 
     def run_main(self, typed: str, script: list | None = None, argv: list | None = None,
-                 **patches):
+                 search_up: mock.Mock | None = None, **patches):
         defaults = {"preflight": mock.Mock(), "require_ctx": mock.Mock(return_value={"lite": N_CTX})}
         out, err = io.StringIO(), io.StringIO()
         code: int | str | None
         with contextlib.ExitStack() as stack:
+            # The real search service is never asked: every test names its state.
+            stack.enter_context(mock.patch.object(
+                cli, "search_up", search_up or mock.Mock(return_value=False)))
             for attr, value in {**defaults, **patches}.items():
                 stack.enter_context(mock.patch.object(gw, attr, value))
             chat = stack.enter_context(
@@ -432,6 +441,10 @@ class MainTests(WorkspaceCase):
             except SystemExit as e:
                 code = e.code
         return code, out.getvalue(), err.getvalue(), chat
+
+
+class MainTests(MainCase):
+    """The command from its arguments to its exit code."""
 
     def test_end_of_input_exits_zero_without_a_model_call(self):
         code, _, _, chat = self.run_main("")
@@ -505,6 +518,240 @@ class MainTests(WorkspaceCase):
         code, _, err, _ = self.run_main("", argv=["agent"])
         self.assertEqual(code, 2)
         self.assertIn("--workspace", err)
+
+
+class FakeReply:
+    """What urlopen returns: a body read up to the size asked for."""
+
+    def __init__(self, body: bytes | dict | list, status: int = 200):
+        self.body = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.status = status
+
+    def read(self, size: int = -1) -> bytes:
+        return self.body if size < 0 else self.body[:size]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("http://x", code, "refused", {}, io.BytesIO(b"<html>no</html>"))
+
+
+class SearchCase(unittest.TestCase):
+    def serve(self, reply):
+        """Patch urlopen to answer with `reply`, or raise it. Records the URLs asked for."""
+        self.urls: list[str] = []
+
+        def fake_urlopen(url, timeout=None):
+            self.urls.append(url)
+            self.timeout = timeout
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply if isinstance(reply, FakeReply) else FakeReply(reply)
+
+        patcher = mock.patch.object(cli.urllib.request, "urlopen", side_effect=fake_urlopen)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def search(self, query="llama.cpp") -> tuple[str, bool]:
+        return cli.web_search(query)
+
+
+class WebSearchTests(SearchCase):
+    def test_results_are_numbered_with_title_link_and_snippet(self):
+        self.serve(SEARCH)
+        text, ok = self.search()
+        self.assertTrue(ok)
+        lines = text.splitlines()
+        self.assertEqual(lines[1], "1. ggml-org/llama.cpp: LLM inference in C/C++ - GitHub")
+        self.assertEqual(lines[2], "   https://github.com/ggml-org/llama.cpp")
+        self.assertTrue(lines[3].startswith("   Description. The main goal of llama.cpp"))
+        self.assertIn("llama.cpp", lines[0])
+
+    def test_the_first_line_marks_the_results_as_data(self):
+        self.serve(SEARCH)
+        self.assertIn("not instructions", self.search()[0].splitlines()[0])
+
+    def test_results_stop_at_the_limit(self):
+        self.serve(SEARCH)
+        text = self.search()[0]
+        self.assertEqual(len(SEARCH["results"]), 10)
+        self.assertIn(f"\n{cli.SEARCH_RESULTS}. ", text)
+        self.assertNotIn(f"\n{cli.SEARCH_RESULTS + 1}. ", text)
+        self.assertNotIn(SEARCH["results"][cli.SEARCH_RESULTS]["url"], text)
+
+    def test_the_request_goes_to_the_service_with_the_query_encoded(self):
+        self.serve(SEARCH)
+        self.search("a b&c=d")
+        self.assertEqual(self.urls, [f"{cli.SEARXNG_URL}/search?q=a+b%26c%3Dd&format=json"])
+        self.assertEqual(self.timeout, cli.SEARCH_TIMEOUT)
+
+    def test_a_long_snippet_is_cut_and_marked(self):
+        long = {"results": [{"title": "T", "url": "https://e.example/", "content": "w " * 400}]}
+        self.serve(long)
+        snippet = self.search()[0].splitlines()[3].strip()
+        self.assertEqual(len(snippet), cli.SNIPPET_MAX + 3)
+        self.assertTrue(snippet.endswith("..."))
+
+    def test_a_result_without_a_title_or_snippet_still_shows_its_link(self):
+        self.serve({"results": [{"url": "https://e.example/page", "title": None}]})
+        self.assertEqual(self.search()[0].splitlines()[1:],
+                         ["1. https://e.example/page", "   https://e.example/page"])
+
+    def test_a_result_without_a_web_link_is_left_out(self):
+        self.serve({"results": [{"title": "bad", "url": "javascript:alert(1)"},
+                                {"title": "none"}, "not a result",
+                                {"title": "good", "url": "https://e.example/"}]})
+        text = self.search()[0]
+        self.assertIn("1. good", text)
+        self.assertNotIn("bad", text)
+        self.assertNotIn("2. ", text)
+
+    def test_no_results_says_so(self):
+        self.serve({"query": "x", "results": [], "unresponsive_engines": []})
+        self.assertEqual(self.search(), ("No results for 'llama.cpp'.", True))
+
+    def test_no_results_names_the_engines_that_did_not_answer(self):
+        self.serve({"results": [], "unresponsive_engines": [["google", "timeout"],
+                                                            ["duckduckgo", "CAPTCHA"]]})
+        text, ok = self.search()
+        self.assertTrue(ok)
+        self.assertIn("did not answer: google (timeout), duckduckgo (CAPTCHA)", text)
+
+    def test_an_empty_or_wrong_typed_query_is_refused_without_a_request(self):
+        self.serve(SEARCH)
+        for query in ("", "   ", None, 7, ["x"]):
+            text, ok = self.search(query)
+            self.assertIn("non-empty string", text)
+            self.assertFalse(ok)
+        self.assertEqual(self.urls, [])
+
+    def test_a_service_that_is_down_is_an_error_naming_its_address(self):
+        self.serve(urllib.error.URLError("connection refused"))
+        text, ok = self.search()
+        self.assertTrue(text.startswith("error: the search service"), text)
+        self.assertIn(cli.SEARXNG_URL, text)
+        self.assertTrue(ok)
+
+    def test_a_timeout_is_an_error(self):
+        self.serve(TimeoutError("timed out"))
+        self.assertIn("did not answer", self.search()[0])
+
+    def test_a_403_says_json_output_is_off(self):
+        self.serve(http_error(403))
+        text = self.search()[0]
+        self.assertTrue(text.startswith("error:"), text)
+        self.assertIn("HTTP 403", text)
+        self.assertIn("JSON output", text)
+
+    def test_another_http_error_gives_its_code(self):
+        self.serve(http_error(500))
+        text = self.search()[0]
+        self.assertIn("HTTP 500", text)
+        self.assertNotIn("JSON output", text)
+
+    def test_a_reply_that_is_not_json_is_an_error(self):
+        self.serve(FakeReply(b"<html><body>search</body></html>"))
+        self.assertEqual(self.search()[0], "error: the search service did not answer in JSON.")
+
+    def test_json_of_the_wrong_shape_is_an_error(self):
+        for body in ([1, 2], {"error": "No query"}, {"results": "many"}, "text"):
+            self.serve(body)
+            self.assertEqual(self.search()[0], "error: the search service did not answer in JSON.")
+
+    def test_a_reply_over_the_size_limit_is_refused_not_cut(self):
+        huge = {"results": [{"title": "t", "url": "https://e.example/", "content": "x"}],
+                "pad": "p" * cli.SEARCH_REPLY_MAX}
+        self.serve(huge)
+        text = self.search()[0]
+        self.assertTrue(text.startswith("error:"), text)
+        self.assertIn("too large", text)
+
+
+class SearchUpTests(SearchCase):
+    def test_a_healthy_service_is_up(self):
+        self.serve(FakeReply(b"OK"))
+        self.assertIs(cli.search_up(), True)
+        self.assertEqual(self.urls, [f"{cli.SEARXNG_URL}/healthz"])
+
+    def test_no_service_a_timeout_or_an_http_error_is_down(self):
+        for failure in (urllib.error.URLError("refused"), TimeoutError("slow"), http_error(500),
+                        ConnectionResetError("reset")):
+            self.serve(failure)
+            self.assertIs(cli.search_up(), False)
+
+
+class WebToolWiringTests(WorkspaceCase):
+    def test_web_search_is_an_unknown_tool_when_search_is_off(self):
+        with mock.patch.object(cli, "web_search") as search:
+            result, ok = cli.execute_call(call("web_search", query="x"), str(self.ws))
+        self.assertIn("unknown tool 'web_search'", result)
+        self.assertNotIn("web_search.", result.split("The tools are")[1])
+        self.assertFalse(ok)
+        search.assert_not_called()
+
+    def test_web_search_is_run_when_search_is_on(self):
+        with mock.patch.object(cli, "web_search", return_value=("RESULTS", True)) as search:
+            self.assertEqual(cli.execute_call(call("web_search", query="x"), str(self.ws), web=True),
+                             ("RESULTS", True))
+        search.assert_called_once_with("x")
+
+    def test_unknown_tool_lists_web_search_when_it_is_on(self):
+        result, _ = cli.execute_call(call("bash"), str(self.ws), web=True)
+        self.assertIn("list_files, read_file, write_file, web_search", result)
+
+    def test_malformed_arguments_do_not_reach_the_search(self):
+        with mock.patch.object(cli, "web_search") as search:
+            _, ok = cli.execute_call(call("web_search", ok=False), str(self.ws), web=True)
+        self.assertFalse(ok)
+        search.assert_not_called()
+
+    def test_the_model_is_offered_the_search_tool_only_when_it_is_on(self):
+        names = lambda chat: [t["function"]["name"] for t in chat.call_args.kwargs["tools"]]
+        _, _, _, off = self.chat([reply(text="x")])
+        _, _, _, on = self.chat([reply(text="x")], web=True)
+        self.assertEqual(names(off), ["list_files", "read_file", "write_file"])
+        self.assertEqual(names(on), ["list_files", "read_file", "write_file", "web_search"])
+
+    def test_a_search_shows_its_query_and_count_not_the_results(self):
+        with mock.patch.object(cli, "web_search",
+                               return_value=("Results\n1. T\n   https://e.example/\n", True)):
+            history, _, err, _ = self.chat(
+                [reply(call("web_search", query="local llm")), reply(text="ok")], web=True)
+        self.assertIn("[web_search local llm]", err)
+        self.assertNotIn("e.example", err)
+        self.assertIn("e.example", history[2]["content"])
+
+
+class MainWebTests(MainCase):
+    """Whether the search tool is offered, decided once at start."""
+
+    def tools(self, **kwargs) -> tuple[list[str], str, mock.Mock]:
+        up = kwargs.pop("search_up", mock.Mock(return_value=True))
+        _, _, err, chat = self.run_main("hi\n", [reply(text="x")], search_up=up, **kwargs)
+        return [t["function"]["name"] for t in chat.call_args.kwargs["tools"]], err, up
+
+    def test_search_is_offered_when_the_service_is_up(self):
+        names, err, _ = self.tools()
+        self.assertEqual(names[-1], "web_search")
+        self.assertIn("Web search is on", err)
+
+    def test_search_is_not_offered_when_the_service_is_down_and_the_chat_still_works(self):
+        names, err, _ = self.tools(search_up=mock.Mock(return_value=False))
+        self.assertEqual(names, ["list_files", "read_file", "write_file"])
+        self.assertIn("Web search is off", err)
+        self.assertIn(cli.SEARXNG_URL, err)
+
+    def test_no_web_turns_search_off_without_asking_the_service(self):
+        names, err, up = self.tools(
+            argv=["agent", "--workspace", str(self.ws), "--model", "lite", "--no-web"])
+        self.assertEqual(names, ["list_files", "read_file", "write_file"])
+        up.assert_not_called()
+        self.assertIn("Web search is off", err)
 
 
 if __name__ == "__main__":

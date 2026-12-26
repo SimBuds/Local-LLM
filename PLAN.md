@@ -32,8 +32,14 @@ list, read and write files in one workspace folder. It exists because Casey
 wants a local agent like the Hermes bot that does not need the VM, reached in
 the end through the Hub in `~/Apps/Server`. It reuses the agent suite's loop
 and sandbox, and offers file tools only, with no shell, so that text the model
-reads cannot make it run a command. Web search, page reading and an interface
-for the Hub are planned and not built.
+reads cannot make it run a command. It searches the web through a SearXNG
+container on this machine, chosen over a keyed search API so that no account
+is needed. The search tool is offered only while that service answers, so the
+chat still works offline. It opens a web page through `scripts/_web.py`, which
+refuses every address on this machine or a private network, checked on the
+connection itself, because the model picks the address and a page can try to
+steer it. A pause between requests, a cache and an interface for the Hub are
+planned and not built.
 
 The weights are not part of the repo. Neither is the llama.cpp build, the
 deployed preset, or the service unit. Those live outside it and belong to the

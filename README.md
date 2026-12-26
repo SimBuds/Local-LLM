@@ -173,7 +173,7 @@ EOF
 ├── prompts/              # behavior controls, run every turn
 ├── memory/user.md        # durable user profile (gitignored, see *.example.md)
 ├── eval/                 # benchmark runners, tasks, and offline unit tests
-├── scripts/              # llm (terminal client, installed to ~/.local/bin), agent (chat with file tools), llama-update, verify-build
+├── scripts/              # llm (terminal client, installed to ~/.local/bin), agent (chat with file and web tools) and its page reader _web.py, llama-update, verify-build
 ├── .claude/skills/verify # how an AI agent verifies a change here without touching the live service
 ├── pi/                   # Pi coding-agent config for a VM guest (see *Use With Pi*)
 ├── systemd/              # the llama-server user service unit
@@ -735,8 +735,8 @@ llm status
 ### Terminal agent: `agent`
 
 `scripts/agent` is a chat in the terminal with a model that can list, read and
-write files in one folder. It is the first part of a local agent in the manner
-of the Hermes bot. It has no shell, no web search and no web access yet.
+write files in one folder, search the web and open a web page. It is the first
+part of a local agent in the manner of the Hermes bot. It has no shell.
 
 ```bash
 # Runs in: local terminal, as your user, from the repo root. Safe to re-run.
@@ -755,10 +755,35 @@ mkdir -p ~/agent-work
   uses, with the workspace as the only writable path and no network. The model
   never writes the command. A path that leaves the workspace, by `..`, by an
   absolute path or through a symlink, gets an error and touches nothing.
+- **A fourth tool, `web_search`,** is offered when the SearXNG service below
+  answers at start. It returns up to 8 results, each with a title, a link and
+  a snippet cut at 300 characters. The first line on stderr says whether web
+  search is on. `--no-web` keeps it off. With the service down, or the machine
+  offline, the chat and the file tools work as before.
+- **The search runs in the agent's own process, not the sandbox,** and asks
+  only `http://127.0.0.1:8888`, or `SEARXNG_URL` when set. SearXNG then asks
+  the search engines, so the query leaves the machine. Results are text from
+  strangers. The prompt tells the model to treat them as data, and with no
+  shell the worst a result can do is get a file in the workspace changed, or
+  text from the workspace put into a later query.
+- **A fifth tool, `read_page`,** opens one public web page and returns up to
+  12,000 characters of its text. It is offered with `web_search` once
+  `AGENT_CONTACT` holds a contact address, which each site sees in the
+  `User-Agent` as `Local-LLM-agent/1 (+ADDRESS)`. Set it in your shell
+  profile, not in this repo. Without it the start line says page reading is
+  off, and search still works.
+- **What `read_page` will not open:** anything but `http` and `https`, any
+  address on this machine or a private network (the router on 8080, the Hub,
+  the home network), a page the site's robots.txt disallows, anything that is
+  not text or HTML, and a page over 2 MiB. The address check is made on the
+  connection itself and on every redirect, in `scripts/_web.py`.
+- **There is no pause between page requests and no cache yet.** One turn can
+  make at most 25 requests.
 - **At the prompt:** `/new` starts the conversation over, and `/quit` or Ctrl-D
   leaves. Nothing is kept between runs.
 - **Tool calls are shown on stderr**, one line each, without the text of a file
-  that was read. The answer goes to stdout.
+  that was read, the results of a search or the text of a page. The answer goes
+  to stdout.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.
@@ -769,6 +794,56 @@ mkdir -p ~/agent-work
   from the checkout and not installed. `LLM_URL` points it at another router.
 - **It uses the live router by default**, so a chat loads its model there and
   evicts whichever model another app had loaded.
+
+### Web search service (SearXNG)
+
+The agent's web search goes through a [SearXNG](https://docs.searxng.org/)
+container on this machine. SearXNG asks several search engines and merges
+their results, with no account and no key. It was set up on 2026-12-25, as
+SearXNG 2026.12.25, and `scripts/agent` calls it for its `web_search` tool.
+
+```bash
+# Runs in: local terminal, as your user, from the repo root. Safe to re-run.
+CFG="$HOME/.config/searxng"
+mkdir -p "$CFG"
+install -m 644 searxng/settings.yml "$CFG/settings.yml"
+FOUND=$(docker ps -a --filter name='^searxng$' --format '{{.Names}}')
+if [ "$FOUND" = searxng ]; then
+  echo "skip: the searxng container already exists"
+else
+  docker run -d --name searxng --restart unless-stopped \
+    -p 127.0.0.1:8888:8080 -v "$CFG:/etc/searxng" \
+    -e SEARXNG_SECRET="$(openssl rand -hex 32)" \
+    docker.io/searxng/searxng:latest
+fi
+```
+
+- **It listens on `127.0.0.1:8888` only**, so nothing else on the network can
+  use it. The container restarts with Docker after a reboot.
+- **`searxng/settings.yml` is the tracked config.** It turns on JSON output,
+  which is off by default, and turns off the rate limiter, which refuses
+  scripts. After editing it, run the block again and then
+  `docker restart searxng`.
+- **The secret key is made at first start** and passed in the environment. It
+  only signs the service's own cookies, and a new container gets a new one.
+
+- **Check it** with
+  `curl -sS 'http://127.0.0.1:8888/search?q=test&format=json' | head -c 300`.
+  JSON means it works. HTTP 403 means the settings file was not read.
+- **Wikipedia, Wikidata and OpenStreetMap are off** in this setup. SearXNG
+  2026.12.25 will not load them without a contact address
+  (`SEARXNG_CONTACT_URL`), which they send to those sites. Google and
+  DuckDuckGo answered the first search without one. To turn them on, remove
+  the container and start it again with `-e SEARXNG_CONTACT_URL=...` added.
+  Keep the address out of this repo.
+
+What survives what:
+
+| Thing | Where it lives | Survives a container rebuild | Source |
+|---|---|---|---|
+| Settings | `~/.config/searxng/settings.yml` | Yes | `searxng/settings.yml` in this repo |
+| The container and its secret key | Docker | No. The block above makes a new one | The block above |
+| The image | Docker | Yes, until removed | `docker.io/searxng/searxng:latest` |
 
 ### Contract for apps
 

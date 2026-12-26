@@ -1,0 +1,19 @@
+# SearXNG settings for the local search service that scripts/agent will call.
+# Copied to ~/.config/searxng/settings.yml, which the container mounts at
+# /etc/searxng. See README, "Web search service (SearXNG)".
+#
+# Everything not set here keeps SearXNG's shipped default.
+use_default_settings: true
+
+server:
+  # The rate limiter protects public instances from bots. This one listens on
+  # 127.0.0.1 only, and with the limiter on, a request from a script is refused.
+  limiter: false
+  # No secret_key here on purpose. The shipped default is refused at start, and
+  # the real one is passed to the container as SEARXNG_SECRET.
+
+search:
+  # json is off by default, and a request for a format not listed gets HTTP 403.
+  formats:
+    - html
+    - json
