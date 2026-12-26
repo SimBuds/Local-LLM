@@ -40,8 +40,12 @@ refuses every address on this machine or a private network, checked on the
 connection itself, because the model picks the address and a page can try to
 steer it. It spaces out its requests to each host and retries a 429 or 5xx
 after a wait. A page that gave text is kept for an hour under `~/.cache`,
-outside the workspace, so a repeat read asks the site for nothing. An
-interface for the Hub is planned and not built.
+outside the workspace, so a repeat read asks the site for nothing. With
+`--json` it runs one turn for another program: one JSON request on stdin, one
+line of JSON on stdout, then it exits. That is how the Hub's Chat is meant to
+reach it, as a separate process and not as imported code. The conversation it
+is sent is text turns only, so the Hub keeps what it keeps today. Wiring the
+Hub is work for that repo and is not done.
 
 The weights are not part of the repo. Neither is the llama.cpp build, the
 deployed preset, or the service unit. Those live outside it and belong to the

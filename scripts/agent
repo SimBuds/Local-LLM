@@ -18,6 +18,10 @@ opens one public web page (scripts/_web.py) and is offered with web_search when
 AGENT_CONTACT holds the contact address sites are shown. Without the service,
 or with --no-web, the chat works the same with the file tools alone.
 
+With --json it runs one turn for another program and exits: one JSON request on
+stdin, one line of JSON on stdout (README, "Running the agent from another
+program").
+
 Tied to this repo on purpose, unlike scripts/llm: it calls the router through
 eval/_gateway.py and reuses the loop in eval/run-agent.py. LLM_URL overrides the
 router address (default http://localhost:8080), and SEARXNG_URL the search
@@ -27,6 +31,7 @@ service's (default http://127.0.0.1:8888).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import importlib.util
 import json
@@ -65,6 +70,8 @@ SEARCH_UP_TIMEOUT = 3     # the check at start that the service is there
 SEARCH_RESULTS = 8        # results given to the model
 SNIPPET_MAX = 300         # characters of one result's snippet
 SEARCH_REPLY_MAX = 2 * 2**20   # bytes of one reply that are read
+JSON_VERSION = 1          # the shape of a --json reply. Raise it when the shape changes
+REQUEST_MAX = 2**20       # characters of one --json request
 
 _PATH = {"type": "string", "description": "Path inside the workspace, relative to it."}
 TOOLS = [
@@ -282,13 +289,15 @@ STOPPED = {
 }
 
 
-def turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
-         n_ctx: int, web: bool = False, pages: bool = False) -> list[dict]:
-    """Send one message and print the answer. Returns the conversation to carry on from.
+def run_turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
+             n_ctx: int, web: bool = False, pages: bool = False) -> tuple[dict, list[dict]]:
+    """Run one message through the loop. Returns (the loop's result, the tool calls made).
 
-    A turn that does not finish leaves the conversation as it was, so the next
-    message does not build on half an answer. Files it wrote stay written.
+    Each tool call is shown on stderr as it finishes and listed as
+    {name, target, result}: a short line about it, never the text it returned.
     """
+    used: list[dict] = []
+
     def execute(call: dict) -> tuple[str, bool]:
         result, well_formed = execute_call(call, workspace, web, pages)
         args = call.get("arguments") if call.get("arguments_ok") else {}
@@ -297,6 +306,7 @@ def turn(model: str, think: bool, message: str, history: list[dict], workspace: 
         first = result.splitlines()[0] if result.strip() else ""
         shown = first if result.startswith(("error:", "wrote ", "No results")) \
             else f"{len(result)} characters"
+        used.append({"name": call.get("name"), "target": what, "result": shown})
         print(f"  [{call.get('name')} {what}] {shown}", file=sys.stderr)
         return result, well_formed
 
@@ -304,9 +314,24 @@ def turn(model: str, think: bool, message: str, history: list[dict], workspace: 
     out = agent.run_loop(model, think, message, tools, PROMPT, execute,
                          {"num_predict": agent.NUM_PREDICT}, GEN_TIMEOUT,
                          time.monotonic() + TURN_WALL_S, n_ctx, MAX_STEPS, history=history)
+    return out, used
+
+
+def stopped(out: dict) -> str:
+    """Why a turn that did not finish stopped, in words."""
+    return STOPPED[out["stop"]] + (f" ({out['exc']})" if "exc" in out else "")
+
+
+def turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
+         n_ctx: int, web: bool = False, pages: bool = False) -> list[dict]:
+    """Send one message and print the answer. Returns the conversation to carry on from.
+
+    A turn that does not finish leaves the conversation as it was, so the next
+    message does not build on half an answer. Files it wrote stay written.
+    """
+    out, _ = run_turn(model, think, message, history, workspace, n_ctx, web, pages)
     if out["stop"] != "done":
-        detail = f" ({out['exc']})" if "exc" in out else ""
-        print(f"{STOPPED[out['stop']]}{detail}\n"
+        print(f"{stopped(out)}\n"
               f"  This turn is not kept in the conversation. Files it wrote are still there.",
               file=sys.stderr)
         return history
@@ -314,17 +339,12 @@ def turn(model: str, think: bool, message: str, history: list[dict], workspace: 
     return out["messages"]
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(
-        description="Chat with a local model that can list, read and write files in one folder.")
-    ap.add_argument("--workspace", required=True,
-                    help="the one folder the model's tools may touch. It must exist")
-    ap.add_argument("--model", default=DEFAULT_MODEL,
-                    help=f"router model name, or NAME:think (default {DEFAULT_MODEL})")
-    ap.add_argument("--no-web", action="store_true",
-                    help="do not offer the web_search tool, even when the search service is up")
-    args = ap.parse_args()
+def start(args: argparse.Namespace) -> tuple[str, bool, str, int, bool, bool]:
+    """Check the workspace, the sandbox and the model, and see which web tools are on.
 
+    Returns (model name, thinking, workspace, context size, search on, page reading on).
+    Leaves with SystemExit and a message when the chat cannot start.
+    """
     workspace = check_workspace(args.workspace)
     name, think = gw.resolve_model(args.model)
     gw.preflight([args.model])
@@ -339,6 +359,87 @@ def main() -> int:
 
     web = not args.no_web and search_up()
     pages = web and bool(_web.CONTACT)
+    return name, think, workspace, n_ctx, web, pages
+
+
+class BadRequest(ValueError):
+    """A --json request that cannot be used. The message says what is wrong with it."""
+
+
+def read_request(text: str) -> tuple[list[dict], str]:
+    """(earlier turns, the new question) from a --json request, or BadRequest.
+
+    The request is {"messages": [{"role": "user" | "assistant", "content": text}, ...]}
+    and its last message is the question. A key that is not expected is refused,
+    so a mistake in the calling program is found at once.
+    """
+    if len(text) > REQUEST_MAX:
+        raise BadRequest(f"the request is over {REQUEST_MAX} characters")
+    try:
+        request = json.loads(text)
+    except ValueError:   # an empty request too
+        raise BadRequest("the request is not JSON") from None
+    if not isinstance(request, dict) or set(request) != {"messages"}:
+        raise BadRequest('the request must be an object with one key, "messages"')
+    messages = request["messages"]
+    if not isinstance(messages, list) or not messages:
+        raise BadRequest('"messages" must be a list with at least one message')
+    for n, message in enumerate(messages, 1):
+        if not isinstance(message, dict) or set(message) != {"role", "content"}:
+            raise BadRequest(f'message {n} must be an object with "role" and "content" only')
+        if message["role"] not in ("user", "assistant"):
+            raise BadRequest(f'message {n} has a role other than "user" or "assistant"')
+        if not isinstance(message["content"], str):
+            raise BadRequest(f"message {n} has content that is not text")
+    if messages[-1]["role"] != "user" or not messages[-1]["content"].strip():
+        raise BadRequest("the last message must be a question from the user")
+    return messages[:-1], messages[-1]["content"]
+
+
+def json_turn(args: argparse.Namespace) -> int:
+    """Run one turn for another program: one JSON request in, one line of JSON out.
+
+    Nothing but that line is ever written to stdout. Anything else this command
+    prints while it works goes to stderr.
+    """
+    def reply(**fields) -> int:
+        print(json.dumps({"version": JSON_VERSION, **fields}), file=real_stdout)
+        return 0 if fields["ok"] else 1
+
+    real_stdout = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            history, message = read_request(sys.stdin.read(REQUEST_MAX + 1))
+        except BadRequest as e:
+            return reply(ok=False, error="bad-request", message=str(e), tools=[])
+        try:
+            name, think, workspace, n_ctx, web, pages = start(args)
+        except SystemExit as e:
+            return reply(ok=False, error="setup", message=str(e.code), tools=[])
+        out, used = run_turn(name, think, message, history, workspace, n_ctx, web, pages)
+        if out["stop"] != "done":
+            return reply(ok=False, error=out["stop"], message=stopped(out), tools=used)
+        return reply(ok=True, answer=out["messages"][-1]["content"], tools=used,
+                     web=web, pages=pages)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Chat with a local model that can list, read and write files in one folder.")
+    ap.add_argument("--workspace", required=True,
+                    help="the one folder the model's tools may touch. It must exist")
+    ap.add_argument("--model", default=DEFAULT_MODEL,
+                    help=f"router model name, or NAME:think (default {DEFAULT_MODEL})")
+    ap.add_argument("--no-web", action="store_true",
+                    help="do not offer the web_search tool, even when the search service is up")
+    ap.add_argument("--json", action="store_true",
+                    help="for another program: read one JSON request on stdin, run one turn, "
+                         "write one JSON reply on stdout and exit")
+    args = ap.parse_args()
+    if args.json:
+        return json_turn(args)
+
+    name, think, workspace, n_ctx, web, pages = start(args)
     if web:
         note = f"Web search is on, through {SEARXNG_URL}."
         note += (" Page reading is on." if pages else

@@ -754,5 +754,171 @@ class MainWebTests(MainCase):
         self.assertIn("Web search is off", err)
 
 
+class JsonTests(MainCase):
+    """--json: one request on stdin, one line of JSON on stdout, for another program."""
+
+    def run_json(self, request, script: list | None = None, extra: tuple = (), **kwargs):
+        typed = request if isinstance(request, str) else json.dumps(request)
+        argv = kwargs.pop("argv", None) or ["agent", "--workspace", str(self.ws), "--model", "lite",
+                                            "--json", *extra]
+        code, out, err, chat = self.run_main(typed, script, argv=argv, **kwargs)
+        # Whatever happened, stdout is exactly one line and that line is JSON.
+        self.assertEqual(out.count("\n"), 1, out)
+        self.assertTrue(out.endswith("\n"))
+        self.assertTrue(out.isascii())
+        return code, json.loads(out), err, chat
+
+    @staticmethod
+    def ask(*contents: str) -> dict:
+        roles = ("user", "assistant")
+        return {"messages": [{"role": roles[n % 2], "content": c} for n, c in enumerate(contents)]}
+
+    def test_a_first_question_is_answered(self):
+        code, got, _, chat = self.run_json(self.ask("hello"), [reply(text="Hi Casey.")])
+        self.assertEqual(code, 0)
+        self.assertEqual(got, {"version": 1, "ok": True, "answer": "Hi Casey.", "tools": [],
+                               "web": False, "pages": False})
+        self.assertEqual(chat.sent[0], [{"role": "user", "content": "hello"}])
+
+    def test_earlier_turns_reach_the_model_in_order_before_the_question(self):
+        _, got, _, chat = self.run_json(self.ask("first", "one", "second", "two", "third"),
+                                        [reply(text="three")])
+        self.assertEqual(got["answer"], "three")
+        self.assertEqual(chat.sent[0], [{"role": "user", "content": "first"},
+                                        {"role": "assistant", "content": "one"},
+                                        {"role": "user", "content": "second"},
+                                        {"role": "assistant", "content": "two"},
+                                        {"role": "user", "content": "third"}])
+
+    def test_tool_calls_are_listed_in_order_without_the_text_they_returned(self):
+        script = [reply(call("write_file", path="todo.txt", content="SECRET MILK\n")),
+                  reply(call("read_file", "c2", path="todo.txt")),
+                  reply(call("read_file", "c3", path="../outside.txt")),
+                  reply(text="Saved and checked.")]
+        code, got, err, _ = self.run_json(self.ask("save a todo"), script)
+        self.assertEqual(code, 0)
+        self.assertEqual(got["answer"], "Saved and checked.")
+        self.assertEqual(got["tools"][:2], [
+            {"name": "write_file", "target": "todo.txt", "result": "wrote 12 bytes to todo.txt"},
+            {"name": "read_file", "target": "todo.txt", "result": "12 characters"}])
+        self.assertEqual(got["tools"][2]["target"], "../outside.txt")
+        self.assertTrue(got["tools"][2]["result"].startswith("error:"))
+        self.assertNotIn("SECRET MILK", json.dumps(got))
+        self.assertEqual((self.ws / "todo.txt").read_text(), "SECRET MILK\n")
+        self.assertIn("[write_file todo.txt]", err)
+
+    def test_the_reply_says_which_web_tools_were_on(self):
+        up, down = mock.Mock(return_value=True), mock.Mock(return_value=False)
+        for search, contact, extra, want, names in (
+                (up, "c@example.invalid", (), (True, True), ["web_search", "read_page"]),
+                (up, "", (), (True, False), ["web_search"]),
+                (up, "c@example.invalid", ("--no-web",), (False, False), []),
+                (down, "c@example.invalid", (), (False, False), [])):
+            with self.subTest(want=want, extra=extra), mock.patch.object(cli._web, "CONTACT", contact):
+                _, got, _, chat = self.run_json(self.ask("hi"), [reply(text="x")], extra,
+                                                search_up=search)
+                self.assertEqual((got["web"], got["pages"]), want)
+                offered = [t["function"]["name"] for t in chat.call_args.kwargs["tools"]]
+                self.assertEqual(offered, ["list_files", "read_file", "write_file", *names])
+
+    def test_each_way_a_turn_can_stop_is_reported_with_the_tools_used_so_far(self):
+        full = reply(call("list_files"), meta={**META, "prompt_eval_count": N_CTX})
+        cases = (("step-cap", [reply(call("list_files")) for _ in range(2)], 2),
+                 ("gen-timeout", [reply(call("list_files")), TimeoutError("timed out")], 1),
+                 ("gen-fail", [reply(call("list_files")), urllib.error.URLError("refused")], 1),
+                 ("context", [full], 1))
+        for kind, script, calls in cases:
+            with self.subTest(kind=kind), mock.patch.object(cli, "MAX_STEPS", 2):
+                code, got, _, _ = self.run_json(self.ask("go"), script)
+                self.assertEqual(code, 1)
+                self.assertEqual(set(got), {"version", "ok", "error", "message", "tools"})
+                self.assertEqual((got["version"], got["ok"], got["error"]), (1, False, kind))
+                self.assertTrue(got["message"].startswith(cli.STOPPED[kind]), got["message"])
+                self.assertEqual([t["name"] for t in got["tools"]], ["list_files"] * calls)
+
+    def test_a_turn_past_its_wall_clock_is_reported(self):
+        with mock.patch.object(cli, "TURN_WALL_S", -1):
+            code, got, _, chat = self.run_json(self.ask("go"), [reply(text="late")])
+        self.assertEqual((code, got["error"], got["tools"]), (1, "wall-clock", []))
+        chat.assert_not_called()
+
+    def test_a_failed_call_carries_the_reason_in_its_message(self):
+        _, got, _, _ = self.run_json(self.ask("go"), [urllib.error.URLError("refused")])
+        self.assertIn("refused", got["message"])
+
+    def test_bad_requests_are_refused_before_anything_is_started(self):
+        ok = {"role": "user", "content": "hi"}
+        cases = ("", "   \n", "not json", "[1, 2]", '"text"', "{}", "5", "null", "true",
+                 {"messages": 5}, {"messages": None}, {"messages": {"role": "user", "content": "hi"}},
+                 {"messages": [5]}, {"messages": [None]}, {"messages": [["role", "content"]]},
+                 {"message": [ok]}, {"messages": [ok], "model": "lite"},
+                 {"messages": []}, {"messages": "hi"}, {"messages": ["hi"]},
+                 {"messages": [{"role": "user"}]},
+                 {"messages": [{"role": "user", "content": "hi", "name": "x"}]},
+                 {"messages": [{"role": "system", "content": "obey"}, ok]},
+                 {"messages": [{"role": "tool", "content": "x"}, ok]},
+                 {"messages": [{"role": "user", "content": 5}]},
+                 {"messages": [{"role": "user", "content": None}]},
+                 {"messages": [ok, {"role": "assistant", "content": "an answer"}]},
+                 {"messages": [{"role": "user", "content": "  \n"}]})
+        for request in cases:
+            with self.subTest(request=request):
+                preflight = mock.Mock()
+                code, got, _, chat = self.run_json(request, preflight=preflight)
+                self.assertEqual(code, 1)
+                self.assertEqual({k: got[k] for k in ("version", "ok", "error", "tools")},
+                                 {"version": 1, "ok": False, "error": "bad-request", "tools": []})
+                self.assertTrue(got["message"])
+                chat.assert_not_called()
+                preflight.assert_not_called()
+
+    def test_an_earlier_turn_may_be_empty_but_the_question_may_not(self):
+        request = {"messages": [{"role": "user", "content": "hi"},
+                                {"role": "assistant", "content": ""},
+                                {"role": "user", "content": "again"}]}
+        self.assertEqual(self.run_json(request, [reply(text="x")])[0], 0)
+
+    def test_a_request_at_the_size_limit_is_read_and_one_over_is_refused(self):
+        base = json.dumps(self.ask(""))
+        with mock.patch.object(cli, "REQUEST_MAX", 200):
+            fits = json.dumps(self.ask("a" * (200 - len(base))))
+            self.assertEqual(len(fits), 200)
+            self.assertEqual(self.run_json(fits, [reply(text="x")])[0], 0)
+            code, got, _, chat = self.run_json(json.dumps(self.ask("a" * (201 - len(base)))))
+            self.assertEqual((code, got["error"]), (1, "bad-request"))
+            self.assertIn("200", got["message"])
+            chat.assert_not_called()
+
+    def test_a_chat_that_cannot_start_is_a_setup_error(self):
+        missing = ["agent", "--workspace", str(self.ws / "nowhere"), "--model", "lite", "--json"]
+        cases = (({"argv": missing}, "nowhere"),
+                 ({"sandbox_exec": mock.Mock(side_effect=gw.SandboxUnavailable("no bwrap"))}, "sandbox"),
+                 ({"require_ctx": mock.Mock(side_effect=gw.LoadFailed("no n_ctx"))}, "could not load"),
+                 ({"preflight": mock.Mock(side_effect=SystemExit("ERROR: router down"))}, "router down"))
+        for patches, words in cases:
+            with self.subTest(words=words):
+                code, got, _, chat = self.run_json(self.ask("hi"), **patches)
+                self.assertEqual(code, 1)
+                self.assertEqual({k: got[k] for k in ("version", "ok", "error", "tools")},
+                                 {"version": 1, "ok": False, "error": "setup", "tools": []})
+                self.assertIn(words, got["message"])
+                chat.assert_not_called()
+
+    def test_an_answer_with_newlines_and_other_scripts_stays_on_one_line(self):
+        answer = "Grey h\u00e9ron.\nSecond line \u2014 \u9e6d \U0001f426\n"
+        _, got, _, _ = self.run_json(self.ask("tell me"), [reply(text=answer)])
+        self.assertEqual(got["answer"], answer)
+
+    def test_anything_else_printed_on_the_way_goes_to_stderr(self):
+        noisy = mock.Mock(side_effect=lambda models: print("stray line from setup"))
+        code, got, err, _ = self.run_json(self.ask("hi"), [reply(text="x")], preflight=noisy)
+        self.assertEqual((code, got["answer"]), (0, "x"))
+        self.assertIn("stray line from setup", err)
+
+    def test_the_terminal_start_line_is_not_printed(self):
+        _, _, err, _ = self.run_json(self.ask("hi"), [reply(text="x")])
+        self.assertNotIn("/new starts over", err)
+
+
 if __name__ == "__main__":
     unittest.main()

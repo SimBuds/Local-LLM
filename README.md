@@ -810,6 +810,44 @@ mkdir -p ~/agent-work
 - **It uses the live router by default**, so a chat loads its model there and
   evicts whichever model another app had loaded.
 
+#### Running the agent from another program
+
+`--json` runs one turn and exits, for a program such as the Hub that keeps the
+conversation itself. Nothing in this repo is imported: the caller starts the
+command, writes one request to stdin and reads one line from stdout.
+
+```bash
+echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
+  | ./scripts/agent --json --workspace ~/agent-work
+```
+
+- **Request:** one JSON object with one key, `messages`. Each message has
+  `role` (`user` or `assistant`) and `content` (text) and nothing else. The
+  last message is the new question and must be from the user. Earlier turns
+  are text only: tool calls and what they returned are not carried between
+  turns. A request over 1,048,576 characters is refused.
+- **Reply when answered:** `{"version": 1, "ok": true, "answer": "...",
+  "tools": [...], "web": true, "pages": false}`. `web` and `pages` say which
+  web tools were on offer for this turn.
+- **Reply when not answered:** `{"version": 1, "ok": false, "error": KIND,
+  "message": "...", "tools": [...]}`. KIND is `bad-request`, `setup` (the
+  workspace, the sandbox, the router or the model load), or the way the turn
+  stopped: `step-cap`, `wall-clock`, `context`, `gen-timeout`, `gen-fail`.
+- **`tools`** lists each tool call of the turn in order, as `{"name":
+  "read_page", "target": "https://...", "result": "259 characters"}`. It is
+  the short line the terminal shows, never the text of a file or page.
+- **stdout is exactly one line of JSON,** in ASCII, in every case above. The
+  exit code is 0 when `ok` is true and 1 otherwise. stderr carries the same lines
+  as the terminal chat and may be logged or dropped.
+- **Two cases write nothing to stdout.** A wrong flag prints the usage on
+  stderr and exits with 2. A fault in the command itself prints a traceback on
+  stderr and exits with 1. A caller should treat empty stdout as a broken run.
+- **`version` changes when the shape of the reply does.** A caller should
+  refuse a version it does not know.
+- `--model`, `--no-web`, `LLM_URL`, `SEARXNG_URL`, `AGENT_CONTACT` and
+  `AGENT_CACHE_DIR` work as they do in the terminal chat. A turn can take up
+  to 600 seconds, plus a cold model load.
+
 ### Web search service (SearXNG)
 
 The agent's web search goes through a [SearXNG](https://docs.searxng.org/)
