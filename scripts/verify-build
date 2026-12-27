@@ -77,6 +77,8 @@ def footprint_cmd(binary: str, settings: dict[str, str], port: int) -> list[str]
                       ("ubatch-size", "-ub"), ("cache-type-k", "-ctk"),
                       ("cache-type-v", "-ctv"), ("flash-attn", "-fa"),
                       ("load-mode", "--load-mode"), ("spec-type", "--spec-type"),
+                      ("spec-draft-model", "--spec-draft-model"),
+                      ("spec-draft-n-max", "--spec-draft-n-max"),
                       ("moe-cache-mib", "--moe-cache-mib")):
         if settings.get(key):
             cmd += [flag, settings[key]]

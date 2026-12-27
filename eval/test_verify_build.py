@@ -148,6 +148,25 @@ class PresetTests(unittest.TestCase):
         self.assertNotIn("--spec-type", gemma)
         self.assertNotIn("fit-target", gemma)
 
+    def test_footprint_preserves_draft_settings(self):
+        draft = "/models/separate draft.gguf"
+        for spec, path, limit in (("draft-mtp", draft, "2"), ("draft-mtp", draft, ""),
+                                  ("draft-mtp", "", ""), ("", "", "")):
+            with self.subTest(spec=spec, path=path, limit=limit):
+                settings = {"model": "/models/base.gguf", "spec-type": spec,
+                            "spec-draft-model": path, "spec-draft-n-max": limit}
+                cmd = vb.footprint_cmd("/b/llama-server", settings, 8090)
+                flags = [(arg, cmd[i + 1]) for i, arg in enumerate(cmd)
+                         if arg.startswith("--spec-")]
+                expected = []
+                if spec:
+                    expected.append(("--spec-type", spec))
+                if path:
+                    expected.append(("--spec-draft-model", path))
+                if limit:
+                    expected.append(("--spec-draft-n-max", limit))
+                self.assertCountEqual(flags, expected)
+
     def test_a_dense_split_keeps_its_own_gpu_layers(self):
         # add-model pins n-gpu-layers for a dense model that spills. Until
         # 2026-11-11 both commands sent -ngl 99 regardless, so such a model would
