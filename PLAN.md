@@ -155,15 +155,17 @@ new builder was silently ignored until someone edited it.
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M` with `mtp-google_gemma-4-26B-A4B-it-Q4_0` | 26B A4B MoE at Q4_K_M since 2026-11-20, with MTP from a separate file since 2026-12-10. It replaced the QAT Q4_0 file from the Ollama era, which crashed with Xid 31 far more often than the Q4_K_M models. |
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M` with `mtp-Qwen4-35B-A3B-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-10 in dealignai's edit with the refusals removed, by Casey's decision. It replaced OpenUncensored's edit of 2026-12-09. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The model Auto-Agent's Hermes bot is pinned to, and the first with a vision projector (2026-12-07). It holds about 19.7 GiB of RAM, so RAM is its tighter limit. |
-| `lite` | `qwen3.5-9b-mtp` | Dense 9B, the only one that fits entirely in 10 GB. Speed anchor and third judge. |
+| `lite` | `qwen3.5-9b-mtp` | Dense 9B. Speed anchor and third judge. |
+| `rana` | `qwen35-9b-heretic-forge-Q4_K_M` | The Hub's preferred chat model. Casey chose Heretic Forge on 2026-12-27 with MTP off and full GPU despite the risk of image failures under heavy GPU use. |
 
 `gemma`, `qwen` and `qwen4` are mixture-of-experts: few parameters are active
 per token, so spilling experts to system RAM stays usable even though none
 fits fully in VRAM. `lite` is dense but small enough to avoid spillover,
 which is what makes it the baseline the other three are measured against.
 
-Every model reads images through a vision projector from the same repo as its
-GGUF, kept on the CPU (`qwen4` since 2026-12-07, the others since 2026-12-12).
+Every model uses a CPU vision projector. `rana` keeps its original RANA
+projector with Heretic Forge. The other four use projectors from their own
+model repositories.
 On the GPU a projector costs 1.1 to 1.7 GB of VRAM, which no pinned split has
 to spare, while on the CPU it costs 44 to 110 MiB of VRAM, about 1 to 2 GB of
 RAM, and about 9 to 14 s per 1280x960 image.
@@ -214,8 +216,8 @@ repos, not a local edit.
 - `POST http://localhost:8080/v1/chat/completions`, OpenAI format.
 - `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use, or
   `qwen4`, which Auto-Agent's Hermes bot is pinned to (a contract name since
-  2026-12-07). All four accept images (`qwen4` since 2026-12-07, the others
-  since 2026-12-12).
+  2026-12-07), or `rana`, the Hub's preferred model and a contract name
+  since 2026-12-26. All five accept images.
   Friends-Hermes runs in a QEMU guest that reaches the host's `127.0.0.1:8080`
   at `10.0.2.2:8080`, so the router stays bound to localhost. It called
   `freedom`, removed on 2026-11-20, and needs another model name. Since build

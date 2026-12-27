@@ -108,8 +108,14 @@ and names the path if its file is missing.
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | `dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF`, staged 2026-12-10. The main file has no MTP layers. They are in the second file, which the builder loads as the draft model. It replaced the one-file Q4_K_M from `bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF`. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
+| `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | Local Heretic Forge weights with MTP disabled. Reuses `mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf` on the CPU. |
 
-Check the files against the checksums the benchmarks used. Each line must print
+`rana` keeps all model layers on the GPU. On build 13729 it passed five
+text and image cycles with 1500 MiB of other GPU use. At about 3000 MiB,
+one image request failed with CUDA out of memory. Close GPU-heavy apps
+before using photos if memory is tight.
+
+Check the files against these local checksums. Each line must print
 `OK`:
 
 ```bash
@@ -125,6 +131,8 @@ a7254fdeb94baa5f4f89c28f4c818b27c8042d0fde027da1795ff01ed7f2b42a  Qwen4-35B-A3B-
 41cdabd1e8066e983ee6c288eb0117777376223ee0279cadcd67b2295e4d975f  mmproj-google_gemma-4-26B-A4B-it-f16.gguf
 71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160  mmproj-Qwen3.6-35B-A3B-F16.gguf
 5a40d1f771686432172a4981018a0d30d03a5aaf5793a5badd5416573362a232  mmproj-Qwen3.5-9B-F16.gguf
+4ab6ce09b03ea53f82881e303eb53681a2298c457f55607bc85a83c7e8039226  qwen35-9b-heretic-forge-Q4_K_M.gguf
+6260fa41307751b6d3f6e85cc36db8381559bdf1d933ad9a578e2c5b8b12896b  mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf
 EOF
 ```
 

@@ -1139,6 +1139,12 @@ repos, and one ended in a colon with no template after it.)
     not repeat) and at 38 (1236 to 1299 MiB). Moving one to the GPU needs
     Casey's approval, a refit and a new spike test, and `lite` has no room for
     it.
+  - Casey approved a full-GPU exception for `rana` on 2026-12-27. The Hub
+    keeps the same name and CPU vision projector with
+    `qwen35-9b-heretic-forge-Q4_K_M.gguf`. Leave MTP off. On build 13729
+    the refit chose full GPU. At 3000 MiB of competing use the spike test
+    failed with CUDA out of memory during an image request (4/5 answered).
+    At 1500 MiB all five passed with at least 1793 MiB free.
   - Accepted exception: `lite` runs all 34 layers on the GPU, short of the
     margin, with only about 0.4 GB free at 131072 context. Casey chose its
     speed on 2026-10-09 and again on 2026-10-30 (about 130 tok/s against about

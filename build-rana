@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODEL_NAME="rana"
 # Added 2026-12-22 by ./add-model.
-BASE_MODEL="Qwen3.5-9B-RANA-abliterated-Q4_K_M.gguf"
+BASE_MODEL="qwen35-9b-heretic-forge-Q4_K_M.gguf"
 
 # Per-model load params. The shared sampler baseline lives in server.ini [*],
 # identical for every model, so PARAMS is deliberately absent here.
