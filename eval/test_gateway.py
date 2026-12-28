@@ -673,7 +673,7 @@ class RequireCtxTests(GatewayCase):
         import importlib.util
         here = Path(__file__).resolve().parent
         loaded = {}
-        for name in ("run-agent.py", "run-json.py", "run-pi.py"):
+        for name in ("run-agent.py", "run-json.py"):
             spec = importlib.util.spec_from_file_location(f"ctx_caller_{len(loaded)}", here / name)
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module   # @dataclass resolves its module here
@@ -682,8 +682,6 @@ class RequireCtxTests(GatewayCase):
             loaded[name] = module
         self.assertIs(loaded["run-agent.py"].require_ctx, gw.require_ctx)
         self.assertIs(loaded["run-json.py"].require_ctx, gw.require_ctx)
-        # Pi reaches the check through the agent module it loads.
-        self.assertIs(loaded["run-pi.py"].agent.require_ctx, gw.require_ctx)
 
 
 class HasProjectorTests(GatewayCase):

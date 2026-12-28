@@ -13,7 +13,7 @@
 # allowed, and any other Origin gets a 403. The host apps send no Origin, so
 # they are unaffected (checked 2026-11-16). A Host header that is not localhost
 # also gets the 403, so a QEMU guest calling 10.0.2.2:8080 is refused and uses
-# an SSH reverse tunnel instead (found 2026-11-21, README, Use With Pi).
+# an SSH reverse tunnel instead (found 2026-11-21, README, llama-server).
 
 [Unit]
 Description=llama.cpp router server (http://localhost:8080)

@@ -129,7 +129,6 @@ All runners write to `eval/runs/<UTC>/`.
 | `run-json.py` | Schema-constrained JSON + long-context fact recall, on 7 single-passage tasks and 3 multi-hop tasks. Six more long-context tasks run only when named, above normal pressure | no | 3 per task | Medium for structured-output reliability at the tested context sizes |
 | `run-tools.py` | Tool calling: right tool, right arguments, no call when none fits, and what the model does with the result it gets back | no | 3 per task |
 | `run-agent.py` | Multi-step tasks: 8 with a real shell scored by hidden tests, and 6 on a simulated order desk scored by its final records. The model must end the loop itself. One repo-scale task, `pipeline_feature`, sits outside the default set and is written to `longagent/` | yes, shell commands | 2 per task | Medium for the fourteen task shapes. Each task's hidden tests are checked against two correct solutions and one cheat. Two attempts per task is a gate, not a measurement |
-| `run-pi.py` | The same 8 shell tasks, worked by the Pi coding agent in its VM guest and scored by the same hidden tests. Pi must end the run itself. Not on the leaderboard | yes, in the guest only | 2 per task | A harness check, not a model ranking: Pi brings its own prompt and four tools, leaves thinking at the template default, and has prompt caching on |
 | `run-persona.py` | Prompt-stack compliance: identity, skill-bucket honesty, `Unverified:`, output shape | no | 5 per task | Medium-high for the rule shapes encoded; regex scorers miss novel phrasings |
 
 Common flags:
@@ -252,7 +251,6 @@ Runner-specific flags:
 | `run-persona.py` | `--tasks ...`, `--system-mode stacked|baseline`, `--thinking auto|on|off` (defaults off) |
 | `run-tools.py` | `--tasks ...`, `--thinking auto|on|off` (defaults off) |
 | `run-agent.py` | `--tasks ...`, `--max-steps N` (model calls per attempt, default 30), `--wall-clock SECONDS` (per attempt, default 600, for every model in the run), `--num-predict TOKENS` (generation ceiling per turn, default 2048), `--thinking auto|on|off` (defaults off). A task in `LONG_TASKS` must be named, cannot share a run with the default tasks, and is written to `longagent/` |
-| `run-pi.py` | `--tasks ...` (shell tasks only), `--wall-clock SECONDS` (per attempt, default 600), `--guest`, `--ssh-port`, `--ssh-key` (the Pi VM, defaults `pi@localhost`, 22222, `~/.ssh/pi_vm_ed25519`). No `--thinking` and no `--seed`: Pi sends neither |
 
 Thinking mode can be forced with `--thinking on`, disabled with `--thinking off`,
 or selected per model by appending `:think` to the model spec. Do not use
@@ -297,7 +295,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 
 | File | Covers |
 |---|---|
-| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `require_ctx()` (the one served-context check, shared by `run-agent.py`, `run-json.py` and `run-pi.py` since 2026-12-25), `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp, `manifest.json` preflight evidence, privacy, snapshot reuse prevention and aborted-run cleanup, `paired_note()` and the head-to-head section in each of the five runner summaries |
+| `eval/test_gateway.py` | `generate()` request shape (system prompt from `prompt.txt`, thinking flag, JSON schema shape, option mapping, `num_ctx` rejected), metadata normalization, dropped-connection handling, preflight and dead-server abort, `require_ctx()` (the one served-context check, shared by `run-agent.py` and `run-json.py`), `load_model()` cold-load timing, `served_ctx()`, the `workstation.md` stamp, `manifest.json` preflight evidence, privacy, snapshot reuse prevention and aborted-run cleanup, `paired_note()` and the head-to-head section in each of the five runner summaries |
 | `eval/test_speed.py` | `run-speed.py` offload label, GGUF size, per-process VRAM parsing |
 | `eval/test_json.py` | `run-json.py` context pressure levels and their minimum served context, no `num_ctx` in requests |
 | `eval/test_vision.py` | `_png.py` against a stdlib PNG reader (pixels, clipping, glyphs), each task type's drawing (bars at their value, table and digit ink whole, squares by area, two charts differing only where marked), every default task (the right answer passes, one wrong value anywhere fails, the right value as the wrong type fails), the refusal of a text-only model, and the `run-vision.py` summary |
@@ -310,7 +308,6 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_code.py` | `coding_tasks.py`: each fresh task's and each rule-heavy task's hidden asserts pass its two reference solutions and fail its plausible wrong shortcut. Programs really run, under bwrap. `run-code.py`: a rule-heavy run goes to `reasoning/` and states its thinking mode, and the two groups cannot share a run |
 | `eval/test_tools.py` | the `run-tools.py` scorer: expected calls, argument normalization, the no-call tasks, answer checks, tool-error wording and the second round |
 | `eval/test_agent.py` | `run-agent.py` and `agent_tasks.py`: the tool loop with a scripted model, real sandboxed commands and hidden tests, the desk tools and tasks, the fixture loader and the repo-scale task, the summary, and its promotion to the leaderboard |
-| `eval/test_pi_runner.py` | `run-pi.py`, with a fake guest and a fake Pi (announced in the file): the tar round trip, the wall clock, an aborted or crashed run, a link planted in the project, the event counts and the summary. The sandbox and the hidden tests are real |
 | `eval/test_learn.py` | the learn judge's strict 0 to 4 rubric and `run-learn.py --rescore`, with the judge call patched |
 | `eval/test_tutor.py` | `run-tutor.py`: the leak check over every code block (it really runs code), the scripted pressure turns, and the summary's `Held` column |
 | `eval/test_profile.py` | `run-profile.py`: `--out-root` reaches every step, which suites each profile runs (`standard` has no judged suite, `judged` runs learn and tutor at one repeat, `quality` names only tasks outside the default sets), and the refresh advice `promote.py` prints |
@@ -322,7 +319,6 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 | `eval/test_verify_build.py` | the pure parts of `scripts/verify-build`: the pinned-split load command, per-process VRAM, the footprint comparison, refusing while the service holds a model, and the KL report |
 | `eval/test_llama_update.py` | `scripts/llama-update` against a scratch upstream repo with stub `cmake` and `systemctl`: status, build beside the live build, swap and rollback |
 | `eval/test_makefile.py` | `make build` in a scratch tree with stub builders: a `models/<name>/` folder is pruned when its `build-<name>` is gone. Real shared assembly checks missing base, projector and draft files on fresh and warm builds, an alternate weights directory with spaces, unchanged preset timestamps and a base-only model. A temporary runner records arguments for `check` and `persona` to verify scratch defaults, blank overrides, paths with spaces, models, attempts and failure propagation |
-| `eval/test_pi_config.py` | the tracked Pi config in `pi/`: its model names have `build-*` files, its context size matches `server.ini`, and Pi's router manager is off |
 | `eval/test_apply_universal.py` | `apply-universal.py` in temporary repos: it replaces only the universal half of an `AGENTS.md` and finds the files it should |
 | `eval/test_check_agents.py` | `check-agents.py`: the size report, the rule list, the word budget, and that no mode changes the file |
 

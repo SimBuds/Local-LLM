@@ -182,16 +182,65 @@ PROSE_LINK = re.compile(
     r"""|(?P<plain>https?://[^\s<>"`]+)""", re.I | re.M)
 
 
+QUOTATION = re.compile(r'“([^“”\r\n]+)”|"([^"\r\n]+)"')
+QUOTE_UNCHECKED = " (quote not checked)"
+QUOTE_MISSING = " (quote not found in retrieved text)"
+
+
+def _quote_warning(prose: str, key: tuple | None, destinations: dict, pages: dict) -> str:
+    """Only pair a quotation with the citation immediately following it."""
+    quote = None
+    for match in QUOTATION.finditer(prose):
+        quote = match
+    if not quote or prose[quote.end():].strip(" \t.,;:!?([–—-"):
+        return ""
+    excerpt = " ".join((quote[1] or quote[2]).split())
+    if not excerpt:
+        return ""
+    targets = destinations.get(key, set())
+    if len(targets) != 1:
+        return QUOTE_UNCHECKED
+    target, = targets
+    if not pages.get(target):
+        return QUOTE_UNCHECKED
+    # Do not accept a tail of a word or number, such as 3 in 73.
+    pattern = re.escape(excerpt)
+    if excerpt[0].isalnum():
+        pattern = r"(?<!\w)" + pattern
+    if excerpt[-1].isalnum():
+        pattern += r"(?!\w)"
+    if any(re.search(pattern, page) for page in pages[target]):
+        return ""
+    return QUOTE_MISSING
+
+
 def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
     opened = {page_key(url) for url in sources["opened"]}
     searched = {page_key(url) for url in sources["search_only"]}
-    aliases = {page_key(e["requested"]) for e in evidence
-               if e["tool"] == "read_page" and page_key(e["final"]) in opened}
-    opened.update(aliases)
-    opened.discard(None)
+    destinations = {key: {key} for key in opened}
+    pages = {}
+    for event in evidence:
+        if event["tool"] != "read_page":
+            continue
+        final = page_key(event["final"])
+        if final not in opened:
+            continue
+        requested = page_key(event["requested"])
+        if requested is not None:
+            destinations.setdefault(requested, set()).add(final)
+        page = " ".join(event.get("text", "").split())
+        if page:
+            pages.setdefault(final, []).append(page)
+
+    # A previous link (including its Markdown title) or code block ends
+    # the prose eligible for attribution to the next link.
+    previous_end = 0
 
     def annotate(match):
-        if match["code"] or EXISTING_MARK.match(text, match.end()):
+        nonlocal previous_end
+        prose = text[previous_end:match.start()]
+        previous_end = match.end()
+        if match["code"]:
             return match[0]
         url = match["markdown"] or match["angle"] or match["plain"]
         key = page_key(url)
@@ -204,15 +253,15 @@ def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
                     trailing = len(url) - len(url.rstrip(right))
                     url = url[:len(url) - min(excess, trailing)]
             trimmed = page_key(url)
-            if trimmed in opened or trimmed in searched or (key not in opened and key not in searched):
+            if trimmed in destinations or trimmed in searched or (key not in destinations and key not in searched):
                 key = trimmed
             else:
                 url = match["plain"]
-        if key in opened:
-            return match[0]
-        mark = UNOPENED if key in searched else UNCHECKED
+        warning = _quote_warning(prose, key, destinations, pages)
+        if key not in destinations and not EXISTING_MARK.match(text, match.end()):
+            warning = " " + (UNOPENED if key in searched else UNCHECKED) + warning
         end = len(url) if match["plain"] else len(match[0])
-        return match[0][:end] + " " + mark + match[0][end:]
+        return match[0][:end] + warning + match[0][end:]
 
     return PROSE_LINK.sub(annotate, text)
 

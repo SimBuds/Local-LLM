@@ -914,6 +914,51 @@ class InlineWarningTests(unittest.TestCase):
     def render(self, body, events):
         return cli._web.with_sources(body, cli._web.group_sources(events), events, research=True)
 
+    def test_quote_matches_only_cited_page_with_whitespace_folded(self):
+        a, b = "https://example.org/a", "https://example.org/b"
+        events = [{"tool": "read_page", "requested": a, "final": a, "text": "We counted 73\nherons."},
+                  {"tool": "read_page", "requested": b, "final": b, "text": "74 herons."}]
+        exact = f'“73   herons.”, <{a}> and "We counted" [Census]({a} "Report").'
+        tail = f"\n\nPages opened\n{a}\n{b}"
+        self.assertEqual(self.render(exact, events), exact + tail)
+        for quote in ("74 herons.", "73 Herons.", "73 herons!", "counted herons", "missing"):
+            body = f'{exact} "{quote}" {a}'
+            self.assertEqual(self.render(body, events), body + " (quote not found in retrieved text)" + tail)
+
+    def test_quote_redirects_cached_repeats_and_ambiguous_aliases(self):
+        alias, a, b = ["https://example.org/" + s for s in ("old", "a", "b")]
+        event = {"tool": "read_page", "requested": alias, "final": a,
+                 "cache_age_seconds": 0, "text": "counted 73"}
+        body = f'“counted 73” [source]({alias})'
+        tail = f"\n\nPages opened\n{a}"
+        self.assertEqual(self.render(body, [event, event]), body + tail)
+        both = [event, dict(event, final=b)]
+        self.assertEqual(self.render(body, both), body + " (quote not checked)" + tail + "\n" + b)
+        direct = f'"wrong" <{b}>'
+        self.assertEqual(self.render(direct, both),
+                         direct + " (quote not found in retrieved text)\n\nPages opened\n" + b + "\n" + a)
+
+    def test_quote_exclusions_and_unavailable_text(self):
+        url = "https://example.org/a"
+        event = {"tool": "read_page", "requested": url, "final": url, "text": "data"}
+        ignored = (f'"uncited" and other prose. "two\nlines" {url}\n'
+                   f"'single' {url} [link]({url} \"title\") {url}\n"
+                   f'`"code" {url}`\n~~~\n"code" {url}\n~~~\n"unfinished {url}')
+        self.assertEqual(self.render(ignored, [event]), ignored + "\n\nPages opened\n" + url)
+        body = f'"data" {url}'
+        self.assertEqual(self.render(body, [dict(event, text="")]),
+                         body + " (quote not checked)\n\nPages opened\n" + url)
+        self.assertEqual(self.render(body, []), body + " (link not checked) (quote not checked)")
+
+    def test_quote_cannot_match_part_of_a_number_or_text_beyond_the_cut(self):
+        url = "https://example.org/count"
+        event = {"tool": "read_page", "requested": url, "final": url,
+                 "text": "73 herons " + "x" * (cli._web.TEXT_MAX - 10)}
+        for excerpt in ("3 herons", "unseen ending"):
+            body = f'"{excerpt}" {url}.'
+            self.assertEqual(self.render(body, [event]), body[:-1] +
+                             " (quote not found in retrieved text).\n\nPages opened\n" + url)
+
     def test_inline_mixed_links_redirects_and_footer(self):
         old, new, hit, other = ["https://example.org/" + s for s in ("old", "new", "a", "b")]
         events = [{"tool": "web_search", "urls": [old, hit]},
@@ -973,6 +1018,24 @@ class JsonTests(MainCase):
         self.assertEqual(got, {"version": 1, "ok": True, "answer": "Hi Casey.", "tools": [],
                                "web": False, "pages": False})
         self.assertEqual(chat.sent[0], [{"role": "user", "content": "hello"}])
+
+    def test_quote_search_snippet_and_history_do_not_supply_page_text(self):
+        url = "https://example.org/news"
+        body = f'"73 herons" {url}'
+        script = [reply(call("web_search", query="birds")), reply(text=body)]
+        fixture = {"results": [{"url": url, "content": "73 herons"}]}
+        expected = body + " (search result, page not opened) (quote not checked)"
+        expected += "\n\nSearch results (not opened)\n" + url
+        with mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply(fixture)):
+            history, printed, _, _ = self.chat(script, web=True)
+            _, got, _, _ = self.run_json(self.ask("first", body, "again"), script,
+                                         search_up=mock.Mock(return_value=True))
+        self.assertEqual(history[-1]["content"], expected)
+        self.assertEqual(printed, expected + "\n")
+        self.assertEqual(got["answer"], expected)
+        self.assertNotIn("quote not checked", json.dumps(got["tools"]))
+        _, offline, _, _ = self.run_json(self.ask("again"), [reply(text=body)], ("--no-web",))
+        self.assertEqual(offline["answer"], body)
 
     def test_inline_failed_or_empty_lookup_marks_only_research_turns(self):
         url = "https://example.org/earlier"

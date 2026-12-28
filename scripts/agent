@@ -49,8 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gateway as gw  # noqa: E402
 import _web  # noqa: E402
 
-# run-agent.py owns the loop. Its name has a hyphen, so it is loaded by path, the
-# way eval/run-pi.py loads it.
+# Load eval/run-agent.py by path because its name contains a hyphen.
 _spec = importlib.util.spec_from_file_location("run_agent", EVAL / "run-agent.py")
 agent = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("run_agent", agent)   # @dataclass resolves its module here

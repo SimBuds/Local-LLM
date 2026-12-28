@@ -117,6 +117,20 @@ lookup. A cached read or a redirect to an opened page counts as access.
 Keep ordinary chat, code examples and the generated footer unchanged.
 These labels describe access only. A model can omit a link entirely.
 
+For a single-line double-quoted excerpt immediately before a citation,
+compare the words with the cited page's text from this turn. Fold whitespace
+and require a contiguous match with intact word boundaries. A matching
+excerpt on another page, in an earlier turn or in a search snippet cannot
+validate the attribution. The formatter uses the same URL keys as the link
+warnings. Multiple reads of the same destination can supply the excerpt.
+An alias with several destinations cannot identify a unique source.
+
+Preserve the answer and distinguish a missing match from an unchecked
+quote. This check uses the bounded page text already in memory, including
+cached reads. It makes no additional requests. A missing match says
+nothing about text beyond the page reader's limit. Claim accuracy,
+freshness and independent corroboration still require separate checks.
+
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
 prefixes the model's instructions and reads one version 1 JSON reply on
@@ -412,12 +426,7 @@ repos, not a local edit.
   12439 that address gets a 403, because `--cors-origins localhost` rejects any
   `Host` header that is not localhost (found 2026-11-21).
 - A coding agent that runs shell commands without a sandbox is a client from a
-  VM guest, never from the host. The Pi config in `pi/` (2026-11-21) is written
-  for a guest that reaches the router on its own `localhost:8080` through an SSH
-  reverse tunnel (Casey's choice on 2026-11-21 over changing the service
-  flag), and it turns off Pi's
-  built-in llama.cpp extension, because that extension loads, unloads and
-  downloads models on a router, and this one is a pinned service.
+  VM guest, never from the host.
 - The caller sends its own system message.
 - Context is fixed at 131072 tokens by the preset (65536 until 2026-10-30). There is no per-request
   context size, and an oversized prompt returns HTTP 400 rather than being

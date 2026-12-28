@@ -183,7 +183,6 @@ EOF
 ├── eval/                 # benchmark runners, tasks, and offline unit tests
 ├── scripts/              # llm (terminal client, installed to ~/.local/bin), agent (chat with file and web tools) and its page reader _web.py, llama-update, verify-build
 ├── .claude/skills/verify # how an AI agent verifies a change here without touching the live service
-├── pi/                   # Pi coding-agent config for a VM guest (see *Use With Pi*)
 ├── systemd/              # the llama-server user service unit
 ├── models/<name>/        # generated system.txt, prompt.txt, preset.ini (gitignored)
 ├── models/models.ini     # generated router preset: server.ini + every preset.ini
@@ -659,7 +658,7 @@ Friends-Hermes, this repo's evals and editors are all clients of `http://localho
   QEMU guest calling `10.0.2.2:8080` sends `Host: 10.0.2.2:8080` and gets that
   403, on build 12439 and on 12605 (measured 2026-11-21 on a spare port). The
   2026-11-16 check covered `Origin` only and missed this. A guest reaches the
-  router through an SSH reverse tunnel instead (*Use With Pi*). Adding
+  router through an SSH reverse tunnel instead. Adding
   `http://10.0.2.2:8080` to `--cors-origins` also lets the guest in and keeps
   every other block, but Casey chose the tunnel on 2026-11-21.
 
@@ -835,6 +834,17 @@ mkdir -p ~/agent-work
   Links from earlier turns can receive this warning. Cached pages and
   redirects to an opened page count as read. The labels describe access
   only. They do not verify claims. With no web lookup, links are unmarked.
+- **Quotation checks.** In research answers, a single-line passage in
+  straight or curly double quotes followed immediately by a link is
+  checked against text retrieved from that page during this turn. Spaces
+  and line breaks in the source can differ. Case, punctuation and figures
+  must match. Plain URLs, angle links and Markdown links are supported.
+  - `(quote not found in retrieved text)` means the excerpt was absent
+    from the text available to the model. The full page may contain more.
+  - `(quote not checked)` means no text was available for that citation
+    or the link led to more than one destination.
+  - Uncited passages, multiline quotes and code examples are outside
+    this check. A matching quotation can still be taken out of context.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.
@@ -1021,86 +1031,6 @@ tok/s** column of `run-speed.py`, not generation speed.
 - The eval runners turn thinking off per request. Requests without the flag get
   the chat template's default, and `gemma` was seen thinking by default.
 
-## Use With Pi (in a VM)
-
-[Pi](https://docs.pi.dev/) is a terminal coding agent. `pi/` holds a config that
-points it at this router. It is written for Pi running inside a QEMU guest,
-because Pi's own docs say it does not sandbox tool calls or ask before running a
-shell command, and recommend a container or VM.
-
-| File | Goes to, in the guest | What it sets |
-|---|---|---|
-| `pi/models.json` | `~/.pi/agent/models.json` | One provider, `local-llm`, at `http://localhost:8080/v1` (the guest end of an SSH reverse tunnel to the host's router), with `gemma`, `qwen`, `qwen4`, `lite` and `rana` at the served context of 131072. The key is a placeholder: the router accepts any. |
-| `pi/settings.json` | `~/.pi/agent/settings.json` | `qwen` as the default model, install telemetry off, and Pi's built-in llama.cpp extension off. |
-
-- **The built-in llama.cpp extension stays off.** Its `/llama` command loads,
-  unloads and downloads models on a router. This router is a pinned service that
-  other apps depend on, so Pi connects as a plain client.
-- **The guest needs a tunnel open while Pi runs.** The guest's direct route to
-  the host, `10.0.2.2:8080`, gets a 403 from the router (*Serving other apps*).
-  Log in with `ssh -p 22222 -R 8080:localhost:8080` and the guest's own
-  `localhost:8080` is the host's router, with a `Host` header it accepts.
-- **All five models are listed, and `qwen` is the default,** as the pick for
-  agent work and tool calling. Choose another with `--model local-llm/gemma`,
-  `--model local-llm/qwen4`, `--model local-llm/lite` or
-  `--model local-llm/rana`. `gemma`, `qwen` and `lite` passed the same
-  tool-loop smoke test on 2026-11-21. `qwen4` and `rana` have not been run
-  under Pi. `rana` was listed on 2026-12-25, and the guest's copy needs the
-  `scp` below before Pi there offers it.
-- **`eval/test_pi_config.py` keeps the copy honest.** It fails if the listed
-  models are not exactly the `build-*` lineup, or if the context size differs
-  from `server.ini`.
-- **Smoke tested on 2026-11-21** with Pi 1.6.0 and `qwen` on build 12605: Pi
-  listed the model, answered a prompt, and wrote and read back a file through
-  its tools. Its only network connection was the router. Details in
-  `TESTING-HISTORY.md`, *Pi smoke test with qwen*.
-- **Scored on 2026-11-21** with `./eval/run-pi.py`: on the 8 shell agent tasks
-  Pi passed 16 of 16 with `qwen` and 15 of 16 with `gemma` and with `lite`, the
-  same counts as the repo's own agent loop. Details in `TESTING-HISTORY.md`, *Pi on the
-  shell agent tasks*.
-- **Pi sends no sampler and no thinking flag.** The `server.ini` samplers
-  apply, and `qwen` thinks before each reply. Pi also leaves prompt caching at
-  the server default, which is on, unlike the eval runners.
-
-The VM is `~/VMs/pi` (quickemu, Debian 13.7.0 netinst, 4 GB, 2 cores, 20 GB,
-`ssh_port` 22222, user `pi`), with snapshots `clean` and `pi-configured`. The
-second one has Pi and this config installed.
-
-The conf also holds `network="restrict"`, set after `pi-configured` was taken.
-The guest can then reach nothing on its own, not the internet and not the host,
-and the SSH tunnel below is its only way out (checked 2026-11-21). To update Pi
-or install a package, take that line out for one boot and put it back after.
-`eval/run-pi.py` logs in with the key `~/.ssh/pi_vm_ed25519`, which has no
-passphrase and opens only this guest.
-
-To use the VM:
-
-```bash
-# Host, first terminal: boot the VM.
-cd ~/VMs/pi && quickemu --vm debian-13.7.0-netinst.conf --public-dir none
-
-# Host, second terminal: log in with the tunnel to the router.
-ssh -p 22222 -R 8080:localhost:8080 pi@localhost
-
-# Guest, in that session.
-pi --list-models
-pi -p "Reply with the single word: ready"
-PI_OFFLINE=1 pi          # the interactive UI
-```
-
-Start the interactive UI with `PI_OFFLINE=1`. Without it Pi contacts pi.dev on
-start (traced 2026-11-21). With it, the only connection is the router.
-
-After a change to `pi/`, copy it in again from the repo on the host:
-
-```bash
-scp -P 22222 pi/models.json pi/settings.json pi@localhost:.pi/agent/
-```
-
-A fresh guest needs `curl` (`su - -c 'apt-get install -y curl'`, the netinst
-image has no `sudo`) and then Pi's installer, `curl -fsSL
-https://pi.dev/install.sh | sh`, which brings its own Node.
-
 ## Evaluation
 
 Runners live under `eval/` and write to `eval/runs/<UTC>/`. Routine testing uses
@@ -1158,7 +1088,6 @@ Single runners, for targeted sweeps:
 ./eval/run-json.py --models gemma qwen qwen4 lite
 ./eval/run-tools.py --models gemma qwen qwen4 lite
 ./eval/run-agent.py --models gemma qwen qwen4 lite   # multi-step tasks with a sandboxed shell
-./eval/run-pi.py --models gemma qwen qwen4 lite      # the same shell tasks, worked by Pi in its VM
 ./eval/run-persona.py --models gemma qwen qwen4 lite
 ```
 
