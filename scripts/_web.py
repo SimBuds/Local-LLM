@@ -352,7 +352,7 @@ def page_text(body: bytes, content_type: str) -> tuple[str, str]:
     return " ".join(parser.title.split()), "\n".join(line for line in lines if line)
 
 
-def read_page(url: object) -> tuple[str, bool]:
+def read_page(url: object, *, evidence: list[dict] | None = None) -> tuple[str, bool]:
     """Fetch one page for the model. Returns (text for the model, whether the call was well formed)."""
     try:
         check_url(url)
@@ -396,6 +396,9 @@ def read_page(url: object) -> tuple[str, bool]:
         head += f"\nSaved copy, read {ago} ago."
     if title:
         head += f"\nTitle: {title}"
+    if evidence is not None:
+        evidence.append({"tool": "read_page", "requested": url, "final": final,
+                         "cache_age_seconds": age, "text": text[:TEXT_MAX]})
     if len(text) > TEXT_MAX:
         text = f"{text[:TEXT_MAX]}\n[cut: {len(text) - TEXT_MAX} more characters not shown]"
     return f"{head}\n\n{text}", True

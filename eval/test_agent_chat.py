@@ -629,6 +629,36 @@ class SearchCase(unittest.TestCase):
 
 
 class WebSearchTests(SearchCase):
+    def test_evidence_contains_only_displayed_result_urls_in_order(self):
+        rows = [{"url": "https://a.example/", "title": "https://fake.example/",
+                 "content": "https://other.example/"}] * 2 + SEARCH["results"]
+        self.serve({"results": [None, {}, {"url": "file:///tmp"}] + rows})
+        evidence = []
+        cli.web_search("x", evidence=evidence)
+        self.assertEqual(evidence, [{"tool": "web_search",
+                                    "urls": [r["url"] for r in rows[:cli.SEARCH_RESULTS]]}])
+        self.assertEqual(len(self.urls), 1)
+
+    def test_empty_and_failed_searches_add_no_evidence(self):
+        for response in ({"results": []}, {"results": "broken"}, TimeoutError()):
+            self.serve(response)
+            evidence = []
+            cli.web_search("x", evidence=evidence)
+            self.assertEqual(evidence, [])
+
+    def test_search_evidence_is_local_to_one_turn_even_after_a_stop(self):
+        self.serve(SEARCH)
+        query = reply(call("web_search", query="x"))
+        with mock.patch.object(cli.agent, "chat", scripted([query, query, reply(text="done")])), \
+                contextlib.redirect_stderr(io.StringIO()):
+            stopped, activity = cli.run_turn("lite", False, "x", [], ".", 1, web=True)
+            off, _ = cli.run_turn("lite", False, "y", [], ".", N_CTX)
+        self.assertEqual(stopped["stop"], "context")
+        self.assertEqual(stopped["evidence"][0]["urls"][0], SEARCH["results"][0]["url"])
+        self.assertNotIn(SEARCH["results"][0]["url"], json.dumps(activity))
+        self.assertEqual(off["evidence"], [])
+        self.assertEqual(len(self.urls), 1)
+
     def test_results_are_numbered_with_title_link_and_snippet(self):
         self.serve(SEARCH)
         text, ok = self.search()

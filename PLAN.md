@@ -70,6 +70,15 @@ observes robots rules and host delays, retries 429 and 5xx responses and
 caches successful text pages for an hour outside the workspace. Search
 queries can leave the machine and sites see the contact address.
 
+Each `run_turn` result carries its own ordered `evidence` list in memory.
+Search records the URLs in the displayed results, including duplicates.
+A successful page read records the requested and final addresses, cache
+age in seconds (null for a fresh fetch) and the page text up to the
+model's limit. The generated truncation notice is excluded. Failed calls,
+empty results and links embedded in snippets supply no source entries.
+The list stays separate from tool activity, conversation messages and the
+Hub reply. The existing page cache and tool messages are unchanged.
+
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
 prefixes the model's instructions and reads one version 1 JSON reply on
@@ -152,9 +161,8 @@ Each area may take several phases.
 ### Reuse and gaps
 
 - Adapt `hermes-plugin/aa_research` URL matching, duplicate removal, link
-  labels and source lists. Capture actual search results and successful
-  page reads per turn, including redirects and cache hits. Generate the
-  source list from that evidence in both terminal and JSON replies.
+  labels and source lists. Generate the source list from the current
+  turn's evidence in both terminal and JSON replies.
   Separate opened pages, unopened search hits and unchecked links.
   An observed URL alone cannot verify a claim. Test empty searches,
   redirected URLs and missing pages that return a success status.

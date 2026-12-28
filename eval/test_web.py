@@ -699,6 +699,27 @@ class CacheTests(WebCase):
         first, rest = text.split("\n", 1)
         return f"{first}\n{self.SAVED.format(ago)}\n{rest}"
 
+    def test_evidence_tracks_redirect_and_cache_age_with_bounded_text(self):
+        old = self.site.page("/old", b"", status=302, Location="/new")
+        new = self.site.page("/new", b"x" * web.TEXT_MAX + b"hidden", kind="text/plain")
+        evidence = []
+        for age in (None, 0, 63):
+            self.wall += age or 0
+            text, _ = web.read_page(old, evidence=evidence)
+            self.assertEqual(evidence[-1], {"tool": "read_page", "requested": old, "final": new,
+                                           "cache_age_seconds": age, "text": "x" * web.TEXT_MAX})
+            self.assertIn(evidence[-1]["text"], text)
+        self.assertEqual(len(evidence), 3)
+        self.assertEqual(self.paths(), ["/robots.txt", "/old", "/new"])
+
+    def test_failed_empty_and_refused_pages_add_no_evidence(self):
+        evidence = []
+        for url in ("file:///etc", self.site.page("/gone", status=404),
+                    self.site.page("/empty", b"", kind="text/plain")):
+            text, _ = web.read_page(url, evidence=evidence)
+            self.assertTrue(text.startswith("error:"))
+        self.assertEqual(evidence, [])
+
     def test_a_second_read_asks_the_site_for_nothing_and_says_it_is_a_copy(self):
         url = self.site.page("/herons")
         fresh, _ = web.read_page(url)
@@ -899,6 +920,17 @@ class AgentWiringTests(WebCase):
         return history, err.getvalue(), chat
 
     META = {"prompt_eval_count": 500, "eval_count": 20, "eval_duration": 1e9}
+
+    def test_page_evidence_stays_out_of_activity_and_logs(self):
+        url = self.site.page("/news", b"private excerpt https://fake.example/", kind="text/plain")
+        script = [("", [self.call("read_page", url=url)], self.META), ("ok", [], self.META)]
+        with mock.patch.object(cli.agent, "chat", side_effect=script), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            out, used = cli.run_turn("lite", False, "hi", [], self.ws, 131072, True, True)
+        self.assertEqual(out["evidence"], [{"tool": "read_page", "requested": url, "final": url,
+                                           "cache_age_seconds": None,
+                                           "text": "private excerpt https://fake.example/"}])
+        self.assertNotIn("private excerpt", json.dumps(used) + err.getvalue())
 
     def test_the_model_is_offered_read_page_only_when_pages_are_on(self):
         names = lambda chat: [t["function"]["name"] for t in chat.call_args.kwargs["tools"]]
