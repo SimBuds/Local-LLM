@@ -686,6 +686,24 @@ class SearchUpTests(SearchCase):
 
 
 class WebToolWiringTests(WorkspaceCase):
+    def test_pages_cannot_override_web_off(self):
+        with mock.patch.object(cli._web, "read_page", return_value=("PAGE", True)) as read:
+            history, _, _, chat = self.chat(
+                [reply(call("read_page", url="https://example.org/")), reply(text="done")],
+                web=False, pages=True)
+        read.assert_not_called()
+        self.assertIn("unknown tool 'read_page'", history[2]["content"])
+        self.assertEqual([t["function"]["name"] for t in chat.call_args.kwargs["tools"]],
+                         ["list_files", "read_file", "write_file"])
+
+    def test_unadvertised_file_operation_cannot_write(self):
+        tools = [t for t in cli.TOOLS if t["function"]["name"] != "write_file"]
+        with mock.patch.object(cli, "TOOLS", tools):
+            history, _, _, _ = self.chat(
+                [reply(call("write_file", path="hidden", content="x")), reply(text="done")])
+        self.assertFalse((self.ws / "hidden").exists())
+        self.assertIn("unknown tool 'write_file'", history[2]["content"])
+
     def test_web_search_is_an_unknown_tool_when_search_is_off(self):
         with mock.patch.object(cli, "web_search") as search:
             result, ok = cli.execute_call(call("web_search", query="x"), str(self.ws))

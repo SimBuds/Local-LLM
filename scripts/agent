@@ -249,11 +249,20 @@ def web_search(query: object) -> tuple[str, bool]:
     return "\n".join(lines), True
 
 
+def _turn_tools(web: bool, pages: bool) -> list[dict]:
+    tools = list(TOOLS)
+    if web:
+        tools.append(WEB_TOOL)
+        if pages:
+            tools.append(PAGE_TOOL)
+    return tools
+
+
 def execute_call(call: dict, workspace: str, web: bool = False,
                  pages: bool = False) -> tuple[str, bool]:
     """Run one tool. Returns (text for the model, whether the call was well formed)."""
     name = call.get("name")
-    offered = [*OPS, *(["web_search"] if web else []), *(["read_page"] if pages else [])]
+    offered = [tool["function"]["name"] for tool in _turn_tools(web, pages)]
     if name not in offered:
         return f"error: unknown tool {name!r}. The tools are {', '.join(offered)}.", False
     args = call.get("arguments")
@@ -310,7 +319,7 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         print(f"  [{call.get('name')} {what}] {shown}", file=sys.stderr)
         return result, well_formed
 
-    tools = [*TOOLS, *([WEB_TOOL] if web else []), *([PAGE_TOOL] if pages else [])]
+    tools = _turn_tools(web, pages)
     out = agent.run_loop(model, think, message, tools, PROMPT, execute,
                          {"num_predict": agent.NUM_PREDICT}, GEN_TIMEOUT,
                          time.monotonic() + TURN_WALL_S, n_ctx, MAX_STEPS, history=history)

@@ -7,9 +7,9 @@ testing source of truth, `TESTING-HISTORY.md` keeps its dated notes, and
 the *why*, and it is the place a decision gets reconciled when the other three
 each mention a piece of it.
 
-Nothing here is new reasoning. Every claim is consolidated from `README.md`,
-`TESTING.md`, `AGENTS.md`, or a comment in a `build-*` script, and every measured
-number keeps the value and the date its source recorded.
+The [native agent roadmap](#native-agent-roadmap) records Casey's decisions
+from discovery on 2026-12-28. Measured results keep their original dates.
+The local implementation plan holds the current phase and its test scenarios.
 
 ---
 
@@ -19,33 +19,17 @@ A local AI context stack for one workstation. It assembles a system prompt from
 plain Markdown, pins per-model runtime settings, and serves the result through
 one llama.cpp router that other applications on the same box call over HTTP.
 
-The repo builds two things and owns nothing else, apart from one small client
-of its own:
+The build produces two artifacts for clients and the router.
 
 1. **A prompt stack.** `memory/`, then `prompts/`, assembled
    in that order into `models/<name>/prompt.txt`.
 2. **A router preset.** `server.ini` plus one section per model, joined into
    `models/models.ini`, which llama-server reads.
 
-Since 2026-12-25 it also holds `scripts/agent`, a terminal chat whose model can
-list, read and write files in one workspace folder. It exists because Casey
-wants a local agent like the Hermes bot that does not need the VM, reached in
-the end through the Hub in `~/Apps/Server`. It reuses the agent suite's loop
-and sandbox, and offers file tools only, with no shell, so that text the model
-reads cannot make it run a command. It searches the web through a SearXNG
-container on this machine, chosen over a keyed search API so that no account
-is needed. The search tool is offered only while that service answers, so the
-chat still works offline. It opens a web page through `scripts/_web.py`, which
-refuses every address on this machine or a private network, checked before
-it connects and again on the connection itself, because the model picks the
-address and a page can try to steer it. It spaces out its requests to each host and retries a 429 or 5xx
-after a wait. A page that gave text is kept for an hour under `~/.cache`,
-outside the workspace, so a repeat read asks the site for nothing. With
-`--json` it runs one turn for another program: one JSON request on stdin, one
-line of JSON on stdout, then it exits. That is how the Hub's Chat is meant to
-reach it, as a separate process and not as imported code. The conversation it
-is sent is text turns only, so the Hub keeps what it keeps today. Wiring the
-Hub is work for that repo and is not done.
+The repo also owns a terminal client and a native agent. Casey uses the
+agent through the terminal or the Hub in `~/Apps/Server`. The goal is a
+private assistant that can research a question, show what supports its
+answer, remember approved details and run recurring research locally.
 
 The weights are not part of the repo. Neither is the llama.cpp build, the
 deployed preset, or the service unit. Those live outside it and belong to the
@@ -58,11 +42,169 @@ operator.
 - **Not a fine-tuning project.** Nothing is baked into a model. A client that
   does not send `prompt.txt` gets the bare base model, which is deliberate: it
   keeps the stack inspectable and swappable without touching weights.
-- **Not multi-user or networked.** One box, one card, `localhost`. `parallel = 1`
+- **Single-user inference.** One box, one card, `localhost`. `parallel = 1`
   and `--models-max 1` mean one model resident at a time with the whole card, so
   a model's throughput never depends on what else is loaded.
 - **Not Ollama.** It was the runtime until 2026-09-14 and was removed from the
   box on 2026-09-15. Nothing may assume port 11434 or its blob store.
+
+---
+
+## Native agent roadmap
+
+### What works today
+
+`scripts/agent` runs the same tool loop as `eval/run-agent.py` and uses
+`eval/_gateway.py` for local model calls and sandboxed file operations.
+The model can list, read and write files in a workspace. Each operation
+runs fixed Python code inside bubblewrap without network access. The
+model has no shell. The whole selected workspace is currently writable.
+The agent uses the same function to select tools for the model and to
+check incoming calls. Page reading requires web access.
+
+Search runs outside the sandbox through local SearXNG. Chat still works
+when search is unavailable. Opening pages also requires `AGENT_CONTACT`.
+`scripts/_web.py` checks public addresses before and during connection,
+observes robots rules and host delays, retries 429 and 5xx responses and
+caches successful text pages for an hour outside the workspace. Search
+queries can leave the machine and sites see the contact address.
+
+Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
+One process handles one turn. The Hub sends text messages on stdin,
+prefixes the model's instructions and reads one version 1 JSON reply on
+stdout. It owns shared history. A photo anywhere in the retained turns
+sends the conversation directly to the router, including text follow-ups.
+The signed-in Library can browse the workspace read-only.
+
+### Direction and scope
+
+Keep this loop, llama.cpp, bubblewrap and SearXNG. Use only the Python
+standard library for new agent code. Auto-Agent served its purpose. Its
+source at `e4b48fe` supplies tested logic and examples. The native agent
+must run independently of Hermes, its plugins, Telegram and the Debian VM.
+
+Keep `rana` as the Studio prompt specialist and preserve the Hub's model
+preferences. `qwen4`, `qwen`, `gemma` and `lite` remain general-purpose
+agents. Preserve each model's instructions. Make eligible tools available
+automatically, independent of model choice, subject to permissions and
+service availability. Keep the Hub web switch.
+
+Public research includes sports odds, scores and crypto prices. Personal
+bet and financial tracking, holdings, positions, settlements and CSV
+migration are out of scope. Leave private trackers and guest data alone.
+Never log into financial accounts or place bets, orders, trades or transfers.
+VM retirement requires separate approval after verification.
+
+### Delivery order and acceptance criteria
+
+Each area may take several phases.
+
+1. **Permissions and workspace safety.** Keep the shared tool check in
+   `run_turn` and `execute_call` as tools are added. Reject forged names
+   and malformed calls before any side effect. Keep ordinary file operations
+   working with web off. Extend `--no-web` to each new public API, including
+   probes and cache reads. Protect reserved paths while retaining
+   general workspace writes. Check alternate roots, traversal, symlinks,
+   hard links, special files and concurrent renames. Use the Hub's
+   descriptor-based workspace traversal as a reference. Treat web pages,
+   files, attachments and prior messages as data without authority.
+2. **Evidence-backed research.** Organize findings by question, date and
+   source. A confirmed claim requires one authoritative primary source or
+   two independent secondary sources supporting that claim. Two copies of
+   one report count once. Link evidence beside each claim, check quoted
+   text against the page and show disagreements and missing support.
+   Distinguish publication time from retrieval time and cache age. Show
+   times in Eastern time. Label stale or undated material and unchecked
+   recollections. Report findings without recommending bets or trades.
+3. **Public data.** Format validated numbers directly in code with source,
+   units, timestamp and freshness. Adapt the standalone sports collector
+   for active sports, events, American odds by bookmaker, spreads, totals
+   and live or recent scores. Add a public crypto price source. Free tiers
+   only. Refuse requests that could incur charges. A provider outage or an
+   exhausted allowance must leave ordinary local Chat usable.
+4. **Editable local memory.** Show the proposed memory and ask before
+   saving. Let Casey inspect, edit and delete entries. Keep runtime memory
+   separate from shared Chat history and the tracked `memory/` prompt
+   inputs. Decide what may enter web-enabled turns before enabling recall.
+   Private context can otherwise enter an outbound query.
+5. **Scheduled research.** Accept recurring research requests in ordinary
+   Chat. List schedules directly. Show the proposed change and require
+   Casey's confirmation to create, edit, pause, resume or delete a job.
+   Validate permissions on every run, including stored jobs. Allow only
+   approved public research tools. Exclude personal memory, chat history,
+   generic file tools, scripts, arbitrary working directories and delivery
+   targets. Record the intended actions before running. A trusted writer
+   saves Markdown reports and the Hub signals completion. Report skipped
+   or failed runs accurately, including router outages and Studio conflicts.
+6. **Hub integration and reliability.** Preserve the existing JSON contract,
+   errors, activity summaries, shared history, attachments, model refresh
+   and unloading, revision checks and Studio GPU coordination. Verify
+   offline operation, restart recovery, privacy and report delivery.
+7. **Telegram later.** Keep job identity, status and report references
+   independent of how the Hub displays them. Reconsider Telegram after
+   Casey accepts the working foundation. No bot credentials or delivery
+   framework are needed now.
+
+### Reuse and gaps
+
+- Adapt `hermes-plugin/aa_research` URL matching, duplicate removal, link
+  labels and source lists. Capture actual search results and successful
+  page reads per turn, including redirects and cache hits. Generate the
+  source list from that evidence in both terminal and JSON replies.
+  Separate opened pages, unopened search hits and unchecked links.
+  An observed URL alone cannot verify a claim. Test empty searches,
+  redirected URLs and missing pages that return a success status.
+  Adapt the useful research rules from `hermes-config/SOUL.md` into
+  `eval/prompts/` alongside the existing agent instructions.
+- `aa_research/odds_collect.py` retains validation, caching, retry and
+  quota logic. Auto-Agent retired chat and scheduled odds integration.
+  Native bindings and a crypto adapter are new work. The collector's
+  six-hour cache, ten-minute refresh minimum and 25-credit reserve are
+  reference defaults. Check remaining allowance against request cost
+  and reserve before every charged attempt, including retries. Serialize
+  updates across processes. If the balance is unknown, use free metadata
+  or decline. Restrict requests to approved endpoints, bound responses
+  and redact keys from errors, logs, activity and caches.
+- Reuse the restrictions and offline cases in `aa_guard`. Hermes itself
+  supplied the scheduler, memory and messaging. Recreate only reviewed
+  jobs. The documented evening digest is an example, not an active
+  native schedule. Do not copy guest configuration, skills or memory.
+- Server changes belong in a separate review. Extend `local_llm.py`'s
+  five-name activity allowlist and result validation with the labels in
+  `web/js/chat.js`. Preserve redaction, failure reporting and the 25-entry
+  limit. Add authenticated memory and schedule controls and report links.
+  Evaluate the Studio browser notifications in `web/js/health.js` and
+  persistent unread status for times when the browser is closed.
+
+### Persistence and remaining decisions
+
+| Data | Lifetime and access |
+|---|---|
+| `~/agent-work/` | Existing private workspace. Files survive Chat resets, service restarts and repo rebuilds. Host loss requires a separate backup. |
+| `research/reports/` under the workspace | Proposed durable report folder. Allow Library previews and reserve writes for the report writer. |
+| Memory, job definitions, confirmations and quota state | Proposed private host storage outside generic file access. Preserve across restarts and cache cleanup. |
+| `~/.cache/local-llm-agent/pages` and future API responses | Disposable caches outside the workspace. Keep quota state separate. |
+| Credentials | Secret store or scoped environment outside model access. Never expose provider keys to prompts, sandbox helpers, reports or notifications. |
+| Guest data | Snapshot rollback or rebuild can discard changes. No bulk transfer or deletion is planned. |
+
+Before storage work, agree on protected paths and private state locations.
+Before scheduling, choose initial jobs, time zone, daylight saving and
+missed-run behavior, retention and notification expectations.
+
+### Verification
+
+The discovery audit counted 470 Auto-Agent test methods by inspection.
+The 242 record tests are out of scope. Review the 142 research, 46 guard
+and 40 collector cases for relevant behavior. Replace Hermes hook tests
+with native dispatch checks and reuse the sports, odds and scores JSON
+fixtures. Some research tests also cover excluded record replies.
+
+Extend the offline agent and web tests with captured inputs. Check denied
+calls for zero side effects, concurrent quota use, misleading sources,
+unconfirmed changes and failed writes. Exercise terminal and Hub JSON
+turns against scratch data and a spare router. Verify real Hub controls,
+photo routing, GPU contention and report delivery in the Server work.
+Keep verification output away from live reports and benchmark results.
 
 ---
 

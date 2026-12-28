@@ -762,6 +762,9 @@ mkdir -p ~/agent-work
   Casey's decision of 2026-12-25.
 - **Three tools:** `list_files`, `read_file` (text files up to 32 KiB) and
   `write_file` (the whole file at once). Paths are relative to the workspace.
+- **Tool permissions.** The agent checks calls against the same tool list
+  it offers the model. `--no-web` disables both search and page reading,
+  even if the model requests them directly.
 - **Each tool runs a fixed program in the bubblewrap sandbox** the agent suite
   uses, with the workspace as the only writable path and no network. The model
   never writes the command. A path that leaves the workspace, by `..`, by an
