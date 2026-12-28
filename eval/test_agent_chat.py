@@ -246,6 +246,73 @@ class BoundaryTests(WorkspaceCase):
         self.assertFalse((self.ws / "ran.txt").exists())
 
 
+class ProtectedPathTests(WorkspaceCase):
+    def setUp(self):
+        super().setUp()
+        home = mock.patch.object(cli.Path, "home", return_value=self.tmp)
+        home.start()
+        self.addCleanup(home.stop)
+        self.ws = self.tmp / "agent-work"
+        self.ws.mkdir()
+        self.reports = self.ws / "research/reports"
+        self.private = self.tmp / ".local/share/local-llm-agent"
+
+    def test_reports_are_readable_but_writes_cannot_create_the_tree(self):
+        self.run_tool("write_file", path="research/reports/new", content="x")
+        self.assertFalse(self.reports.parent.exists())
+        self.reports.mkdir(parents=True)
+        (self.reports / "news").write_text("original")
+        self.assertIn("news", self.run_tool("list_files", path="research/reports")[0])
+        self.assertEqual(self.run_tool("read_file", path="research/reports/news")[0], "original")
+        self.run_tool("write_file", path="research/reports-old/new", content="ok")
+        self.assertEqual((self.ws / "research/reports-old/new").read_text(), "ok")
+
+    def test_report_aliases_and_alternate_roots_cannot_overwrite(self):
+        self.reports.mkdir(parents=True)
+        report = self.reports / "news"
+        report.write_text("original")
+        (self.ws / "alias").symlink_to("research/reports")
+        for root, path in [(self.ws, "research/./reports/news"), (self.ws, "alias/news"),
+                           (self.reports.parent, "reports/news"), (self.reports, "news")]:
+            with self.subTest(root=root, path=path):
+                result, _ = cli.execute_call(call("write_file", path=path, content="x"),
+                                             cli.check_workspace(str(root)))
+                self.assertTrue(result.startswith("error:"), result)
+                self.assertEqual(report.read_text(), "original")
+
+    def test_private_overlap_and_alias_are_rejected(self):
+        child = self.private / "memory"
+        child.mkdir(parents=True)
+        alias = self.tmp / "alias"
+        alias.symlink_to(child)
+        for root in (self.private, child, self.private.parent, alias):
+            with self.subTest(root=root), self.assertRaises(SystemExit):
+                cli.check_workspace(str(root))
+
+    def test_hard_link_and_special_file_are_refused(self):
+        (self.ws / "link").hardlink_to(self.outside)
+        os.mkfifo(self.ws / "pipe")
+        for path in ("link", "pipe"):
+            for tool, args in (("read_file", {}), ("write_file", {"content": "x"})):
+                result, _ = self.run_tool(tool, path=path, **args)
+                self.assertTrue(result.startswith("error:"), result)
+                self.assertNotIn("timed out", result)
+        self.assertEqual(self.outside.read_text(), "SECRET\n")
+
+    def test_workspace_swapped_before_bind_is_refused(self):
+        sandbox = gw.sandbox_exec
+
+        def swap(*args, **kwargs):
+            self.ws.rename(self.tmp / "old")
+            self.ws.mkdir()
+            return sandbox(*args, **kwargs)
+
+        with mock.patch.object(gw, "sandbox_exec", side_effect=swap):
+            result, _ = self.run_tool("write_file", path="new", content="x")
+        self.assertTrue(result.startswith("error:"), result)
+        self.assertFalse((self.ws / "new").exists())
+
+
 class BadCallTests(WorkspaceCase):
     def assert_nothing_ran(self, c: dict, expect: str):
         with mock.patch.object(gw, "sandbox_exec") as run:

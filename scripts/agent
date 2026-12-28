@@ -114,38 +114,97 @@ PAGE_TOOL = {"type": "function", "function": {
 # point at those. So each path is resolved and must stay inside the workspace:
 # otherwise a write through such a link would report success and keep nothing.
 HELPER = r"""
-import os, sys
+import os, stat, sys
+from pathlib import Path
 op, rel, read_max, list_max = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-root = os.path.realpath(os.getcwd())
-target = os.path.realpath(os.path.join(root, rel))
+device, inode, *reports = sys.argv[5:]
+
 def fail(msg):
     print(msg)
     sys.exit(1)
-if target != root and not target.startswith(root + os.sep):
+
+root = Path.cwd()
+directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+parent = os.open(".", directory)
+info = os.fstat(parent)
+if (info.st_dev, info.st_ino) != (int(device), int(inode)):
+    fail("workspace changed before the tool started")
+requested = root / rel
+target = Path(os.path.realpath(requested))
+if not target.is_relative_to(root):
     fail(f"{rel} leads outside the workspace")
-if op == "list":
-    if not os.path.isdir(target):
-        fail(f"{rel} is not a folder" if os.path.exists(target) else f"{rel} does not exist")
-    names = sorted(os.listdir(target))
-    for name in names[:list_max]:
-        full = os.path.join(target, name)
-        if os.path.isdir(full):
-            print(name + "/")
-        else:
-            print(f"{name}  ({os.lstat(full).st_size} bytes)")
-    if len(names) > list_max:
-        print(f"[{len(names) - list_max} more not shown]")
-    if not names:
-        print("[empty folder]")
-elif op == "read":
-    if os.path.isdir(target):
-        fail(f"{rel} is a folder, not a file")
-    if not os.path.isfile(target):
-        fail(f"{rel} does not exist")
-    size = os.path.getsize(target)
-    if size > read_max:
-        fail(f"{rel} is {size} bytes, over the {read_max} byte limit")
-    data = open(target, "rb").read()
+if op == "write":
+    for path in (requested, target):
+        if any(path.is_relative_to(r) or path in Path(r).parents for r in reports):
+            fail(f"{rel} is reserved for reports")
+    data = sys.stdin.buffer.read()
+
+# Resolve safe internal links once. Never follow a replacement link during
+# the walk. Keep the directory open across each lookup and creation.
+parts = target.relative_to(root).parts
+leaf = parts[-1] if parts else "."
+try:
+    for part in parts[:-1]:
+        try:
+            child = os.open(part, directory, dir_fd=parent)
+        except FileNotFoundError:
+            if op != "write":
+                raise
+            os.mkdir(part, dir_fd=parent)
+            child = os.open(part, directory, dir_fd=parent)
+        os.close(parent)
+        parent = child
+
+    if op == "list":
+        folder = os.open(leaf, directory, dir_fd=parent)
+        names = sorted(os.listdir(folder))
+        for name in names[:list_max]:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                print(name + "/")
+            else:
+                print(f"{name}  ({info.st_size} bytes)")
+        if len(names) > list_max:
+            print(f"[{len(names) - list_max} more not shown]")
+        if not names:
+            print("[empty folder]")
+        sys.exit(0)
+
+    # O_PATH checks type without opening a device or blocking on a FIFO.
+    try:
+        probe = os.open(leaf, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+    except FileNotFoundError:
+        if op != "write":
+            raise
+        fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, dir_fd=parent)
+    else:
+        info = os.fstat(probe)
+        if stat.S_ISDIR(info.st_mode):
+            fail(f"{rel} is a folder, not a file")
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            fail(f"{rel} must be a regular file with one link")
+        # Reopen the pinned inode, never a replacement at the original path.
+        fd = os.open(f"/proc/self/fd/{probe}", os.O_RDONLY if op == "read" else os.O_WRONLY)
+    if op == "write":
+        with os.fdopen(fd, "wb") as f:
+            if os.fstat(fd).st_nlink != 1 or os.readlink(f"/proc/self/fd/{fd}") != str(target):
+                fail(f"{rel} changed before writing")
+            f.truncate(0)
+            f.write(data)
+        print(f"wrote {len(data)} bytes to {rel}")
+        sys.exit(0)
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(read_max + 1)
+        if len(data) > read_max:
+            fail(f"{rel} is {os.fstat(fd).st_size} bytes, over the {read_max} byte limit")
+except FileNotFoundError:
+    fail(f"{rel} does not exist")
+except NotADirectoryError:
+    fail(f"{rel} is not a folder")
+except OSError as e:
+    fail(f"could not {op} {rel}: {e.strerror}")
+
+if op == "read":
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -153,17 +212,6 @@ elif op == "read":
     if "\x00" in text:
         fail(f"{rel} is not a text file")
     sys.stdout.write(text)
-elif op == "write":
-    if os.path.isdir(target):
-        fail(f"{rel} is a folder, not a file")
-    data = sys.stdin.buffer.read()
-    try:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "wb") as f:
-            f.write(data)
-    except OSError as e:
-        fail(f"could not write {rel}: {e.strerror}")
-    print(f"wrote {len(data)} bytes to {rel}")
 """
 
 OPS = {"list_files": "list", "read_file": "read", "write_file": "write"}
@@ -180,7 +228,11 @@ def check_workspace(text: str) -> str:
     if path == home or path in home.parents:
         raise SystemExit(
             f"ERROR: workspace {path} is your home folder or holds it.\n"
-            f"  The model can write anywhere in the workspace. Give it a folder of its own.")
+            f"  Give the model a workspace folder of its own.")
+    private = home / ".local/share/local-llm-agent"
+    for reserved in (private, private.resolve()):
+        if path.is_relative_to(reserved) or reserved.is_relative_to(path):
+            raise SystemExit("ERROR: workspace overlaps private agent storage")
     return str(path)
 
 
@@ -279,8 +331,20 @@ def execute_call(call: dict, workspace: str, web: bool = False,
     bad = _bad_path(path)
     if bad:
         return f"error: {bad}. Nothing was done.", False
+    # The sandbox sets HOME to the workspace. Resolve host policy here,
+    # including when --workspace selects a subdirectory of the report tree.
+    try:
+        root = Path(workspace)
+        info = root.stat()
+        if check_workspace(workspace) != str(root):
+            return "error: workspace changed. Nothing was done.", False
+        reports = Path.home().resolve() / "agent-work/research/reports"
+        resolved = reports.resolve()
+    except (OSError, SystemExit) as e:
+        return f"error: {e}", False
     code, out = gw.sandbox_exec(
-        [sys.executable, "-I", "-c", HELPER, OPS[name], path, str(READ_MAX), str(LIST_MAX)],
+        [sys.executable, "-I", "-c", HELPER, OPS[name], path, str(READ_MAX), str(LIST_MAX),
+         str(info.st_dev), str(info.st_ino), str(reports), str(resolved)],
         workspace, TOOL_TIMEOUT, stdin=content)
     if code is None:
         return f"error: {name} timed out after {TOOL_TIMEOUT}s.", True

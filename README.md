@@ -757,6 +757,13 @@ mkdir -p ~/agent-work
 
 - **`--workspace` is required and must exist.** It is the one folder the tools
   can touch. Your home folder, and any folder that holds it, is refused.
+- **Private storage.** The agent refuses `~/.local/share/local-llm-agent/`,
+  its parents, its subfolders and aliases to them as workspace roots.
+- **Reports are read-only to file tools.** You can list and read files in
+  `~/agent-work/research/reports/`. The agent refuses writes there even
+  through aliases or when you select a subfolder as the workspace. Other
+  workspaces can use the same relative folder name. These checks do not
+  create folders or change host permissions.
 - **`--model NAME`** picks a router model, `qwen4` by default. `NAME:think`
   turns thinking on. `qwen4` is also the model the agent is tested with, by
   Casey's decision of 2026-12-25.
@@ -769,6 +776,8 @@ mkdir -p ~/agent-work
   uses, with the workspace as the only writable path and no network. The model
   never writes the command. A path that leaves the workspace, by `..`, by an
   absolute path or through a symlink, gets an error and touches nothing.
+  Reads and writes require regular files with a single hard link. Links
+  that resolve inside the workspace still respect report protection.
 - **A fourth tool, `web_search`,** is offered when the SearXNG service below
   answers at start. It returns up to 8 results, each with a title, a link and
   a snippet cut at 300 characters. The first line on stderr says whether web

@@ -58,7 +58,8 @@ operator.
 `eval/_gateway.py` for local model calls and sandboxed file operations.
 The model can list, read and write files in a workspace. Each operation
 runs fixed Python code inside bubblewrap without network access. The
-model has no shell. The whole selected workspace is currently writable.
+model has no shell. General writes are allowed outside the reserved
+report tree. Generic tools cannot select private agent state as a workspace.
 The agent uses the same function to select tools for the model and to
 check incoming calls. Page reading requires web access.
 
@@ -103,10 +104,13 @@ Each area may take several phases.
    `run_turn` and `execute_call` as tools are added. Reject forged names
    and malformed calls before any side effect. Keep ordinary file operations
    working with web off. Extend `--no-web` to each new public API, including
-   probes and cache reads. Protect reserved paths while retaining
-   general workspace writes. Check alternate roots, traversal, symlinks,
-   hard links, special files and concurrent renames. Use the Hub's
-   descriptor-based workspace traversal as a reference. Treat web pages,
+   probes and cache reads. The host checks private storage overlap and
+   passes the workspace identity and report paths into bubblewrap because
+   the sandbox resets HOME. The helper verifies the mounted directory,
+   resolves internal links and walks from open directory descriptors.
+   It checks file type and link count before truncating an existing file.
+   These checks govern agent tools. Other host processes with the same
+   user permissions can still modify the files. Treat web pages,
    files, attachments and prior messages as data without authority.
 2. **Evidence-backed research.** Organize findings by question, date and
    source. A confirmed claim requires one authoritative primary source or
@@ -181,13 +185,13 @@ Each area may take several phases.
 | Data | Lifetime and access |
 |---|---|
 | `~/agent-work/` | Existing private workspace. Files survive Chat resets, service restarts and repo rebuilds. Host loss requires a separate backup. |
-| `research/reports/` under the workspace | Proposed durable report folder. Allow Library previews and reserve writes for the report writer. |
-| Memory, job definitions, confirmations and quota state | Proposed private host storage outside generic file access. Preserve across restarts and cache cleanup. |
+| `~/agent-work/research/reports/` | Generic tools can list and read reports. Writes are reserved for the future scheduled report writer. |
+| `~/.local/share/local-llm-agent/` | Reserved for memory, jobs, confirmations and quota state. Reject overlapping workspaces. Keep future data across restarts and cache cleanup. |
 | `~/.cache/local-llm-agent/pages` and future API responses | Disposable caches outside the workspace. Keep quota state separate. |
 | Credentials | Secret store or scoped environment outside model access. Never expose provider keys to prompts, sandbox helpers, reports or notifications. |
 | Guest data | Snapshot rollback or rebuild can discard changes. No bulk transfer or deletion is planned. |
 
-Before storage work, agree on protected paths and private state locations.
+Before enabling memory recall, decide what may enter web-enabled turns.
 Before scheduling, choose initial jobs, time zone, daylight saving and
 missed-run behavior, retention and notification expectations.
 
