@@ -851,6 +851,27 @@ mkdir -p ~/agent-work
   no results. The label means the agent has yet to verify the claim.
   This check leaves ordinary prose, code examples and answers without
   a lookup unchanged.
+- **Local evidence assessment.** When a research answer cites pages
+  the agent read, it can make one extra call to the same local model.
+  It compares up to four claim and page pairs, with a timeout of up to
+  30 seconds inside the turn budget. It uses the retrieved text without
+  another web request. The model gets no tools or chat history for this
+  check. Remote routers and `--no-web` skip it. Results stay internal,
+  and a failed assessment leaves the answer available.
+- **Publisher registry.** The repo's [publishers.json](publishers.json)
+  starts as an empty array. For a reviewed publisher, add one object
+  with exactly these fields. The agent reads it on the next turn with
+  cited pages. A match alone cannot confirm a claim.
+  - `publisher_id` is unique. Use the same `editorial_group` for
+    publishers under common editorial control.
+  - `hosts` lists one or more exact ASCII DNS names, each listed once.
+    Omit schemes, ports, paths and wildcards. Include aliases explicitly.
+    Matching ignores case and uses the final HTTPS destination on port 443.
+  - `primary_scopes` lists distinct approved subject IDs. Use `[]` for
+    publishers without primary authority. Write IDs in lowercase letters
+    and digits, with optional hyphens or underscores between words.
+  - Missing or invalid files disable lookup for that turn. Check stderr
+    for a warning. Chat and citations continue to work.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.

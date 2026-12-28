@@ -31,6 +31,7 @@ import json
 import os
 import re
 import socket
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -113,6 +114,73 @@ def page_key(url: object) -> tuple | None:
     # Preserve repeated fields, their order and their original encoding.
     query = "&".join(field for field in parts.query.split("&") if not TRACKING.match(field))
     return parts.scheme, parts.hostname, port, parts.path or "/", query
+
+
+PUBLISHERS = Path(__file__).resolve().parent.parent / "publishers.json"
+REGISTRY_ID = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
+DNS_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+
+
+def _publisher_registry() -> dict:
+    """Validate the complete local registry before returning any host matches."""
+    def unique_fields(items):
+        fields = dict(items)
+        if len(fields) != len(items):
+            raise ValueError("duplicate registry field")
+        return fields
+
+    def identifier(value):
+        return isinstance(value, str) and REGISTRY_ID.fullmatch(value)
+
+    rows = json.loads(PUBLISHERS.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(rows, list):
+        raise ValueError("expected publisher list")
+    ids = set()
+    hosts = {}
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"publisher_id", "editorial_group", "hosts", "primary_scopes"}:
+            raise ValueError("invalid publisher fields")
+        publisher = row["publisher_id"]
+        if not identifier(publisher) or publisher in ids or not identifier(row["editorial_group"]):
+            raise ValueError("invalid publisher identity")
+        ids.add(publisher)
+        scopes = row["primary_scopes"]
+        if not isinstance(scopes, list) or not all(map(identifier, scopes)) or len(set(scopes)) != len(scopes):
+            raise ValueError("invalid primary scopes")
+        names = row.pop("hosts")
+        if not isinstance(names, list) or not names:
+            raise ValueError("missing hosts")
+        for name in names:
+            if not isinstance(name, str) or not name.isascii() or len(name) > 253:
+                raise ValueError("invalid host")
+            host = name.lower()
+            if not DNS_HOST.fullmatch(host) or host in hosts:
+                raise ValueError("invalid or duplicate host")
+            hosts[host] = row
+    return hosts
+
+
+def publishers_by_read(candidates: list[dict], evidence: list[dict]) -> dict:
+    """Look up each cited destination separately, even for copies of the same text."""
+    indices = dict.fromkeys(i for claim in candidates for i in claim["evidence_indices"])
+    if not indices:
+        return {}
+    try:
+        hosts = _publisher_registry()
+    except (OSError, ValueError, RecursionError):
+        print("publishers.json unavailable or invalid. Publisher lookup disabled for this turn.", file=sys.stderr)
+        return {}
+    matches = {}
+    for i in indices:
+        url = evidence[i]["final"]
+        key = page_key(url)
+        if key is None or key[0] != "https" or key[2] != 443:
+            continue
+        host = key[1]
+        authority = urllib.parse.urlsplit(url).netloc
+        if authority.isascii() and authority.lower() in (host, host + ":443") and host in hosts:
+            matches[i] = hosts[host]
+    return matches
 
 
 def group_sources(evidence: list[dict]) -> dict[str, list[str]]:
@@ -214,12 +282,12 @@ def _quote_warning(prose: str, key: tuple | None, destinations: dict, pages: dic
     return QUOTE_MISSING
 
 
-def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
+def _citation_index(sources: dict, evidence: list[dict]) -> tuple:
     opened = {page_key(url) for url in sources["opened"]}
     searched = {page_key(url) for url in sources["search_only"]}
     destinations = {key: {key} for key in opened}
-    pages = {}
-    for event in evidence:
+    indices = {}
+    for i, event in enumerate(evidence):
         if event["tool"] != "read_page":
             continue
         final = page_key(event["final"])
@@ -228,9 +296,110 @@ def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
         requested = page_key(event["requested"])
         if requested is not None:
             destinations.setdefault(requested, set()).add(final)
-        page = " ".join(event.get("text", "").split())
-        if page:
-            pages.setdefault(final, []).append(page)
+        if event.get("text", "").strip():
+            indices.setdefault(final, []).append(i)
+    return searched, destinations, indices
+
+
+def _citation_url(match, destinations, searched):
+    url = match["markdown"] or match["angle"] or match["plain"]
+    key = page_key(url)
+    if match["plain"]:
+        # Separate sentence punctuation without splitting Team_(NHL).
+        url = url.rstrip(".,;:!?*_'’”")
+        for left, right in (("(", ")"), ("[", "]")):
+            excess = url.count(right) - url.count(left)
+            if excess > 0:
+                trailing = len(url) - len(url.rstrip(right))
+                url = url[:len(url) - min(excess, trailing)]
+        trimmed = page_key(url)
+        if trimmed in destinations or trimmed in searched or (key not in destinations and key not in searched):
+            key = trimmed
+        else:
+            url = match["plain"]
+    return url, key
+
+
+CLAIM_START = re.compile(r"^(?:[-+*•]|\d+[.)])\s+")
+CLAIM_LABEL = re.compile(r"^(?:\*\*|__)?(?:confirmed|unverified)(?:\*\*|__)?:(?:\*\*|__)?(?:\s+|$)", re.I)
+
+
+def claim_candidates(text: str, sources: dict, evidence: list[dict]) -> list[dict]:
+    """Associate a line's trailing citations with reads, without inferring support."""
+    searched, destinations, indices = _citation_index(sources, evidence)
+    # Keep fenced examples out of the line parser, even across blank lines.
+    body = PROSE_LINK.sub(lambda m: "\n" if m["fence"] else m[0], _without_source_lists(text))
+    candidates = []
+    for line in body.splitlines():
+        if line.startswith(("    ", "\t")):
+            continue
+        line = CLAIM_START.sub("", line.strip())
+        if not line or line.startswith("#") or SOURCE_HEADING.fullmatch(line):
+            continue
+        label = CLAIM_LABEL.match(line)
+        if label:
+            line = line[label.end():]
+        end = len(line)
+        links = []
+        for match in reversed(list(PROSE_LINK.finditer(line))):
+            if match["code"] or line[match.end():end].strip(" \t.,;:!?()[]"):
+                break
+            links.append(_citation_url(match, destinations, searched))
+            end = match.start()
+        if not links and not label:
+            continue
+        claim = line[:end].rstrip()
+        if links:
+            claim = claim.removesuffix("(").removesuffix("[").rstrip()
+        if not PROSE_LINK.sub("", claim).strip() or SOURCE_HEADING.fullmatch(claim):
+            continue
+        citations = []
+        reads = {}
+        for url, key in reversed(links):
+            citations.append(url)
+            targets = destinations.get(key, set())
+            if len(targets) == 1:
+                target, = targets
+                reads.update(dict.fromkeys(indices.get(target, ())))
+        candidates.append({"text": claim, "citations": citations, "evidence_indices": list(reads)})
+    return candidates
+
+
+def evidence_groups(candidates: list[dict], evidence: list[dict]) -> list[list[list[int]]]:
+    """Group connected reads per claim. Distinct groups do not prove independence."""
+    keys = {}
+    result = []
+    for candidate in candidates:
+        reads = candidate["evidence_indices"]
+        by_url = {}
+        by_text = {}
+        groups = {}
+        for i in reads:
+            if i not in keys:
+                event = evidence[i]
+                keys[i] = (page_key(event["final"]), " ".join(event["text"].split()))
+            url, text = keys[i]
+            first_url = by_url.setdefault(url, i)
+            first_text = by_text.setdefault(text, i)
+            groups[i] = groups.get(first_url, i)
+            # A later read can connect two earlier groups by URL and text.
+            old = groups[first_text]
+            if old != groups[i]:
+                for member in groups:
+                    if groups[member] == old:
+                        groups[member] = groups[i]
+
+        ordered = {}
+        for i in reads:
+            ordered.setdefault(groups[i], []).append(i)
+        result.append(list(ordered.values()))
+    return result
+
+
+def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
+    searched, destinations, indices = _citation_index(sources, evidence)
+    pages = {key: [" ".join(evidence[i]["text"].split()) for i in reads]
+             for key, reads in indices.items()}
 
     # A previous link (including its Markdown title) or code block ends
     # the prose eligible for attribution to the next link.
@@ -242,21 +411,7 @@ def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
         previous_end = match.end()
         if match["code"]:
             return match[0]
-        url = match["markdown"] or match["angle"] or match["plain"]
-        key = page_key(url)
-        if match["plain"]:
-            # Separate sentence punctuation without splitting Team_(NHL).
-            url = url.rstrip(".,;:!?*_'’”")
-            for left, right in (("(", ")"), ("[", "]")):
-                excess = url.count(right) - url.count(left)
-                if excess > 0:
-                    trailing = len(url) - len(url.rstrip(right))
-                    url = url[:len(url) - min(excess, trailing)]
-            trimmed = page_key(url)
-            if trimmed in destinations or trimmed in searched or (key not in destinations and key not in searched):
-                key = trimmed
-            else:
-                url = match["plain"]
+        url, key = _citation_url(match, destinations, searched)
         warning = _quote_warning(prose, key, destinations, pages)
         if key not in destinations and not EXISTING_MARK.match(text, match.end()):
             warning = " " + (UNOPENED if key in searched else UNCHECKED) + warning

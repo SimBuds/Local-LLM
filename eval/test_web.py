@@ -101,6 +101,142 @@ def resolving(case: unittest.TestCase, names: dict[str, list[str]]):
     return mock.patch.object(web.socket, "getaddrinfo", side_effect=lookup)
 
 
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "publishers.json"
+        self.league = {"publisher_id": "league", "editorial_group": "sports-group",
+                       "hosts": ["stats.example", "www.stats.example"], "primary_scopes": ["league_scores"]}
+        self.news = dict(self.league, publisher_id="news", hosts=["news.example"], primary_scopes=[])
+
+    def lookup(self, events):
+        candidates = web.claim_candidates("Score " + " ".join(e.get("final", "") for e in events),
+                                          web.group_sources(events), events)
+        with mock.patch.object(web, "PUBLISHERS", self.path):
+            return web.publishers_by_read(candidates, events)
+
+    def test_publishers_match_only_cited_final_hosts_and_keep_scopes_local(self):
+        self.path.write_text(json.dumps([self.league, self.news]))
+        urls = ["https://STATS.example:443/a", "https://www.stats.example/b", "https://news.example",
+                "https://other.example/"]
+        events = [{"tool": "read_page", "requested": "https://old.example/", "final": url,
+                   "cache_age_seconds": 5, "text": "same story"} for url in urls]
+        events[-1]["requested"] = "https://stats.example/redirect"
+        matches = self.lookup(events)
+        self.assertEqual(list(matches), [0, 1, 2])
+        self.assertEqual(matches[0], matches[1])
+        self.assertEqual(matches[0]["publisher_id"], "league")
+        self.assertEqual(matches[0]["editorial_group"], matches[2]["editorial_group"])
+        self.assertEqual(matches[0]["primary_scopes"], ["league_scores"])
+        self.assertNotIn("league", matches[0]["primary_scopes"])
+        self.assertEqual(matches[2]["primary_scopes"], [])
+
+    def test_publishers_reject_lookalikes_and_noncanonical_authorities(self):
+        self.path.write_text(json.dumps([self.league]))
+        for url in ("http://stats.example", "https://stats.example:8443", "https://stats.example:",
+                    "https://x.stats.example", "https://stats.example.other", "https://stats.example.",
+                    "https://user@stats.example", "https://stats.example\\@other.example",
+                    "https://ſtats.example", "https://stats.example/404", "https://stats.example:bad"):
+            with self.subTest(url=url):
+                event = {"tool": "read_page", "requested": url, "final": url, "text": "same story"}
+                self.assertEqual(self.lookup([event]), {})
+
+    def test_publishers_invalid_registry_disables_all_matches(self):
+        event = {"tool": "read_page", "requested": "https://stats.example", "final": "https://stats.example",
+                 "text": "private page text"}
+        invalid = [dict(self.news, **change) for change in (
+            {"publisher_id": "league"}, {"editorial_group": ""}, {"hosts": []},
+            {"hosts": ["STATS.example"]}, {"hosts": ["*.example"]}, {"hosts": ["127.0.0.1"]},
+            {"hosts": ["bad-.example"]}, {"hosts": ["https://stats.example"]},
+            {"primary_scopes": ["*"]}, {"primary_scopes": "all"}, {"primary_scopes": ["x", "x"]},
+            {"extra": True})]
+        duplicate_key = json.dumps([self.league]).replace('"hosts":', '"hosts": [], "hosts":')
+        for raw in [None, "bad json", "{}", duplicate_key, json.dumps([self.league, {}]),
+                    *[json.dumps([self.league, entry]) for entry in invalid]]:
+            with self.subTest(raw=raw), contextlib.redirect_stderr(io.StringIO()) as err:
+                if raw is not None:
+                    self.path.write_text(raw)
+                self.assertEqual(self.lookup([event]), {})
+                self.assertIn("publishers.json", err.getvalue())
+                self.assertNotIn("private page text", err.getvalue())
+
+    def test_publishers_empty_and_no_cited_reads_are_silent(self):
+        url = "https://stats.example"
+        event = {"tool": "read_page", "requested": url, "final": url, "text": "score"}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.lookup([{"tool": "web_search", "urls": [url]}]), {})
+            self.path.write_text("[]")
+            self.assertEqual(self.lookup([event]), {})
+        self.assertEqual(err.getvalue(), "")
+
+
+class ClaimCandidateTests(unittest.TestCase):
+    a, b, old = ("https://example.org/" + part for part in ("a", "b", "old"))
+
+    def collect(self, text, events):
+        return web.claim_candidates(text, web.group_sources(events), events)
+
+    def test_claim_candidates_follow_citation_order_and_keep_read_indices(self):
+        a, b, old = self.a, self.b, self.old
+        page = {"tool": "read_page", "requested": old, "final": a, "text": "page body"}
+        events = [{"tool": "web_search", "urls": [old]}, page,
+                  dict(page, requested=b, final=b), dict(page, cache_age_seconds=42)]
+        alias = old + "?utm_source=test"
+        text = f"- 73 birds [count]({b}), <{alias}> {a}.\nConfirmed: 12 nests {a}\nUnverified: No date"
+        self.assertEqual(self.collect(text, events), [
+            {"text": "73 birds", "citations": [b, alias, a], "evidence_indices": [2, 1, 3]},
+            {"text": "12 nests", "citations": [a], "evidence_indices": [1, 3]},
+            {"text": "No date", "citations": [], "evidence_indices": []}])
+
+    def test_claim_candidates_reject_ambiguous_empty_and_unopened_pages(self):
+        page = {"tool": "read_page", "requested": self.old, "final": self.a, "text": "body"}
+        urls = [self.old, self.b, self.a + "/404", self.a + "/search", self.a + "/failed"]
+        events = [page, dict(page, final=self.b, text="  "),
+                  dict(page, requested=urls[2], final=urls[2]), {"tool": "web_search", "urls": [urls[3]]}]
+        for url in urls:
+            self.assertEqual(self.collect("Reported " + url, events),
+                             [{"text": "Reported", "citations": [url], "evidence_indices": []}])
+
+    def test_claim_candidates_ignore_code_only_labels_and_cited_code_examples(self):
+        text = f"Confirmed: `example`\n`73 birds` {self.a}\nThe value is `73` {self.b}"
+        self.assertEqual(self.collect(text, []),
+                         [{"text": "The value is `73`", "citations": [self.b], "evidence_indices": []}])
+
+    def test_claim_candidates_ignore_examples_and_nonclaims(self):
+        a = self.a
+        text = (f"## Summary {a}\n`Confirmed: example`\n    Confirmed: code\n"
+                f"~~~\nConfirmed: code {a}\n~~~\nSee {a} for details\n"
+                f"**Unverified:** Still pending\n\nSources:\n- {a}\n1. [A]({a})")
+        self.assertEqual(self.collect(text, []),
+                         [{"text": "Still pending", "citations": [], "evidence_indices": []}])
+        self.assertEqual(self.collect("", []), [])
+
+
+class EvidenceGroupTests(unittest.TestCase):
+    def test_evidence_groups_merge_connected_reads_only_within_each_claim(self):
+        a, b, c = "https://a.example/", "https://b.example/", "https://c.example/"
+        page = {"tool": "read_page", "requested": a, "final": a, "text": "73 herons"}
+        events = [page, dict(page, requested=b, final=b, text="74 herons"),
+                  dict(page, requested=c, final=c, text="73 Herons"),
+                  dict(page, requested=a + "old", final=a + "?utm_source=test#x",
+                       text=" 74\n herons ", cache_age_seconds=15)]
+        claims = [{"evidence_indices": indices} for indices in ([1, 2, 0, 3], [0, 1], [3], [])]
+        self.assertEqual(web.evidence_groups(claims, events), [[[1, 0, 3], [2]], [[0], [1]], [[3]], []])
+        self.assertEqual(claims[0]["evidence_indices"], [1, 2, 0, 3])
+        self.assertEqual(events[3]["text"], " 74\n herons ")
+        self.assertEqual(web.evidence_groups([], []), [])
+
+    def test_evidence_groups_keep_distinct_reports_and_collapse_copies(self):
+        urls = ["https://example.org/a", "https://example.org/b", "https://other.org/c"]
+        events = [{"tool": "web_search", "urls": urls}]
+        for url, text in zip(urls, ("73 birds", "73 birds.", "73   birds")):
+            events.append({"tool": "read_page", "requested": url, "final": url, "text": text})
+        body = "Report " + " ".join(reversed(urls)) + "\nUnverified: unknown"
+        claims = web.claim_candidates(body, web.group_sources(events), events)
+        self.assertEqual(web.evidence_groups(claims, events), [[[3, 1], [2]], []])
+
+
 class SourceGroupingTests(unittest.TestCase):
     def test_equivalent_keys_keep_meaningful_differences(self):
         key = web.page_key("https://example.org/")

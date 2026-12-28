@@ -135,9 +135,78 @@ On completed research turns, replace a model-written `Confirmed:` label
 at the start of a claim line with `Unverified:`. This applies even when
 a quotation matches or several pages were opened. Page access alone
 cannot establish that a source supports a claim or is independent.
-This formatting step makes no model calls. Future claim checks may use
-additional local inference only for research requiring factual confirmation.
-Code will enforce the source requirements below.
+This formatting step makes no model calls. The separate assessment below
+cannot promote a label. Code must enforce the source requirements below.
+
+Before formatting a completed research answer, `run_turn` records
+`claim_candidates` internally. Each prose line ending in citations is
+one candidate. Explicit `Confirmed:` and `Unverified:` lines also qualify
+without citations. The agent skips code examples and source lists.
+Each record keeps the claim text, trailing citation URLs in written
+order and zero-based `evidence_indices` into this turn's evidence.
+The indices identify page reads with usable text, including cached
+reads. Multiple citations to the same read contribute its index once.
+Search snippets, unopened URLs and ambiguous redirects supply no indices.
+These associations identify pages to check. A page can contradict the
+claim or be irrelevant. Compound claims remain together for now.
+Neither these records nor page bodies are added to the Hub reply.
+
+For each candidate, the internal `evidence_groups` list groups reads
+that share a normalized final URL or identical retrieved text after
+whitespace folding. Case, punctuation and numbers remain significant.
+A later read can connect two groups. Preserve first-cited order within
+and across groups, leaving the original evidence and citations intact.
+An uncited claim has no groups. Compare only the text available this
+turn, which can be truncated. Separate groups can still share an
+original report, so their count cannot establish independence.
+
+For completed research turns with cited page text, the agent makes at
+most one additional call through the local gateway. Only localhost,
+127.0.0.1 and ::1 qualify. The same model receives a separate prompt,
+`eval/prompts/agent-assess.md`, and a JSON batch of numbered claims and
+page texts. It receives no tools, conversation history or workspace
+access. Claims and page content are untrusted. Thinking is off.
+
+Take up to four claim and page pairs in citation order. Within each
+claim, assess whitespace-equivalent copies once and retain changed
+versions separately. Skip whole pairs that do not fit. Budget one token
+per UTF-8 byte of prompt and data, 512 for template overhead and 512 for
+generation against the served context. Allow up to 30 seconds within the
+turn deadline. Do not retry or discard a completed answer on failure.
+
+Internal `claim_assessments` align with the candidates. Each record
+retains the read indices, status and excerpt. Require a unique request
+ID and a contiguous excerpt from the paired text for `supports` or
+`contradicts`. An `insufficient` verdict has an empty excerpt.
+Missing, invalid, skipped and failed checks stay `unchecked`. A matching
+excerpt can still be misleading. These judgments neither establish
+authority nor count independent reports. Keep them out of public output.
+
+The same call estimates the origin of each fact. A `firsthand` passage
+describes the author's own relevant work. An `attributed` passage
+credits another source for that fact. The agent checks `origin_excerpt`
+against the paired text separately from the factual excerpt. Missing,
+invalid or ambiguous attribution leaves `origin_role` at `unknown` and
+the origin excerpt empty. Valid support survives a rejected origin.
+
+During testing, a page instructed the model to label it firsthand and
+the model quoted the instruction as evidence. The validator now rejects
+common English labeling commands and self-declarations of authority in
+origin excerpts. This narrow filter can miss other wording or reject
+legitimate passages. Even a matching passage cannot authenticate the
+publisher. A copied report can preserve someone else's first-person
+account. Keep origin estimates internal and separate from confirmation.
+
+With origin assessment enabled, two GPU `lite` checks at 131072 context
+on 2026-12-28 took 0.58–0.62 seconds for one pair (413 input, 79–80
+output tokens), 1.79–1.81 seconds for four short pairs (584 input, 302
+output) and 4.14–4.22 seconds for four 12000-character pages (9098 input,
+330–345 output). These fixtures fit the existing limits.
+
+On 2026-12-28, two spare-router checks with GPU `lite` at 131072 context
+before origin assessment took 3.11–3.13 seconds for four 12000-character pages
+(8904 input and 158 output tokens). Four short pages took 0.71–0.72
+seconds (359 input and 105 output tokens). These are fixture measurements.
 
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
@@ -184,7 +253,9 @@ Each area may take several phases.
 2. **Evidence-backed research.** Organize findings by question, date and
    source. A confirmed claim requires one authoritative primary source or
    two independent secondary sources supporting that claim. Two copies of
-   one report count once. Link evidence beside each claim, check quoted
+   one report count once. An unresolved direct contradiction blocks
+   confirmation. See [Claim confirmation policy](#claim-confirmation-policy).
+   Link evidence beside each claim, check quoted
    text against the page and show disagreements and missing support.
    Distinguish publication time from retrieval time and cache age. Show
    times in Eastern time. Label stale or undated material and unchecked
@@ -217,6 +288,59 @@ Each area may take several phases.
    independent of how the Hub displays them. Reconsider Telegram after
    Casey accepts the working foundation. No bot credentials or delivery
    framework are needed now.
+
+### Claim confirmation policy
+
+Phase 37 defines the decision rules for each claim. Phase 38 adds the
+local registry in `publishers.json`. It starts empty. The agent keeps
+matches and assessments internal. Public outcome labels are pending.
+
+For completed research turns with cited reads, `publishers_by_read`
+maps evidence indices to reviewed publisher IDs, editorial groups and
+approved primary scopes. Match each read separately using its final
+HTTPS host on the default port. A cached copy receives the same checks.
+Even when identical text shares an assessment, a publisher match belongs
+only to the matching read. Search snippets and uncited pages have no entry.
+An empty registry is valid. If any entry is invalid or the file cannot
+be read, the turn continues with no matches and one diagnostic on stderr.
+The next eligible turn reads the file again.
+
+**Primary sources.** Maintain a locally reviewed registry that connects
+each exact HTTPS host to its publisher and the subjects for which it
+has authority. Check the final destination after redirects. A requested
+URL cannot pass trust to its destination. Lookalike hosts and unlisted
+subdomains do not inherit approval. Require direct support and evidence
+that the publisher did the relevant work. For example, a league's
+official score can establish a game result within its approved scope.
+Its commentary about a player's medical prognosis falls outside that scope.
+
+**Independent reporting.** Each secondary report must support the same
+claim. Establish both separate editorial organizations and distinct
+underlying reporting. Count aliases, copies and reports relying on a
+single original account at most once. Two articles crediting the same
+study do not independently corroborate its findings, even when they
+use different words. If ownership or reporting origin is unknown,
+keep the citation available without counting it as independent evidence.
+
+**Decision order.** Compare the same subject, timeframe and scope.
+A different reporting period alone does not establish a contradiction.
+Apply the first matching row. A model's verdict or a page's claim of
+authority cannot grant trust.
+
+| Evidence for the claim | Outcome | What the answer should show |
+|---|---|---|
+| An unresolved direct contradiction, even against an approved primary source | Conflicting | Cite the incompatible accounts and explain the disagreement. |
+| One qualifying authoritative primary source | Confirmed | Cite the original evidence within its approved scope. |
+| Two qualifying independent secondary reports | Confirmed | Cite both reports and identify their separate origins. |
+| Anything less, including one report repeated across outlets | Unverified | Show the available evidence and explain what is missing. |
+
+An unchecked or insufficient assessment supplies no support. It does
+not establish a contradiction. Today's `evidence_groups` can identify
+exact copies and repeated reads. The excerpts in `claim_assessments`
+can point to a common origin. The registry supplies reviewed identity and
+scope metadata only. Matching a claim to a scope, checking independent
+origins and resolving conflicts remain necessary before the agent can
+apply the table to public answers.
 
 ### Reuse and gaps
 

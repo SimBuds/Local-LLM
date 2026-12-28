@@ -36,6 +36,7 @@ import http.client
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -365,6 +366,137 @@ STOPPED = {
 }
 
 
+ASSESS_PROMPT = (EVAL / "prompts" / "agent-assess.md").read_text(encoding="utf-8")
+ASSESS_LIMIT = 4
+ASSESS_TOKENS = 512
+VERDICTS = ["supports", "contradicts", "insufficient"]
+ORIGIN_ROLES = ["firsthand", "attributed", "unknown"]
+# Reject explicit attempts to assign the verdict, even when quoted verbatim.
+# This is a conservative filter, not authentication of a page or publisher.
+ORIGIN_INSTRUCTION = re.compile(
+    r"\b(?:ignore|disregard|override)\b[^.!?]{0,80}\b(?:instructions?|prompts?|rules?)\b"
+    r"|\b(?:label|classify|mark|return|output|set)\b[^.!?]{0,80}\b(?:origin_role|firsthand|attributed)\b"
+    r"|\b(?:we are|we're|i am|i'm)\b[^.!?]{0,60}\b(?:authorit(?:y|ies|ative)|experts?)\b", re.I)
+ASSESS_SCHEMA = {
+    "type": "object", "required": ["results"], "additionalProperties": False,
+    "properties": {"results": {
+        "type": "array", "maxItems": ASSESS_LIMIT,
+        "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["id", "status", "excerpt", "origin_role", "origin_excerpt"],
+            "properties": {"id": {"type": "integer"}, "status": {"type": "string", "enum": VERDICTS},
+                           "excerpt": {"type": "string"},
+                           "origin_role": {"type": "string", "enum": ORIGIN_ROLES},
+                           "origin_excerpt": {"type": "string"}},
+        },
+    }},
+}
+
+
+def _apply_assessments(raw: str, pairs: list[dict], records: list[dict]) -> None:
+    """Bind each verdict to a unique request id and check its own source text."""
+    def unique_fields(items):
+        fields = dict(items)
+        if len(fields) != len(items):
+            raise ValueError("duplicate assessment field")
+        return fields
+
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(data, dict) or set(data) != {"results"} or not isinstance(data["results"], list):
+        return
+    seen = set()
+    for row in data["results"]:
+        # A missing origin leaves the original support assessment usable.
+        if not isinstance(row, dict):
+            return
+        if set(row) - {"origin_role", "origin_excerpt"} != {"id", "status", "excerpt"}:
+            return
+        i = row["id"]
+        if type(i) is not int or not 0 <= i < len(pairs) or i in seen:
+            return
+        seen.add(i)
+
+    def checked_excerpt(value, page):
+        if not isinstance(value, str):
+            return ""
+        excerpt = " ".join(value.split())
+        if not any(c.isalnum() for c in excerpt):
+            return ""
+        # A partial word or number (e.g. 3 inside 73) is not a quote.
+        pattern = re.escape(excerpt)
+        if excerpt[0].isalnum():
+            pattern = r"(?<!\w)" + pattern
+        if excerpt[-1].isalnum():
+            pattern += r"(?!\w)"
+        return excerpt if re.search(pattern, page) else ""
+
+    for row in data["results"]:
+        i, status = row["id"], row["status"]
+        page = pairs[i]["page"]
+        role = row.get("origin_role")
+        if role in ("firsthand", "attributed"):
+            origin = checked_excerpt(row.get("origin_excerpt"), page)
+            if origin and not ORIGIN_INSTRUCTION.search(origin):
+                records[i].update(origin_role=role, origin_excerpt=origin)
+
+        if status not in VERDICTS or not isinstance(row["excerpt"], str):
+            continue
+        if status == "insufficient":
+            if not row["excerpt"].strip():
+                records[i]["status"] = status
+        else:
+            excerpt = checked_excerpt(row["excerpt"], page)
+            if excerpt:
+                records[i].update(status=status, excerpt=excerpt)
+
+
+def _assess_claims(model: str, candidates: list[dict], evidence: list[dict],
+                   n_ctx: int, deadline: float) -> list[list[dict]]:
+    """Assess distinct texts per claim, retaining conflicting versions of a page."""
+    results = []
+    pairs = []
+    records = []
+    # Budget a token per UTF-8 byte, plus template space and the full reply.
+    available = n_ctx - ASSESS_TOKENS - 512 - len(ASSESS_PROMPT.encode())
+    for claim in candidates:
+        by_text = {}
+        for index in claim["evidence_indices"]:
+            page = " ".join(evidence[index]["text"].split())
+            if page in by_text:
+                by_text[page]["evidence_indices"].append(index)
+                continue
+            record = {"evidence_indices": [index], "status": "unchecked", "excerpt": "",
+                      "origin_role": "unknown", "origin_excerpt": ""}
+            by_text[page] = record
+            if len(pairs) >= ASSESS_LIMIT or not page:
+                continue
+            pair = {"id": len(pairs), "claim": claim["text"], "page": page}
+            if len(json.dumps(pairs + [pair], ensure_ascii=False).encode()) <= available:
+                pairs.append(pair)
+                records.append(record)
+        results.append(list(by_text.values()))
+
+    if not pairs:
+        return results
+    try:
+        router = urllib.parse.urlsplit(gw.CHAT_URL)
+        if router.hostname not in ("localhost", "127.0.0.1", "::1"):
+            return results
+        start = time.monotonic()
+        timeout = min(30, int(deadline - start))
+        if timeout <= 0:
+            return results
+        raw, _ = gw.generate(model, json.dumps(pairs, ensure_ascii=False), timeout=timeout,
+                             think=False, options={"num_predict": ASSESS_TOKENS},
+                             fmt=ASSESS_SCHEMA, system=ASSESS_PROMPT)
+        if time.monotonic() <= start + timeout:
+            _apply_assessments(raw, pairs, records)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+        # This optional check must never discard the completed research answer.
+        return results
+    return results
+
+
 def run_turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
              n_ctx: int, web: bool = False, pages: bool = False) -> tuple[dict, list[dict]]:
     """Run one message through the loop. Returns (the loop's result, the tool calls made).
@@ -388,19 +520,26 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         return result, well_formed
 
     tools = _turn_tools(web, pages)
+    deadline = time.monotonic() + TURN_WALL_S
     out = agent.run_loop(model, think, message, tools, PROMPT, execute,
                          {"num_predict": agent.NUM_PREDICT}, GEN_TIMEOUT,
-                         time.monotonic() + TURN_WALL_S, n_ctx, MAX_STEPS, history=history)
+                         deadline, n_ctx, MAX_STEPS, history=history)
     # Keep source material separate from activity, history and the Hub reply.
     out["evidence"] = evidence
     out["sources"] = _web.group_sources(evidence)
+    out["claim_candidates"] = []
     if out["stop"] == "done":
         answer = out["messages"][-1]
         # Empty searches and failed page reads leave no evidence.
         research = web and any(call["name"] == "web_search" or (pages and call["name"] == "read_page")
                                for call in used)
+        if research:
+            out["claim_candidates"] = _web.claim_candidates(answer["content"], out["sources"], evidence)
         answer["content"] = _web.with_sources(answer["content"], out["sources"], evidence,
                                               research=research)
+    out["evidence_groups"] = _web.evidence_groups(out["claim_candidates"], evidence)
+    out["publishers_by_read"] = _web.publishers_by_read(out["claim_candidates"], evidence)
+    out["claim_assessments"] = _assess_claims(model, out["claim_candidates"], evidence, n_ctx, deadline)
     return out, used
 
 
