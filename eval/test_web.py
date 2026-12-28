@@ -101,6 +101,43 @@ def resolving(case: unittest.TestCase, names: dict[str, list[str]]):
     return mock.patch.object(web.socket, "getaddrinfo", side_effect=lookup)
 
 
+class SourceGroupingTests(unittest.TestCase):
+    def test_equivalent_keys_keep_meaningful_differences(self):
+        key = web.page_key("https://example.org/")
+        self.assertIsNotNone(key)
+        self.assertEqual(key, web.page_key("https://EXAMPLE.org:443#section"))
+        self.assertEqual(web.page_key("http://example.org:80"), web.page_key("http://example.org/"))
+        base = web.page_key("https://example.org/a?id=1")
+        for tag in ("utm_source", "UTM_medium", "fbclid", "gclid", ".tsrc"):
+            self.assertEqual(base, web.page_key(f"https://example.org/a?{tag}=x&id=1#top"))
+        for other in ("http://example.org/a", "https://www.example.org/a", "https://example.org/A",
+                      "https://example.org/a/", "https://example.org:8443/a"):
+            self.assertNotEqual(base, web.page_key(other + "?id=1"))
+        self.assertNotEqual(base, web.page_key("https://example.org/a?id=2"))
+        self.assertNotEqual(base, web.page_key("https://example.org/a?id=1&id=2"))
+
+    def test_redirect_aliases_remove_search_hits_in_either_order(self):
+        old, first, second, other = ["https://example.org/" + x for x in ("a", "b", "c", "d")]
+        search = {"tool": "web_search", "urls": [other, old, first, other + "#x", second]}
+        reads = [{"tool": "read_page", "requested": old, "final": url}
+                 for url in (first, second, first + "?utm_source=x")]
+        for events in ([search, *reads], [*reads, search]):
+            original = json.dumps(events)
+            self.assertEqual(web.group_sources(events), {"opened": [first, second], "search_only": [other]})
+            self.assertEqual(json.dumps(events), original)
+
+    def test_malformed_and_missing_destinations_are_not_opened(self):
+        root = "https://example.org/"
+        bad = [None, 42, "", "file:///x", "https://[", "https://example.org:bad/",
+               "https://user@example.org/", "https://bad host/", "https://example.org/\nx"]
+        missing = [root + path for path in ("404", "errors/Not-Found.html/?x=1", "page-404#x")]
+        valid = [root + path for path in ("404/story", "404-explained", "a?q=/404", "a#404")]
+        events = [{"tool": "web_search", "urls": bad + [root]}]
+        events.extend({"tool": "read_page", "requested": root, "final": url} for url in bad + missing)
+        events.extend({"tool": "read_page", "requested": url, "final": url} for url in valid)
+        self.assertEqual(web.group_sources(events), {"opened": valid, "search_only": [root]})
+
+
 class WebCase(unittest.TestCase):
     """One site on 127.0.0.1, a contact address, and an empty robots memory."""
 
@@ -710,6 +747,7 @@ class CacheTests(WebCase):
                                            "cache_age_seconds": age, "text": "x" * web.TEXT_MAX})
             self.assertIn(evidence[-1]["text"], text)
         self.assertEqual(len(evidence), 3)
+        self.assertEqual(web.group_sources(evidence), {"opened": [new], "search_only": []})
         self.assertEqual(self.paths(), ["/robots.txt", "/old", "/new"])
 
     def test_failed_empty_and_refused_pages_add_no_evidence(self):

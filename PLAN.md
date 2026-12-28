@@ -79,6 +79,21 @@ empty results and links embedded in snippets supply no source entries.
 The list stays separate from tool activity, conversation messages and the
 Hub reply. The existing page cache and tool messages are unchanged.
 
+The internal `sources` result groups URLs into `opened` and `search_only`
+in first-seen order within each group. A successful page read contributes
+its final URL. Both ends of the redirect leave the search-only group,
+even if the search came later. Repeated reads of one address can lead to
+different destinations. Keep each destination once. Cached reads count.
+Invalid or credential-bearing addresses are skipped. Final paths ending
+in recognizable missing-page names such as `/404` and `/not-found.html`
+cannot establish a successful read.
+
+Matching ignores host case, default ports, fragments and tracking fields
+(`utm_*`, `fbclid`, `gclid` and `.tsrc`). An empty path matches `/`.
+Scheme, `www`, nondefault ports, path case, non-root trailing slashes and
+other query fields remain significant. Keep the first original URL for
+display. Grouping alone establishes neither agreement nor independence.
+
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
 prefixes the model's instructions and reads one version 1 JSON reply on
@@ -160,9 +175,9 @@ Each area may take several phases.
 
 ### Reuse and gaps
 
-- Adapt `hermes-plugin/aa_research` URL matching, duplicate removal, link
-  labels and source lists. Generate the source list from the current
-  turn's evidence in both terminal and JSON replies.
+- Adapt `hermes-plugin/aa_research` link labels and source lists. Generate
+  the source list from the current turn's groups in both terminal and JSON
+  replies.
   Separate opened pages, unopened search hits and unchecked links.
   An observed URL alone cannot verify a claim. Test empty searches,
   redirected URLs and missing pages that return a success status.

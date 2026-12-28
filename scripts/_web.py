@@ -29,6 +29,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import socket
 import tempfile
 import time
@@ -90,6 +91,50 @@ def check_url(url: object) -> urllib.parse.SplitResult:
     if parts.username is not None or parts.password is not None:
         raise Refused("an address with a user name or password in it is not read")
     return parts
+
+
+# Adapted from Auto-Agent aa_research. Match only the final path segment
+# for missing pages, so a query mentioning /404 cannot hide a real page.
+NOT_FOUND = re.compile(r"/(?:page-)?(?:404|not-?found)(?:\.\w+)?/?$", re.IGNORECASE)
+TRACKING = re.compile(r"(?:utm_\w+|\.tsrc|fbclid|gclid)(?:=|$)", re.IGNORECASE)
+
+
+def page_key(url: object) -> tuple | None:
+    """Compare observed URLs without guessing whether two hosts serve the same page."""
+    try:
+        parts = check_url(url)
+    except Refused:
+        return None
+    if any(c.isspace() or not c.isprintable() for c in url) or "\\" in url:
+        return None
+    port = parts.port
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    # Preserve repeated fields, their order and their original encoding.
+    query = "&".join(field for field in parts.query.split("&") if not TRACKING.match(field))
+    return parts.scheme, parts.hostname, port, parts.path or "/", query
+
+
+def group_sources(evidence: list[dict]) -> dict[str, list[str]]:
+    """Keep first-seen addresses in each group, displaying only redirect destinations."""
+    searched = {}
+    opened = {}
+    aliases = set()
+    for event in evidence:
+        if event["tool"] == "web_search":
+            for url in event["urls"]:
+                key = page_key(url)
+                if key is not None:
+                    searched.setdefault(key, url)
+        elif event["tool"] == "read_page":
+            final = event["final"]
+            key = page_key(final)
+            if key is None or NOT_FOUND.search(urllib.parse.urlsplit(final).path):
+                continue
+            opened.setdefault(key, final)
+            aliases.add(page_key(event["requested"]))
+    return {"opened": list(opened.values()),
+            "search_only": [url for key, url in searched.items() if key not in opened and key not in aliases]}
 
 
 def public_address(ip: str) -> bool:

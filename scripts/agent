@@ -394,6 +394,7 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
                          time.monotonic() + TURN_WALL_S, n_ctx, MAX_STEPS, history=history)
     # Keep source material separate from activity, history and the Hub reply.
     out["evidence"] = evidence
+    out["sources"] = _web.group_sources(evidence)
     return out, used
 
 

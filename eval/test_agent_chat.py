@@ -657,6 +657,8 @@ class WebSearchTests(SearchCase):
         self.assertEqual(stopped["evidence"][0]["urls"][0], SEARCH["results"][0]["url"])
         self.assertNotIn(SEARCH["results"][0]["url"], json.dumps(activity))
         self.assertEqual(off["evidence"], [])
+        self.assertEqual(stopped["sources"], {"opened": [], "search_only": stopped["evidence"][0]["urls"]})
+        self.assertEqual(off["sources"], {"opened": [], "search_only": []})
         self.assertEqual(len(self.urls), 1)
 
     def test_results_are_numbered_with_title_link_and_snippet(self):
