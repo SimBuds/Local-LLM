@@ -871,6 +871,83 @@ class MainWebTests(MainCase):
         self.assertIn("Web search is off", err)
 
 
+class SourceDisplayTests(unittest.TestCase):
+    def render(self, text, opened=(), hits=(), evidence=()):
+        return cli._web.with_sources(text, {"opened": opened, "search_only": hits}, evidence)
+
+    def test_source_display_prioritizes_cited_redirect_and_caps_each_group(self):
+        pages = [f"https://example.org/p{i}" for i in range(11)]
+        hits = [f"https://example.org/s{i}" for i in range(11)]
+        alias = "https://example.org/old"
+        evidence = [{"tool": "read_page", "requested": alias, "final": pages[-1]}]
+        body = f"Read {alias}. See {hits[-1]}#part and https://unknown.example/."
+        result = self.render(body, pages, hits, evidence)
+        self.assertEqual(result, body + "\n\nPages opened\n" + "\n".join([pages[-1], *pages[:9]])
+                         + "\n\nSearch results (not opened)\n" + "\n".join([hits[-1], *hits[:9]])
+                         + "\n\nSome sources omitted.")
+
+    def test_source_display_exact_limits_and_whole_multibyte_links(self):
+        urls = [f"https://a.example/{i}" for i in range(10)]
+        prefix = "\n\nPages opened\n"
+        self.assertEqual(self.render("A", urls), "A" + prefix + "\n".join(urls))
+        url = urls[0] + "x" * (4096 - len(prefix + urls[0]))
+        self.assertEqual(self.render("A", [url]), "A" + prefix + url)
+        long = url[:-1] + "é"
+        result = self.render("A", [long], [urls[1]])
+        self.assertEqual(result, "A\n\nSearch results (not opened)\n" + urls[1]
+                         + "\n\nSome sources omitted.")
+        self.assertLessEqual(len(result[1:].encode()), 4096)
+
+    def test_source_display_replaces_only_trailing_link_lists(self):
+        url = "https://a.example/"
+        tail = "\n\nPages opened\n" + url
+        block = "## Sources\n- https://fake.example/"
+        text = "Answer\n\n" + block + "\n\nSources:\n1. [Draft](https://other.example/)"
+        self.assertEqual(self.render(text, [url]), "Answer" + tail)
+        for body in (block, "Answer\nSources\nSee https://fake.example/ for details.",
+                     "Answer\nSources\nhttps://fake.example/\nMore prose."):
+            self.assertEqual(self.render(body, [url]), body + tail)
+        self.assertEqual(self.render(text), text)
+
+
+class InlineWarningTests(unittest.TestCase):
+    def render(self, body, events):
+        return cli._web.with_sources(body, cli._web.group_sources(events), events, research=True)
+
+    def test_inline_mixed_links_redirects_and_footer(self):
+        old, new, hit, other = ["https://example.org/" + s for s in ("old", "new", "a", "b")]
+        events = [{"tool": "web_search", "urls": [old, hit]},
+                  {"tool": "read_page", "requested": old, "final": new, "cache_age_seconds": 0},
+                  {"tool": "read_page", "requested": other, "final": new + "/404"}]
+        text = f"{old}, {new}#top. {hit}?utm_source=x! {other}. {hit}"
+        self.assertEqual(self.render(text, events), f"{old}, {new}#top. {hit}?utm_source=x "
+                         f"(search result, page not opened)! {other} (link not checked). "
+                         f"{hit} (search result, page not opened)\n\nPages opened\n{new}"
+                         f"\n\nSearch results (not opened)\n{hit}")
+
+    def test_inline_markdown_and_punctuation(self):
+        url = "https://example.org/Team_(NHL)"
+        for link in (url, f"<{url}>", f"[{url}]({url})", f'[team](<{url}> "Title")',
+                     f"[team]({url} 'Title')", "https://[broken"):
+            with self.subTest(link=link):
+                marked = f"See {link} (link not checked)."
+                self.assertEqual(self.render(f"See {link}.", []), marked)
+                self.assertEqual(self.render(marked, []), marked)
+
+    def test_inline_code_and_existing_labels_are_preserved(self):
+        url = "https://example.org/doc"
+        code = f"`{url}`\n```\n{url}\n```\n~~~python\n{url}\n~~~\n    {url}\n"
+        body = code + url + " (search result, page not opened)"
+        self.assertEqual(self.render(body, [{"tool": "web_search", "urls": [url]}]),
+                         body + "\n\nSearch results (not opened)\n" + url)
+
+    def test_inline_links_beyond_footer_limit_still_use_search_evidence(self):
+        urls = [f"https://example.org/{i}" for i in range(11)]
+        result = self.render(" ".join(urls), [{"tool": "web_search", "urls": urls}])
+        self.assertEqual(result.count("(search result, page not opened)"), 11)
+        self.assertEqual(result.count(urls[-1]), 1)
+
+
 class JsonTests(MainCase):
     """--json: one request on stdin, one line of JSON on stdout, for another program."""
 
@@ -896,6 +973,36 @@ class JsonTests(MainCase):
         self.assertEqual(got, {"version": 1, "ok": True, "answer": "Hi Casey.", "tools": [],
                                "web": False, "pages": False})
         self.assertEqual(chat.sent[0], [{"role": "user", "content": "hello"}])
+
+    def test_inline_failed_or_empty_lookup_marks_only_research_turns(self):
+        url = "https://example.org/earlier"
+        script = [reply(call("web_search", query="x")), reply(text=url)]
+        up = mock.Mock(return_value=True)
+        for response in (FakeReply({"results": []}), TimeoutError()):
+            with mock.patch.object(cli.urllib.request, "urlopen", side_effect=[response]):
+                _, got, _, _ = self.run_json(self.ask("first", url, "again"), script, search_up=up)
+                self.assertEqual(got["answer"], url + " (link not checked)")
+                self.assertNotIn("link not checked", json.dumps(got["tools"]))
+        for calls, flags in ((script, ("--no-web",)), ([reply(text=url)], ()),
+                             ([reply(call("list_files")), reply(text=url)], ())):
+            _, got, _, _ = self.run_json(self.ask("hi"), calls, flags, search_up=up)
+            self.assertEqual(got["answer"], url)
+
+    def test_source_display_matches_terminal_history_and_json_only_for_this_turn(self):
+        url = "https://example.org/news"
+        script = [reply(call("web_search", query="birds")), reply(text="Found it.")]
+        expected = "Found it.\n\nSearch results (not opened)\n" + url
+        fixture = {"results": [{"url": url, "content": "hidden snippet"}]}
+        with mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply(fixture)):
+            history, printed, _, _ = self.chat(script, web=True)
+            _, got, _, _ = self.run_json(self.ask("birds"), script, search_up=mock.Mock(return_value=True))
+            _, next_text, _, _ = self.chat([reply(text="OK")], history=history)
+        self.assertEqual(printed, expected + "\n")
+        self.assertEqual(history[-1]["content"], expected)
+        self.assertEqual(got["answer"], expected)
+        self.assertEqual(set(got), {"version", "ok", "answer", "tools", "web", "pages"})
+        self.assertNotIn(url, json.dumps(got["tools"]))
+        self.assertEqual(next_text, "OK\n")
 
     def test_earlier_turns_reach_the_model_in_order_before_the_question(self):
         _, got, _, chat = self.run_json(self.ask("first", "one", "second", "two", "third"),

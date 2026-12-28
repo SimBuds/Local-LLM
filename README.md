@@ -825,6 +825,16 @@ mkdir -p ~/agent-work
 - **Tool calls are shown on stderr**, one line each, without the text of a file
   that was read, the results of a search or the text of a page. The answer goes
   to stdout.
+- **Web sources appear below the answer.** `Pages opened` lists pages
+  that returned text, including saved copies. `Search results (not opened)`
+  lists the other search hits. Cited URLs take priority. Each list shows up
+  to 10 URLs. The combined footer fits in 4 KiB and says when it omits links.
+- **Inline warnings.** When the agent tries a web lookup, a link in the
+  answer can carry `(search result, page not opened)` or `(link not checked)`.
+  The latter means no successful tool result identified that URL this turn.
+  Links from earlier turns can receive this warning. Cached pages and
+  redirects to an opened page count as read. The labels describe access
+  only. They do not verify claims. With no web lookup, links are unmarked.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.
@@ -854,7 +864,8 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
   turns. A request over 1,048,576 characters is refused.
 - **Reply when answered:** `{"version": 1, "ok": true, "answer": "...",
   "tools": [...], "web": true, "pages": false}`. `web` and `pages` say which
-  web tools were on offer for this turn.
+  web tools were on offer for this turn. The same plain-text source lists
+  as in the terminal appear inside `answer` when available.
 - **Reply when not answered:** `{"version": 1, "ok": false, "error": KIND,
   "message": "...", "tools": [...]}`. KIND is `bad-request`, `setup` (the
   workspace, the sandbox, the router or the model load), or the way the turn

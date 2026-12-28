@@ -137,6 +137,132 @@ def group_sources(evidence: list[dict]) -> dict[str, list[str]]:
             "search_only": [url for key, url in searched.items() if key not in opened and key not in aliases]}
 
 
+SOURCE_LIMIT = 10
+FOOTER_BYTES = 4096
+OMITTED = "\n\nSome sources omitted."
+SOURCE_LABELS = {"opened": "Pages opened", "search_only": "Search results (not opened)"}
+SOURCE_HEADING = re.compile(r"#{0,6}\s*(?:\*\*)?sources:?(?:\*\*)?:?", re.I)
+SOURCE_LINE = re.compile(
+    r"(?:[-*•]\s+|\d+[.)]\s+)?(?:https?://\S+|<https?://\S+>|\[[^]]+\]\(https?://\S+\))", re.I)
+LINK = re.compile(r"""https?://[^\s<>"\]]+""", re.I)
+
+
+def _without_source_lists(text: str) -> str:
+    """Remove only trailing headings followed entirely by standalone links."""
+    lines = text.splitlines()
+    end = len(lines)
+    while end:
+        i = end
+        links = False
+        while i:
+            line = lines[i - 1].strip()
+            if line and not SOURCE_LINE.fullmatch(line):
+                break
+            links = links or bool(line)
+            i -= 1
+        if not links or not i or not SOURCE_HEADING.fullmatch(lines[i - 1].strip()):
+            break
+        end = i - 1
+    if end == len(lines):
+        return text
+    return "\n".join(lines[:end]).rstrip() or text
+
+
+UNOPENED = "(search result, page not opened)"
+UNCHECKED = "(link not checked)"
+EXISTING_MARK = re.compile(r"[.,;:!?*_)]*\s*" + f"({re.escape(UNOPENED)}|{re.escape(UNCHECKED)})", re.I)
+# Match code first and leave it intact. Keep the whole Markdown link together
+# so the label follows the destination and title, even when the caption is a URL.
+PROSE_LINK = re.compile(
+    r"(?P<code>^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}(?P=fence)[ \t]*$|\Z)"
+    r"|^(?:    |\t)[^\n]*|(?P<ticks>`+)[^`\n]+(?P=ticks))"
+    r"|\[[^\]\n]*\]\(<?(?P<markdown>https?://(?:[^\s()<>]|\([^\s()]*\))+)>?"
+    r"""(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)"""
+    r"|<(?P<angle>https?://[^\s<>]+)>"
+    r"""|(?P<plain>https?://[^\s<>"`]+)""", re.I | re.M)
+
+
+def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
+    opened = {page_key(url) for url in sources["opened"]}
+    searched = {page_key(url) for url in sources["search_only"]}
+    aliases = {page_key(e["requested"]) for e in evidence
+               if e["tool"] == "read_page" and page_key(e["final"]) in opened}
+    opened.update(aliases)
+    opened.discard(None)
+
+    def annotate(match):
+        if match["code"] or EXISTING_MARK.match(text, match.end()):
+            return match[0]
+        url = match["markdown"] or match["angle"] or match["plain"]
+        key = page_key(url)
+        if match["plain"]:
+            # Separate sentence punctuation without splitting Team_(NHL).
+            url = url.rstrip(".,;:!?*_'’”")
+            for left, right in (("(", ")"), ("[", "]")):
+                excess = url.count(right) - url.count(left)
+                if excess > 0:
+                    trailing = len(url) - len(url.rstrip(right))
+                    url = url[:len(url) - min(excess, trailing)]
+            trimmed = page_key(url)
+            if trimmed in opened or trimmed in searched or (key not in opened and key not in searched):
+                key = trimmed
+            else:
+                url = match["plain"]
+        if key in opened:
+            return match[0]
+        mark = UNOPENED if key in searched else UNCHECKED
+        end = len(url) if match["plain"] else len(match[0])
+        return match[0][:end] + " " + mark + match[0][end:]
+
+    return PROSE_LINK.sub(annotate, text)
+
+
+def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bool = False) -> str:
+    """Append only observed URLs. Count headings, separators and notice in the budget."""
+    if not text.strip():
+        return text
+    if not any(sources.values()):
+        return _mark_links(text, sources, evidence) if research else text
+    body = _without_source_lists(text)
+    cited = set()
+    for link in LINK.findall(body):
+        for candidate in (link, link.rstrip(".,;:!?*_)>'`")):
+            key = page_key(candidate)
+            if key is not None:
+                cited.add(key)
+    destinations = {page_key(e["final"]) for e in evidence
+                    if e["tool"] == "read_page" and page_key(e["requested"]) in cited}
+    cited.update(destinations)
+
+    # Allocate space to cited links across both groups before filling either
+    # with other results. Stable sorting preserves observation order in ties.
+    links = [(group, url) for group in SOURCE_LABELS for url in sources[group]]
+    links.sort(key=lambda item: page_key(item[1]) not in cited)
+    headings = {group: "\n\n" + label for group, label in SOURCE_LABELS.items()}
+    total = sum(len(headings[group].encode()) for group in headings if sources[group])
+    total += sum(1 + len(url.encode()) for _, url in links)
+    limited = total > FOOTER_BYTES or any(len(urls) > SOURCE_LIMIT for urls in sources.values())
+    notice = OMITTED if limited else ""
+    remaining = FOOTER_BYTES - len(notice.encode())
+    shown = {group: [] for group in headings}
+    for group, url in links:
+        section = shown[group]
+        size = 1 + len(url.encode())
+        if not section:
+            size += len(headings[group].encode())
+        if len(section) == SOURCE_LIMIT or size > remaining:
+            continue
+        section.append(url)
+        remaining -= size
+
+    footer = "".join(heading + "\n" + "\n".join(shown[group])
+                     for group, heading in headings.items() if shown[group])
+    body = body if footer else text
+    if research:
+        body = _mark_links(body, sources, evidence)
+    return body + footer + notice
+
+
 def public_address(ip: str) -> bool:
     """True for an address on the public internet. False for this machine, a
     private or link-local network, and anything else that is not global."""

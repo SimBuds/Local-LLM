@@ -94,6 +94,29 @@ Scheme, `www`, nondefault ports, path case, non-root trailing slashes and
 other query fields remain significant. Keep the first original URL for
 display. Grouping alone establishes neither agreement nor independence.
 
+After a successful turn, the agent appends the current groups to the
+assistant's answer once. Terminal history and the Hub's version 1
+`answer` field therefore carry the same text. A trailing model-written
+`Sources` list is replaced only when it consists of standalone links,
+there is prose before it and at least one observed link fits. Keep
+list-only answers and prose containing URLs. With no sources, leave
+the answer alone.
+
+The footer uses `Pages opened` and `Search results (not opened)`. Each
+group shows up to ten URLs. Allocate space to cited links first, including
+observed redirect destinations, then use first-seen order. Keep the
+combined footer within 4 KiB of UTF-8 including headings and any omission
+notice. Skip whole links to protect the answer and limit how much of the
+Hub's shared history each turn consumes.
+
+After an enabled web tool is attempted, label links in the answer body
+using the full groups before footer limits. A search hit without a read
+gets `(search result, page not opened)`. A URL with no supporting tool
+result this turn gets `(link not checked)`, even after an empty or failed
+lookup. A cached read or a redirect to an opened page counts as access.
+Keep ordinary chat, code examples and the generated footer unchanged.
+These labels describe access only. A model can omit a link entirely.
+
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
 prefixes the model's instructions and reads one version 1 JSON reply on
@@ -175,11 +198,7 @@ Each area may take several phases.
 
 ### Reuse and gaps
 
-- Adapt `hermes-plugin/aa_research` link labels and source lists. Generate
-  the source list from the current turn's groups in both terminal and JSON
-  replies.
-  Separate opened pages, unopened search hits and unchecked links.
-  An observed URL alone cannot verify a claim. Test empty searches,
+- An observed URL alone cannot verify a claim. Test empty searches,
   redirected URLs and missing pages that return a success status.
   Adapt the useful research rules from `hermes-config/SOUL.md` into
   `eval/prompts/` alongside the existing agent instructions.

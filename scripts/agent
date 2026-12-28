@@ -395,6 +395,13 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     # Keep source material separate from activity, history and the Hub reply.
     out["evidence"] = evidence
     out["sources"] = _web.group_sources(evidence)
+    if out["stop"] == "done":
+        answer = out["messages"][-1]
+        # Empty searches and failed page reads leave no evidence.
+        research = web and any(call["name"] == "web_search" or (pages and call["name"] == "read_page")
+                               for call in used)
+        answer["content"] = _web.with_sources(answer["content"], out["sources"], evidence,
+                                              research=research)
     return out, used
 
 
