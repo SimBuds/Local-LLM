@@ -845,6 +845,12 @@ mkdir -p ~/agent-work
     or the link led to more than one destination.
   - Uncited passages, multiline quotes and code examples are outside
     this check. A matching quotation can still be taken out of context.
+- **Confirmation labels.** After a web lookup, the agent changes a
+  line like `Confirmed: 73 herons` to `Unverified: 73 herons`. This
+  includes bold labels and list items, even if the lookup returned
+  no results. The label means the agent has yet to verify the claim.
+  This check leaves ordinary prose, code examples and answers without
+  a lookup unchanged.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.

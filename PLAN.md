@@ -131,6 +131,14 @@ cached reads. It makes no additional requests. A missing match says
 nothing about text beyond the page reader's limit. Claim accuracy,
 freshness and independent corroboration still require separate checks.
 
+On completed research turns, replace a model-written `Confirmed:` label
+at the start of a claim line with `Unverified:`. This applies even when
+a quotation matches or several pages were opened. Page access alone
+cannot establish that a source supports a claim or is independent.
+This formatting step makes no model calls. Future claim checks may use
+additional local inference only for research requiring factual confirmation.
+Code will enforce the source requirements below.
+
 Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
 One process handles one turn. The Hub sends text messages on stdin,
 prefixes the model's instructions and reads one version 1 JSON reply on

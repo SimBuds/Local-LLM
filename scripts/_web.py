@@ -266,10 +266,26 @@ def _mark_links(text: str, sources: dict, evidence: list[dict]) -> str:
     return PROSE_LINK.sub(annotate, text)
 
 
+# Consume code and links intact before looking for line-leading status labels.
+CONFIRMATION = re.compile(
+    PROSE_LINK.pattern
+    + r"|^(?P<prefix> {0,3}(?:(?:[-+*•]|\d+[.)])[ \t]+)?(?:\*\*|__)?)"
+      r"Confirmed(?=(?:\*\*|__)?:(?:\*\*|__)?[ \t]+\S)",
+    PROSE_LINK.flags)
+
+
+def _unverified_labels(text: str) -> str:
+    """A model-written label cannot establish support or source independence."""
+    return CONFIRMATION.sub(
+        lambda m: m[0] if m["prefix"] is None else m["prefix"] + "Unverified", text)
+
+
 def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bool = False) -> str:
     """Append only observed URLs. Count headings, separators and notice in the budget."""
     if not text.strip():
         return text
+    if research:
+        text = _unverified_labels(text)
     if not any(sources.values()):
         return _mark_links(text, sources, evidence) if research else text
     body = _without_source_lists(text)

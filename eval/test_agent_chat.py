@@ -914,6 +914,26 @@ class InlineWarningTests(unittest.TestCase):
     def render(self, body, events):
         return cli._web.with_sources(body, cli._web.group_sources(events), events, research=True)
 
+    def test_confirmation_labels_need_support_even_after_a_lookup(self):
+        body = "Confirmed: a\n- **CONFIRMED:** b\n1. **confirmed**: c\n• Confirmed: d"
+        expected = "Unverified: a\n- **Unverified:** b\n1. **Unverified**: c\n• Unverified: d"
+        self.assertEqual(self.render(body, []), expected)
+        self.assertEqual(self.render(expected, []), expected)
+
+    def test_confirmation_preserves_examples_and_empty_labels(self):
+        examples = ("Confirmed:  \n**Confirmed:**\nConfirmed results:\nIt was confirmed: yes\n"
+                    "    Confirmed: code\n`Confirmed: inline`\n~~~\nConfirmed: fenced\n~~~\n")
+        self.assertEqual(self.render(examples + "Confirmed: yes", []), examples + "Unverified: yes")
+
+    def test_confirmation_cannot_follow_from_matching_quotes_or_multiple_urls(self):
+        alias, a, b = "https://a.example/old", "https://a.example/", "https://b.example/"
+        page = {"tool": "read_page", "requested": alias, "final": a, "text": "73 herons"}
+        other = dict(page, requested=b, final=b)
+        for events, links, footer in (([page], alias, a), ([page, page, other], alias + " " + b, a + "\n" + b)):
+            claim = f': "73 herons" {links}'
+            self.assertEqual(self.render("Confirmed" + claim, events),
+                             "Unverified" + claim + "\n\nPages opened\n" + footer)
+
     def test_quote_matches_only_cited_page_with_whitespace_folded(self):
         a, b = "https://example.org/a", "https://example.org/b"
         events = [{"tool": "read_page", "requested": a, "final": a, "text": "We counted 73\nherons."},
@@ -1018,6 +1038,25 @@ class JsonTests(MainCase):
         self.assertEqual(got, {"version": 1, "ok": True, "answer": "Hi Casey.", "tools": [],
                                "web": False, "pages": False})
         self.assertEqual(chat.sent[0], [{"role": "user", "content": "hello"}])
+
+    def test_confirmation_only_changes_completed_research_answers(self):
+        url = "https://example.org/news"
+        body = "Confirmed: 73 herons " + url
+        script = [reply(call("web_search", query="birds")), reply(text=body)]
+        up = mock.Mock(return_value=True)
+        for results in ([], [{"url": url, "content": "73 herons"}]):
+            suffix = (" (search result, page not opened)\n\nSearch results (not opened)\n" + url
+                      if results else " (link not checked)")
+            expected = "Unverified: 73 herons " + url + suffix
+            with mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply({"results": results})):
+                history, printed, _, _ = self.chat(script, web=True)
+                _, got, _, _ = self.run_json(self.ask("birds"), script, search_up=up)
+            self.assertEqual(history[-1]["content"], expected)
+            self.assertEqual(printed, expected + "\n")
+            self.assertEqual(got["answer"], expected)
+        for flags in ((), ("--no-web",)):
+            _, got, _, _ = self.run_json(self.ask("birds"), [reply(text=body)], flags, search_up=up)
+            self.assertEqual(got["answer"], body)
 
     def test_quote_search_snippet_and_history_do_not_supply_page_text(self):
         url = "https://example.org/news"
