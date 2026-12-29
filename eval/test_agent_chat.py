@@ -257,6 +257,23 @@ class ProtectedPathTests(WorkspaceCase):
         self.reports = self.ws / "research/reports"
         self.private = self.tmp / ".local/share/local-llm-agent"
 
+    def test_tool_reason_workspace(self):
+        (self.ws / "escape").symlink_to(self.outside)
+        (self.ws / "big").write_bytes(b"x" * (cli.READ_MAX + 1))
+        (self.ws / "binary").write_bytes(b"\0")
+        for path, reason in [("escape", "outside-workspace"), ("../x", "outside-workspace"),
+                             ("/abs", "outside-workspace"), ("", "invalid-arguments"),
+                             ("big", "too-large"), ("binary", "not-text"), ("missing", "tool-failed")]:
+            with self.subTest(path=path):
+                self.assertEqual(getattr(self.run_tool("read_file", path=path)[0], "reason", None), reason)
+        result, _ = self.run_tool("write_file", path="research/reports/x", content="x")
+        self.assertEqual(result.reason, "reserved")
+        self.assertFalse(self.reports.exists())
+        with mock.patch.object(cli, "check_workspace", return_value="changed"):
+            self.assertEqual(self.run_tool("list_files")[0].reason, "workspace-changed")
+        with mock.patch.object(gw, "sandbox_exec", return_value=(None, "")):
+            self.assertEqual(self.run_tool("list_files")[0].reason, "timeout")
+
     def test_reports_are_readable_but_writes_cannot_create_the_tree(self):
         self.run_tool("write_file", path="research/reports/new", content="x")
         self.assertFalse(self.reports.parent.exists())
@@ -755,6 +772,17 @@ class AssessmentTests(unittest.TestCase):
 
 
 class WebSearchTests(SearchCase):
+    def test_tool_reason_search(self):
+        for response, reason in [(TimeoutError(), "timeout"), (urllib.error.URLError(TimeoutError()), "timeout"),
+                                 (OSError("timeout"), "network"), (http_error(403), "http-status"),
+                                 (b"bad", "invalid-response"), (b"x" * (cli.SEARCH_REPLY_MAX+1), "too-large")]:
+            with self.subTest(reason=reason):
+                self.serve(response)
+                text, valid = self.search()
+                self.assertTrue(valid)
+                self.assertEqual(getattr(text, "reason", None), reason)
+        self.assertEqual(self.search("")[0].reason, "invalid-arguments")
+
     def test_evidence_contains_only_displayed_result_urls_in_order(self):
         rows = [{"url": "https://a.example/", "title": "https://fake.example/",
                  "content": "https://other.example/"}] * 2 + SEARCH["results"]
@@ -1331,6 +1359,56 @@ class JsonTests(MainCase):
     def ask(*contents: str) -> dict:
         roles = ("user", "assistant")
         return {"messages": [{"role": roles[n % 2], "content": c} for n, c in enumerate(contents)]}
+
+    def test_tool_reason_v2_activity_and_v1_compatibility(self):
+        (self.ws / "note").write_text("error: private text")
+        (self.ws / "receipt").write_text("wrote 3 bytes to private")
+        script = [reply(call("read_file", path=path)) for path in ("../x", "note", "receipt", "../x")]
+        script.append(reply(text="Done"))
+        base = ["agent", "--workspace", str(self.ws), "--json", "--no-web", "--model", "lite"]
+        request = json.dumps(self.ask("hi"))
+        original = self.run_main(request, script, base)[1]
+        self.assertEqual(original, self.run_main(request, script, base + ["--reply-version", "1"])[1])
+        self.assertIn("leads outside the workspace", original)
+        self.assertNotIn('"reason"', original)
+        _, got, err, chat = self.run_json(request, script, ("--reply-version", "2", "--no-web"))
+        self.assertEqual(got["answer"], "Done")
+        self.assertIn("leads outside the workspace", str(chat.sent))
+        self.assertNotIn("private", json.dumps(got))
+        self.assertNotIn("private", err)
+        self.assertNotIn("leads outside the workspace", err)
+        self.assertEqual([t.get("reason") for t in got["tools"]], ["outside-workspace", None, None, "outside-workspace"])
+        self.assertEqual([t["result"] for t in got["tools"]],
+                         ["error: outside-workspace", "19 characters", "24 characters", "error: outside-workspace"])
+
+    def test_tool_reason_stopped_search_and_empty_success(self):
+        script = [reply(call("web_search", query="birds")), TimeoutError()]
+        for response, reason in [(OSError("private diagnostic"), "network"), ({"results": []}, None)]:
+            with mock.patch.object(cli.urllib.request, "urlopen", side_effect=[response if reason else FakeReply(response)]):
+                code, got, _, _ = self.run_json(self.ask("hi"), script, ("--reply-version", "2"),
+                                                search_up=mock.Mock(return_value=True))
+            self.assertEqual((code, got["error"]), (1, "gen-timeout"))
+            self.assertNotIn("private diagnostic", json.dumps(got))
+            tool, = got["tools"]
+            self.assertEqual(tool.get("reason"), reason)
+            self.assertEqual("reason" in tool, bool(reason))
+            self.assertEqual(got["sources"], dict(opened=[], search_only=[]))
+
+    def test_tool_reason_non_object_arguments(self):
+        malformed = dict(call("read_file"), arguments=["x"])
+        script = [reply(malformed), reply(text="Done")]
+        _, got, _, _ = self.run_json(self.ask("hi"), script, ("--reply-version", "2"))
+        self.assertEqual(got["tools"], [dict(name="read_file", target="", reason="invalid-arguments",
+                                             result="error: invalid-arguments")])
+
+    def test_tool_reason_disabled_and_malformed_calls(self):
+        for action, reason in [(call("web_search", query="x"), "unavailable"),
+                               (call("read_file", ok=False), "invalid-arguments"),
+                               (call("write_file", path="x"), "invalid-arguments")]:
+            with self.subTest(reason=reason):
+                result, valid = cli.execute_call(action, str(self.ws))
+                self.assertFalse(valid)
+                self.assertEqual(getattr(result, "reason", None), reason)
 
     def test_v2_negotiation_preserves_v1_bytes_and_rejects_invalid_usage(self):
         base = ["agent", "--workspace", str(self.ws), "--model", "lite"]

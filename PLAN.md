@@ -144,6 +144,15 @@ select completed observations in first-seen order within each group.
 No extra fetch, assessment or claim decision is exposed by this change.
 See [the JSON fields and null handling](README.md#structured-sources-in-json-replies).
 
+**Tool activity (Phase 48).** A tool failure carries its reason alongside
+the original message. The sandbox helper uses distinct exit codes for
+policy and content refusals. The loop retains its existing validation
+flag and model text. Only opt-in v2 adds `tools[].reason` on failures
+and uses the fixed code in the activity summary. Successful reads and
+listings use character counts even when file text resembles a diagnostic.
+Keep v1 compatible. The Hub can map the [reason codes](README.md#tool-failure-reasons-in-json-v2)
+without interpreting file contents or error prose.
+
 After an enabled web tool is attempted, label links in the answer body
 using the full groups before footer limits. A search hit without a read
 gets `(search result, page not opened)`. A URL with no supporting tool

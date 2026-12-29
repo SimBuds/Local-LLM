@@ -119,24 +119,24 @@ from pathlib import Path
 op, rel, read_max, list_max = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 device, inode, *reports = sys.argv[5:]
 
-def fail(msg):
+def fail(msg, code=1):
     print(msg)
-    sys.exit(1)
+    sys.exit(code)
 
 root = Path.cwd()
 directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 parent = os.open(".", directory)
 info = os.fstat(parent)
 if (info.st_dev, info.st_ino) != (int(device), int(inode)):
-    fail("workspace changed before the tool started")
+    fail("workspace changed before the tool started", 40)
 requested = root / rel
 target = Path(os.path.realpath(requested))
 if not target.is_relative_to(root):
-    fail(f"{rel} leads outside the workspace")
+    fail(f"{rel} leads outside the workspace", 41)
 if op == "write":
     for path in (requested, target):
         if any(path.is_relative_to(r) or path in Path(r).parents for r in reports):
-            fail(f"{rel} is reserved for reports")
+            fail(f"{rel} is reserved for reports", 42)
     data = sys.stdin.buffer.read()
 
 # Resolve safe internal links once. Never follow a replacement link during
@@ -188,7 +188,7 @@ try:
     if op == "write":
         with os.fdopen(fd, "wb") as f:
             if os.fstat(fd).st_nlink != 1 or os.readlink(f"/proc/self/fd/{fd}") != str(target):
-                fail(f"{rel} changed before writing")
+                fail(f"{rel} changed before writing", 40)
             f.truncate(0)
             f.write(data)
         print(f"wrote {len(data)} bytes to {rel}")
@@ -196,7 +196,7 @@ try:
     with os.fdopen(fd, "rb") as f:
         data = f.read(read_max + 1)
         if len(data) > read_max:
-            fail(f"{rel} is {os.fstat(fd).st_size} bytes, over the {read_max} byte limit")
+            fail(f"{rel} is {os.fstat(fd).st_size} bytes, over the {read_max} byte limit", 43)
 except FileNotFoundError:
     fail(f"{rel} does not exist")
 except NotADirectoryError:
@@ -208,9 +208,9 @@ if op == "read":
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        fail(f"{rel} is not a text file")
+        fail(f"{rel} is not a text file", 44)
     if "\x00" in text:
-        fail(f"{rel} is not a text file")
+        fail(f"{rel} is not a text file", 44)
     sys.stdout.write(text)
 """
 
@@ -236,15 +236,16 @@ def check_workspace(text: str) -> str:
     return str(path)
 
 
-def _bad_path(path: object) -> str | None:
+def _bad_path(path: object) -> _web.ToolFailure | None:
     """Why `path` is refused before anything runs, or None when it may be tried."""
     if not isinstance(path, str) or not path.strip():
-        return "the path must be a non-empty string"
+        return _web.ToolFailure("the path must be a non-empty string", "invalid-arguments")
     pure = PurePosixPath(path)
     if pure.is_absolute():
-        return f"{path} is an absolute path. Give a path relative to the workspace"
+        return _web.ToolFailure(f"{path} is an absolute path. Give a path relative to the workspace",
+                                "outside-workspace")
     if ".." in pure.parts:
-        return f"{path} leads outside the workspace"
+        return _web.ToolFailure(f"{path} leads outside the workspace", "outside-workspace")
     return None
 
 
@@ -264,25 +265,30 @@ def web_search(query: object, *, evidence: list[dict] | None = None) -> tuple[st
     so, and so does the system prompt.
     """
     if not isinstance(query, str) or not query.strip():
-        return "error: the query must be a non-empty string. Nothing was searched.", False
+        message = "error: the query must be a non-empty string. Nothing was searched."
+        return _web.ToolFailure(message, "invalid-arguments"), False
     url = f"{SEARXNG_URL}/search?{urllib.parse.urlencode({'q': query, 'format': 'json'})}"
     try:
         with urllib.request.urlopen(url, timeout=SEARCH_TIMEOUT) as resp:
             raw = resp.read(SEARCH_REPLY_MAX + 1)
     except urllib.error.HTTPError as e:
         why = " JSON output is off in its settings." if e.code == 403 else ""
-        return f"error: the search service answered HTTP {e.code}.{why}", True
+        message = f"error: the search service answered HTTP {e.code}.{why}"
+        return _web.ToolFailure(message, "http-status"), True
     except (OSError, http.client.HTTPException) as e:
-        return f"error: the search service at {SEARXNG_URL} did not answer ({e}).", True
+        timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        message = f"error: the search service at {SEARXNG_URL} did not answer ({e})."
+        return _web.ToolFailure(message, "timeout" if timed_out else "network"), True
     if len(raw) > SEARCH_REPLY_MAX:
-        return f"error: the search reply was too large, over {SEARCH_REPLY_MAX} bytes.", True
+        message = f"error: the search reply was too large, over {SEARCH_REPLY_MAX} bytes."
+        return _web.ToolFailure(message, "too-large"), True
     try:
         body = json.loads(raw.decode("utf-8"))
         results = body["results"]
         if not isinstance(results, list):
             raise TypeError
     except (ValueError, KeyError, TypeError):
-        return "error: the search service did not answer in JSON.", True
+        return _web.ToolFailure("error: the search service did not answer in JSON.", "invalid-response"), True
     usable = [r for r in results if isinstance(r, dict) and isinstance(r.get("url"), str)
               and r["url"].startswith(("http://", "https://"))]
     if not usable:
@@ -319,10 +325,12 @@ def execute_call(call: dict, workspace: str, web: bool = False,
     name = call.get("name")
     offered = [tool["function"]["name"] for tool in _turn_tools(web, pages)]
     if name not in offered:
-        return f"error: unknown tool {name!r}. The tools are {', '.join(offered)}.", False
+        message = f"error: unknown tool {name!r}. The tools are {', '.join(offered)}."
+        return _web.ToolFailure(message, "unavailable"), False
     args = call.get("arguments")
     if not call.get("arguments_ok") or not isinstance(args, dict):
-        return "error: the arguments must be a JSON object. Nothing was done.", False
+        message = "error: the arguments must be a JSON object. Nothing was done."
+        return _web.ToolFailure(message, "invalid-arguments"), False
     if name in ("web_search", "read_page"):
         capture = {"evidence": evidence} if evidence is not None else {}
         if name == "web_search":
@@ -331,29 +339,33 @@ def execute_call(call: dict, workspace: str, web: bool = False,
     path = args.get("path", ".") if name == "list_files" else args.get("path")
     content = args.get("content") if name == "write_file" else None
     if name == "write_file" and not isinstance(content, str):
-        return 'error: write_file needs a string "content". Nothing was written.', False
+        message = 'error: write_file needs a string "content". Nothing was written.'
+        return _web.ToolFailure(message, "invalid-arguments"), False
     bad = _bad_path(path)
     if bad:
-        return f"error: {bad}. Nothing was done.", False
+        return _web.ToolFailure(f"error: {bad}. Nothing was done.", bad.reason), False
     # The sandbox sets HOME to the workspace. Resolve host policy here,
     # including when --workspace selects a subdirectory of the report tree.
     try:
         root = Path(workspace)
         info = root.stat()
         if check_workspace(workspace) != str(root):
-            return "error: workspace changed. Nothing was done.", False
+            return _web.ToolFailure("error: workspace changed. Nothing was done.", "workspace-changed"), False
         reports = Path.home().resolve() / "agent-work/research/reports"
         resolved = reports.resolve()
     except (OSError, SystemExit) as e:
-        return f"error: {e}", False
+        return _web.ToolFailure(f"error: {e}", "workspace-changed"), False
     code, out = gw.sandbox_exec(
         [sys.executable, "-I", "-c", HELPER, OPS[name], path, str(READ_MAX), str(LIST_MAX),
          str(info.st_dev), str(info.st_ino), str(reports), str(resolved)],
         workspace, TOOL_TIMEOUT, stdin=content)
     if code is None:
-        return f"error: {name} timed out after {TOOL_TIMEOUT}s.", True
+        return _web.ToolFailure(f"error: {name} timed out after {TOOL_TIMEOUT}s.", "timeout"), True
     if code != 0:
-        return f"error: {out.strip() or f'{name} failed'}", True
+        # Policy and content exits from HELPER. Other subprocess failures are generic.
+        reason = {40: "workspace-changed", 41: "outside-workspace", 42: "reserved",
+                  43: "too-large", 44: "not-text"}.get(code, "tool-failed")
+        return _web.ToolFailure(f"error: {out.strip() or f'{name} failed'}", reason), True
     return out, True
 
 
@@ -515,7 +527,8 @@ def _assess_claims(model: str, candidates: list[dict], evidence: list[dict],
 
 
 def run_turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
-             n_ctx: int, web: bool = False, pages: bool = False) -> tuple[dict, list[dict]]:
+             n_ctx: int, web: bool = False, pages: bool = False, *,
+             reply_version: int = 1) -> tuple[dict, list[dict]]:
     """Run one message through the loop. Returns (the loop's result, the tool calls made).
 
     Each tool call is shown on stderr as it finishes and listed as
@@ -528,13 +541,19 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         result, well_formed = execute_call(call, workspace, web, pages, evidence=evidence)
         args = call.get("arguments") if call.get("arguments_ok") else {}
         key = {"web_search": "query", "read_page": "url"}.get(call.get("name"), "path")
-        what = (args or {}).get(key, "")
+        what = args.get(key, "") if isinstance(args, dict) else ""
         first = result.splitlines()[0] if result.strip() else ""
         shown = first if result.startswith(("error:", "wrote ", "No results")) \
             else f"{len(result)} characters"
-        used.append({"name": call.get("name"), "target": what, "result": shown})
-        print(f"  [{call.get('name')} {what}] {shown}", file=sys.stderr)
-        return result, well_formed
+        activity = {"name": call.get("name"), "target": what, "result": shown}
+        if reply_version == 2:
+            if isinstance(result, _web.ToolFailure):
+                activity.update(reason=result.reason, result=f"error: {result.reason}")
+            elif call.get("name") in ("read_file", "list_files"):
+                activity["result"] = f"{len(result)} characters"
+        used.append(activity)
+        print(f"  [{call.get('name')} {what}] {activity['result']}", file=sys.stderr)
+        return str(result), well_formed
 
     tools = _turn_tools(web, pages)
     deadline = time.monotonic() + TURN_WALL_S
@@ -680,7 +699,8 @@ def json_turn(args: argparse.Namespace) -> int:
             name, think, workspace, n_ctx, web, pages = start(args)
         except SystemExit as e:
             return reply(ok=False, error="setup", message=str(e.code), tools=[])
-        out, used = run_turn(name, think, message, history, workspace, n_ctx, web, pages)
+        out, used = run_turn(name, think, message, history, workspace, n_ctx, web, pages,
+                             reply_version=version)
         if version == 2:
             selected = out["displayed_sources"]
             if out["stop"] != "done":

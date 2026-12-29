@@ -910,10 +910,12 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
   stopped: `step-cap`, `wall-clock`, `context`, `gen-timeout`, `gen-fail`.
 - **`tools`** lists each tool call of the turn in order, as `{"name":
   "read_page", "target": "https://...", "result": "259 characters"}`. It is
-  the short line the terminal shows, never the text of a file or page.
+  a short activity summary. Treat v1 activity and terminal diagnostics as
+  sensitive. A successful read starting with `error:`, `wrote ` or
+  `No results` can include the first line of the file in the v1 summary.
 - **stdout is exactly one line of JSON,** in ASCII, in every case above. The
   exit code is 0 when `ok` is true and 1 otherwise. stderr carries the same lines
-  as the terminal chat and may be logged or dropped.
+  as the activity summaries and may include sensitive targets.
 - **Two cases write nothing to stdout.** A wrong flag prints the usage on
   stderr and exits with 2. A fault in the command itself prints a traceback on
   stderr and exits with 1. A caller should treat empty stdout as a broken run.
@@ -961,6 +963,40 @@ Every version 2 reply includes a `sources` object like this one.
   order. It has no `answer`, `web` or `pages` fields.
 - Treat titles and links as untrusted. Listing a page records access only.
   Neither array conveys claim verification.
+
+#### Tool failure reasons in JSON v2
+
+With `--json --reply-version 2`, check each tool's optional `reason`
+independently of the turn's `ok`. A failed tool can precede a successful
+answer. A stopped turn still includes the calls that finished.
+
+```json
+{"name":"read_page","target":"https://example.org/report","result":"error: robots","reason":"robots"}
+```
+
+| Reason | Meaning |
+|---|---|
+| `unavailable` | Unknown tool or disabled for this turn |
+| `invalid-arguments` | Malformed call, empty query or invalid file arguments |
+| `outside-workspace` | Absolute path, traversal or link escaping the workspace |
+| `reserved` | Write would affect the protected reports tree |
+| `workspace-changed` | Workspace or write target changed or failed revalidation |
+| `invalid-url` | Rejected address or redirect limit exceeded |
+| `private-address` | Address failed the public network check |
+| `robots` | Site policy blocked access, rules were unavailable or required delay was too long |
+| `http-status` | Search or page service returned an HTTP error |
+| `timeout` | Tool timed out |
+| `network` | Other transport failure |
+| `invalid-response` | Search response was malformed |
+| `not-text` | Binary file or unsupported page type |
+| `too-large` | File, page or search response exceeded the limit |
+| `empty-page` | No readable page text |
+| `tool-failed` | Other tool failure, including a missing file |
+
+Failed v2 activity uses `error: <reason>` for the result in JSON and
+stderr. Successful calls omit `reason`, including searches with zero
+results. File reads and directory listings report character counts.
+Targets still contain user paths, queries or URLs. Keep them private.
 
 ### Web search service (SearXNG)
 

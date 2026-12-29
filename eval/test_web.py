@@ -663,6 +663,21 @@ class LimitsAndErrorsTests(WebCase):
                              Content_Length=str(web.PAGE_MAX + 1))
         self.assertIn("byte limit", web.read_page(url)[0])
 
+    def test_tool_reason_page_failures(self):
+        for url, reason in [
+            ("file:///x", "invalid-url"),
+            (self.site.page("/gone", status=404), "http-status"),
+            (self.site.page("/image", kind="image/png"), "not-text"),
+            (self.site.page("/empty", b""), "empty-page"),
+            (self.site.page("/huge", b"x" * (web.PAGE_MAX + 1)), "too-large"),
+            (self.site.page("/loop", status=302, Location="/loop"), "invalid-url"),
+        ]:
+            with self.subTest(reason=reason):
+                self.assertEqual(getattr(web.read_page(url)[0], "reason", None), reason)
+        for error, reason in [(TimeoutError(), "timeout"), (OSError("timeout"), "network")]:
+            with mock.patch.object(web, "_get", side_effect=error):
+                self.assertEqual(web.read_page(self.site.base)[0].reason, reason)
+
     def test_http_errors_give_their_code(self):
         for status in (404, 429, 500):
             url = self.site.page("/gone", b"<html>error page text</html>", status=status)
@@ -779,6 +794,10 @@ class AddressGuardTests(WebCase):
                    "224.0.0.1", "not an address", ""):
             self.assertFalse(web.public_address(ip), ip)
 
+    def test_tool_reason_private_address(self):
+        self.assertEqual(getattr(web.read_page(self.site.base)[0], "reason", None), "private-address")
+        self.assertEqual(self.site.seen, [])
+
     def test_the_loopback_is_refused_and_gets_no_request(self):
         self.site.page("/", b"ROUTER PAGE", kind="text/plain")
         for host in ("127.0.0.1", "localhost"):
@@ -889,6 +908,14 @@ class RobotsTests(WebCase):
         self.robots("User-agent: *\nAllow: /\n")
         web.read_page(self.site.page("/herons"))
         self.assertEqual(self.paths(), ["/robots.txt", "/herons"])
+
+    def test_tool_reason_robots(self):
+        self.robots("User-agent: *\nDisallow: /private/\n")
+        result, _ = web.read_page(self.site.page("/private/page"))
+        self.assertEqual(getattr(result, "reason", None), "robots")
+        with mock.patch.dict(web._last, {"host": web._clock()}), self.assertRaises(web.Refused) as error:
+            web._wait_for("host", web.WAIT_MAX + 10)
+        self.assertEqual(error.exception.reason, "robots")
 
     def test_disallowed_page_is_refused_and_never_requested(self):
         self.robots("User-agent: *\nDisallow: /private/\n")
