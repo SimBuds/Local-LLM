@@ -681,10 +681,13 @@ def json_turn(args: argparse.Namespace) -> int:
     prints while it works goes to stderr.
     """
     version = args.reply_version or JSON_VERSION
+    web = pages = False
     sources = {"opened": [], "search_only": []}
 
     def reply(**fields) -> int:
         if version == 2:
+            if not fields["ok"]:
+                fields.update(web=web, pages=pages)
             fields["sources"] = sources
         print(json.dumps({"version": version, **fields}), file=real_stdout)
         return 0 if fields["ok"] else 1

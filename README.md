@@ -960,7 +960,12 @@ Every version 2 reply includes a `sources` object like this one.
   age in seconds, possibly zero, and retains the original retrieval time.
 - On `ok: false`, request and setup errors have empty arrays. A stopped
   turn can include completed observations under the same limits in first-seen
-  order. It has no `answer`, `web` or `pages` fields.
+  order. Failed replies omit `answer`.
+- Every v2 reply includes booleans `web` (search offered) and `pages`
+  (page reading offered). Both are false for `bad-request` and `setup`
+  because no tools were offered. These errors tell you nothing about
+  search service health. Later stops retain the original settings even
+  if the model made no calls. Failed v1 replies omit both flags.
 - Treat titles and links as untrusted. Listing a page records access only.
   Neither array conveys claim verification.
 

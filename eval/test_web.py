@@ -17,6 +17,7 @@ beside it) for a mutation run, so the tracked files are never rewritten.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import http.server
 import importlib.machinery
 import importlib.util
@@ -115,6 +116,82 @@ class PublisherTests(unittest.TestCase):
                                           web.group_sources(events), events)
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
+
+    def test_sports_identity(self):
+        now = datetime.datetime.fromisoformat("2026-12-28T20:00:00Z")
+        game = dict(id="g1", home_team="Foxes", away_team="Owls", competition="NFL",
+                    commence_time="2026-12-28T18:00:00Z")
+        event = dict(game, status="live", last_update="2026-12-28T20:00:00Z",
+                     retrieved_at="2026-12-28T20:00:00Z")
+        score = dict(kind="score")
+        for league in ("NFL", "NBA", "NCAA FBS football", "NCAA Division I men's basketball"):
+            result = web.sports_freshness(dict(game, competition=league),
+                                          dict(event, competition=league), score, now)
+            self.assertEqual(result, dict(state="fresh", age_seconds=0))
+        for change in [dict(id="g2"), dict(competition="NBA"), dict(home_team="Owls", away_team="Foxes"),
+                       dict(commence_time="2026-12-27T18:00:00Z")]:
+            self.assertEqual(web.sports_freshness(game, dict(event, **change), score, now)["state"], "unknown")
+        for change in [dict(id=" "), dict(competition="NCAA FCS"), dict(home_team=None),
+                       dict(away_team="foxes"), dict(commence_time="2026-12-28")]:
+            got = web.sports_freshness(dict(game, **change), dict(event, **change), score, now)
+            self.assertNotEqual(got["state"], "fresh")
+        for args in [({}, {}, {}), (game, event, {}), (game, {}, score), ({}, event, score)]:
+            self.assertEqual(web.sports_freshness(*args, now)["state"], "unknown")
+
+    def test_sports_scores(self):
+        stamp = "2026-12-28T20:00:00Z"
+        now = datetime.datetime.fromisoformat(stamp)
+        game = dict(id="g1", home_team="Foxes", away_team="Owls", competition="NBA",
+                    commence_time="2026-12-28T18:00:00Z")
+        event = dict(game, status="live", last_update=stamp, retrieved_at=stamp)
+        score = dict(kind="score")
+        for change, state in [
+            (dict(last_update="2026-12-28T14:58:00-05:00"), "fresh"),
+            (dict(last_update="2026-12-28T19:57:59.999999Z"), "stale"),
+            (dict(last_update=None), "undated"), (dict(retrieved_at=None), "undated"),
+            (dict(last_update="bad"), "unreliable"), (dict(last_update=3), "unreliable"),
+            (dict(last_update="2026-12-28T17:59:00Z"), "unreliable"),
+            (dict(retrieved_at="2026-12-28T20:01:00Z"), "unreliable"),
+            (dict(retrieved_at="2026-12-28T19:59:59Z"), "unreliable"),
+            (dict(status="final", last_update=None), "undated"),
+            (dict(status="delayed"), "unknown"), (dict(status="suspended"), "unknown"),
+            (dict(status=None, completed=False), "unknown"), (dict(status="pregame"), "unknown"),
+        ]:
+            with self.subTest(change=change):
+                self.assertEqual(web.sports_freshness(game, dict(event, **change), score, now)["state"], state)
+        later = now + datetime.timedelta(days=365)
+        self.assertEqual(web.sports_freshness(game, dict(event, status="final"), score, later),
+                         dict(state="fresh", age_seconds=365 * 86400))
+
+    def test_sports_odds(self):
+        stamp = "2026-12-28T20:00:00Z"
+        now = datetime.datetime.fromisoformat(stamp)
+        game = dict(id="g1", home_team="Foxes", away_team="Owls", competition="NFL",
+                    commence_time="2026-12-28T20:01:00Z")
+        event = dict(game, status="pregame", last_update=stamp, retrieved_at=stamp)
+        quote = dict(kind="pregame", key="a", market="h2h", last_update=stamp, retrieved_at=stamp)
+        for kind, limit in [("pregame", 600), ("in-play", 120)]:
+            if kind == "in-play":
+                game["commence_time"] = "2026-12-28T19:30:00Z"
+                event = dict(event, **game, status="live")
+                quote = dict(quote, kind=kind)
+            for book, market, age in [("a", "h2h", 0), ("b", "spreads", limit), ("c", "totals", limit + 1)]:
+                update = (now - datetime.timedelta(seconds=age)).isoformat()
+                line = dict(quote, key=book, market=market, last_update=update)
+                self.assertEqual(web.sports_freshness(game, event, line, now),
+                                 dict(state="fresh" if age <= limit else "stale", age_seconds=age))
+            for change in [dict(key=""), dict(market="other"), dict(last_update=None),
+                           dict(retrieved_at="bad"), dict(last_update="2026-12-28T20:00:01Z")]:
+                self.assertNotEqual(web.sports_freshness(game, event, dict(quote, **change), now)["state"], "fresh")
+            for status in ("final", "unknown", "live" if kind == "pregame" else "pregame"):
+                self.assertEqual(web.sports_freshness(game, dict(event, status=status), quote, now)["state"], "unknown")
+            if kind == "pregame":
+                kickoff = now + datetime.timedelta(minutes=1)
+                self.assertEqual(web.sports_freshness(game, event, quote, kickoff)["state"], "unknown")
+        old = dict(event, last_update="2026-12-28T19:57:59Z")
+        self.assertEqual(web.sports_freshness(game, old, quote, now)["state"], "stale")
+        before = dict(quote, last_update="2026-12-28T19:29:59Z")
+        self.assertEqual(web.sports_freshness(game, event, before, now)["state"], "unreliable")
 
     def test_timing46_news_and_trend_limits(self):
         fact = "Traffic rose"

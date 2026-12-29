@@ -531,6 +531,62 @@ def _read_timing(source, retrieved, now, limit):
     return dict(state="fresh" if age <= limit else "stale", age_seconds=age)
 
 
+def sports_freshness(expected: dict, event: dict, observation: dict, now: datetime.datetime) -> dict:
+    """Check timing for a verified event and one of its scores or bookmaker markets.
+
+    The caller establishes competition, event status and observation ownership.
+    A fresh result establishes timing only.
+    """
+    unknown = dict(state="unknown", age_seconds=None)
+    unreliable = dict(state="unreliable", age_seconds=None)
+    for field in ("competition", "id", "home_team", "away_team", "commence_time"):
+        value = expected.get(field)
+        if not isinstance(value, str) or not value.strip() or value != event.get(field):
+            return unknown
+    if (event["competition"] not in FINAL_SCOPES
+            or event["home_team"].strip().casefold() == event["away_team"].strip().casefold()):
+        return unknown
+    # A scheduled start may legitimately be in the future.
+    latest = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+    start = _publication_time([event["commence_time"]], latest)
+    if not start or now.utcoffset() is None:
+        return unreliable
+    kickoff = datetime.datetime.fromisoformat(start)
+    now = now.astimezone(datetime.timezone.utc)
+    status = event.get("status")
+    kind = observation.get("kind")
+    if kind == "score":
+        if status not in ("live", "final"):
+            return unknown
+    else:
+        book = observation.get("key")
+        if (not isinstance(book, str) or not book.strip()
+                or observation.get("market") not in ("h2h", "spreads", "totals")):
+            return unknown
+        if kind == "pregame":
+            if status != "pregame" or now >= kickoff:
+                return unknown
+        elif kind != "in-play" or status != "live":
+            return unknown
+
+    # A recent quote cannot establish that the game is still live.
+    limit = 120 if status == "live" else float("inf")
+    timing = _read_timing(event.get("last_update"), event.get("retrieved_at"), now, limit)
+    if timing["age_seconds"] is None:
+        return timing
+    if status != "pregame" and datetime.datetime.fromisoformat(event["last_update"]) < kickoff:
+        return unreliable
+    if kind == "score" or timing["state"] != "fresh":
+        return timing
+
+    quote = _read_timing(observation.get("last_update"), observation.get("retrieved_at"),
+                         now, 600 if kind == "pregame" else 120)
+    if (kind == "in-play" and quote["age_seconds"] is not None
+            and datetime.datetime.fromisoformat(observation["last_update"]) < kickoff):
+        return unreliable
+    return quote
+
+
 def claim_freshness(candidates: list[dict], assessments: list[list[dict]],
                     evidence: list[dict]) -> list[dict]:
     """Evaluate supported facts at one instant, independently for each read."""

@@ -153,6 +153,11 @@ listings use character counts even when file text resembles a diagnostic.
 Keep v1 compatible. The Hub can map the [reason codes](README.md#tool-failure-reasons-in-json-v2)
 without interpreting file contents or error prose.
 
+**Failed turns (Phase 49).** Include `web` and `pages` on every v2
+error so the Hub can distinguish availability from tool activity. Use
+false for both until setup completes. After setup, reuse the original
+offer without probing again. Keep v1 errors unchanged.
+
 After an enabled web tool is attempted, label links in the answer body
 using the full groups before footer limits. A search hit without a read
 gets `(search result, page not opened)`. A URL with no supporting tool
@@ -541,6 +546,18 @@ even on a recently published page. Reject differing period ends and times
 after retrieval or known publication. Missing publication alone does not
 disqualify a dated trend. Preserve the earlier pairing and conflict rules.
 No additional model call or public response field is introduced.
+
+**Offline sports timing (Phase 50).** `sports_freshness` requires an
+exact match on competition, event ID, home and away teams and scheduled
+start. The caller must verify the competition and game status and bind
+each observation to that event. A scheduled start or incomplete result
+alone cannot prove live play. Validate event update and retrieval times
+before assessing one bookmaker and market at a time. For in-play prices,
+both the live status and quote must be current and dated at or after
+kickoff. If the status check fails, the returned state and age describe
+that check. Otherwise the odds age describes the bookmaker update.
+Final scores still need valid timestamps. This offline check establishes
+timing only and has no effect on agent replies.
 
 **Implementation gaps.** Page evidence already carries `published_at`
 and `retrieved_at`. The strict Kraken claim includes an observation time.

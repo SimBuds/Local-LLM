@@ -1461,11 +1461,36 @@ class JsonTests(MainCase):
             (self.ask("q"), [TimeoutError()], {}, "gen-timeout"),
             (self.ask("q"), [reply(call("web_search", query="a")), TimeoutError()], {}, "gen-timeout"),
         ]:
-            with mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply({"results": [{"url": hit}]})):
-                code, got, _, _ = self.run_json(request, script, extra, search_up=mock.Mock(return_value=True), **patches)
+            probe = mock.Mock(return_value=True)
+            with mock.patch.object(cli._web, "CONTACT", "fixture@example.invalid"), \
+                    mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply({"results": [{"url": hit}]})):
+                code, got, _, _ = self.run_json(request, script, extra, search_up=probe, **patches)
             self.assertEqual((code, got["version"], got["ok"], got["error"]), (1, 2, False, error))
-            self.assertEqual(set(got), {"version", "ok", "error", "message", "tools", "sources"})
+            self.assertEqual(set(got), {"version", "ok", "error", "message", "tools", "sources", "web", "pages"})
+            started = error == "gen-timeout"
+            self.assertIs(got["web"], started)
+            self.assertIs(got["pages"], started)
+            self.assertEqual(probe.call_count, int(started))
             self.assertEqual(got["sources"], dict(opened=[], search_only=[dict(url=hit)] if len(script) == 2 else []))
+
+    def test_v2_failed_turn_availability(self):
+        full = reply(call("list_files"), meta={**META, "prompt_eval_count": N_CTX})
+        for error, script, up, contact, flags, expected in [
+            ("wall-clock", [], True, "fixture@example.invalid", (), (True, True)),
+            ("gen-fail", [urllib.error.URLError("down")], True, "", (), (True, False)),
+            ("context", [full], False, "fixture@example.invalid", (), (False, False)),
+            ("step-cap", [reply(call("list_files"))], True, "fixture@example.invalid", ("--no-web",), (False, False)),
+        ]:
+            probe = mock.Mock(return_value=up)
+            with self.subTest(error=error), mock.patch.object(cli._web, "CONTACT", contact), \
+                    mock.patch.object(cli, "MAX_STEPS", 1 if error == "step-cap" else 2), \
+                    mock.patch.object(cli, "TURN_WALL_S", -1 if error == "wall-clock" else 600):
+                code, got, _, _ = self.run_json(self.ask("go"), script, ("--reply-version", "2", *flags),
+                                                search_up=probe)
+                self.assertEqual((code, got["error"]), (1, error))
+                self.assertNotIn("answer", got)
+                self.assertEqual((got["web"], got["pages"]), expected)
+                self.assertEqual(probe.call_count, 0 if flags else 1)
 
     def test_a_first_question_is_answered(self):
         code, got, _, chat = self.run_json(self.ask("hello"), [reply(text="Hi Casey.")])
