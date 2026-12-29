@@ -461,6 +461,87 @@ This narrow check cannot resolve general time ranges, time zones or
 event identity. Those comparisons still depend on the assessor.
 Decisions remain provisional and do not change public answers.
 
+#### Structured claims for Server Chat (Phase 52 design)
+
+**Release status.** Local-LLM does not yet return `claims`. The reviewed
+Hub parser accepts only v1. Ship the producer first. When ready, add
+`claims` to opt-in `--json --reply-version 2` only. Preserve v1 bytes,
+the answer including its footer, existing v2 fields and exit codes.
+The Hub must handle older v2 replies without this field. Absence means
+the feature is unavailable. Return an empty array on failed turns and
+when no claim can be displayed. Neither case establishes a verdict.
+
+**Why decisions are still private.** `claim_decisions` retains every
+supporting read, including stale ones. It loses the exact primary read
+or pair that qualified. Its indexes refer to turn evidence, which can
+include searches and repeated reads. The footer selects at most ten
+opened pages within a shared byte limit. JSON describes the first
+snapshot of each selected page. A later read can carry different facts.
+The current date comparison handles only narrow single-day statements.
+A rematch or a change over time can look like a contradiction.
+
+**Proposed wire example.** Suppose the first two displayed pages are
+independent firsthand reports. The JSON below shows one member of
+`claims`. A third report supports the claim but is too old to count.
+
+```json
+{
+  "text": "The bridge reopened.",
+  "citations": [0, 1, 2],
+  "outcome": "confirmed",
+  "basis": "independent",
+  "decisive": [0, 1],
+  "supporting": [0, 1, 2],
+  "contradicting": [],
+  "timeframe": "today",
+  "freshness": [
+    {"source": 0, "state": "fresh", "age_seconds": 300, "eligible": true},
+    {"source": 1, "state": "fresh", "age_seconds": 600, "eligible": true},
+    {"source": 2, "state": "stale", "age_seconds": 90000, "eligible": false}
+  ]
+}
+```
+
+- Keep claims in answer order. Treat `text` as untrusted claim text.
+  Never infer a verdict from a label, footer or other model prose.
+  Do not add excerpts, prompts, assessment records or new URLs.
+- All references are zero-based indexes into this reply's
+  `sources.opened`. Keep distinct `citations` in citation order.
+  `supporting`, `contradicting` and `decisive` are subsets. Only a
+  uniquely resolved redirect to the displayed snapshot can count.
+  Search-only hits and invented links never supply evidence.
+  Withhold the entire claim if a deciding or opposing read is missing,
+  truncated or ambiguous. Never substitute another snapshot or reduce
+  a conflict to a positive result.
+- `timeframe` records the request mode, one of `current`, `today`,
+  `historical`, `rolling`, `latest` or `unknown`. Give each cited index
+  one `freshness` row. Preserve `fresh`, `stale`, `undated`, `unreliable`
+  or `unknown` and the elapsed seconds, or null when unavailable.
+  `eligible` describes timing for the request only. A stale Kraken
+  observation can qualify for its historical day. Never present it
+  as current. Unsupported periods and unproven ordering block confirmation.
+
+| Outcome | Basis | Decisive evidence |
+|---|---|---|
+| `conflicting` | null | Comparable checked contradictions take precedence, even without support |
+| `confirmed` | `primary` | One eligible supporting read within its approved scope |
+| `confirmed` | `independent` | Two eligible supporting reads from a qualifying independent pair |
+| `unverified` | null | Empty list when evidence falls short |
+
+**Estimated release sequence.** Each item needs a separate plan and review.
+
+1. Retain the deciding read or pair and comparable opposition internally.
+2. Map those reads to displayed snapshots and test omissions and redirects.
+3. Review eligibility across periods and events, warning text, answer
+   label consistency, privacy and response size limits. Withhold unsafe
+   verdicts until the required evidence exists.
+4. Serialize bounded v2 claims and verify failure replies, v1 compatibility
+   and controlled end-to-end cases before handing off to Server.
+
+Server adoption is separate. The Hub should show the requested period,
+evidence links and age warnings alongside any verdict. A missing claim
+must never imply that the rest of the answer was checked.
+
 ### Evidence freshness policy
 
 Phase 44 defines the policy. Phase 45 applies it to current Kraken quotes
@@ -506,6 +587,22 @@ age visible as separate context. Neither substitutes for a missing source
 timestamp. Reusing a cached page does not reset the age of its facts.
 Keep the one-hour web cache policy. A freshness check never initiates
 another request, spends API credits or sends private context externally.
+
+**Requested timeframes (Phase 51).** Match one cue in the current user
+message. With no recognized cue, keep the current age rules. A rolling
+request such as "last 5 minutes" can only shorten those limits. Accept
+positive counts of up to nine digits in minutes, hours or days. A rolling
+day is 24 elapsed hours. "Today", "yesterday" and "on YYYY-MM-DD" use
+America/New_York calendar dates, including 23- and 25-hour days.
+Today also requires current evidence. For past days only exact, checked
+Kraken observations qualify. Publication and period end alone cannot
+prove a historical match.
+
+Keep raw freshness and requested eligibility separate for each read.
+Apply eligibility to primary matches and both members of a pair. Retain
+opposing evidence. Multiple recognized cues, invalid recognized windows,
+future dates and "latest" block positive decisions. We have no ordering
+proof yet. Other phrasing may go unrecognized. This policy stays internal.
 
 **Current Kraken quotes.** After assessment, `claim_freshness` records
 one map per claim, keyed by cited read index. Each entry has a `state`

@@ -854,6 +854,47 @@ class WebSearchTests(SearchCase):
                 expected = "independent" if case in ("news", "trend") else "unverified"
                 self.assertEqual(out["claim_decisions"][0]["outcome"], expected)
 
+    def test_requested_window_decisions(self):
+        fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
+        urls = ["https://www.kraken.com/a", "https://example.org/b"]
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=address,
+                                 text=fact, retrieved_at=None if route == "mixed" and address == urls[1]
+                                 else "2027-01-15T08:05:00Z"))
+            return fact, True
+
+        for question, age, route, opposed, expected in [
+            ("last 5 minutes", 300, "primary", False, "primary"),
+            ("last 4 minutes", 300, "primary", False, "unverified"),
+            ("last 1 day", 301, "primary", False, "unverified"),
+            ("latest", 300, "primary", False, "unverified"),
+            ("yesterday", 86400, "primary", False, "primary"),
+            ("yesterday", 86400, "mixed", False, "unverified"),
+            ("today", 300, "pair", False, "independent"),
+            ("last 1 minute", 300, "pair", False, "unverified"),
+            ("latest", 300, "primary", True, "conflicting"),
+        ]:
+            script = [reply(call("read_page", url=u)) for u in urls] + [reply(text=fact + " " + " ".join(urls))]
+            rows = [dict(status="supports", excerpt=fact, evidence_indices=[0]),
+                    dict(status="contradicts" if opposed else "supports",
+                         excerpt="Price was different" if opposed else fact, evidence_indices=[1])]
+            scopes = [{0: "kraken-displayed-prices"}] if route == "primary" else [{}]
+            pairs = [[[0, 1]]] if route != "primary" else [[]]
+            with (self.subTest(question=question, age=age, route=route, opposed=opposed),
+                mock.patch.object(cli.agent, "chat", scripted(script)),
+                mock.patch.object(cli._web, "read_page", read),
+                mock.patch.object(cli._web, "_wall", return_value=1800000000 + age),
+                mock.patch.object(cli, "_assess_claims", return_value=[rows]),
+                mock.patch.object(cli._web, "primary_scope_matches", return_value=scopes),
+                mock.patch.object(cli._web, "independent_report_pairs", return_value=pairs),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                out, _ = cli.run_turn("lite", False, question, [], ".", N_CTX, web=True, pages=True)
+                self.assertEqual(out["claim_decisions"][0]["outcome"], expected)
+                self.assertEqual(out["primary_scope_matches"], scopes)
+                self.assertEqual(out["independent_report_pairs"], pairs)
+                self.assertEqual(out["claim_freshness"][0][0]["age_seconds"], age)
+
     def test_claim_freshness_filters_positive_routes_and_keeps_conflicts(self):
         fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
         urls = ["https://www.kraken.com/a", "https://example.org/b"]

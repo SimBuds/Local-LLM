@@ -39,6 +39,7 @@ import urllib.parse
 import urllib.robotparser
 from html.parser import HTMLParser
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 AGENT_NAME = "Local-LLM-agent"   # the name robots.txt rules are matched against
 # Sites are told who is asking. The address comes from the environment so that
@@ -587,10 +588,46 @@ def sports_freshness(expected: dict, event: dict, observation: dict, now: dateti
     return quote
 
 
+def requested_timeframe(message: str, now: datetime.datetime) -> dict:
+    """Resolve one explicit window in the current question at the answer instant."""
+    cues = list(re.finditer(
+        r"\b(?:today|yesterday|latest|on\s+([0-9]+-[0-9]+-[0-9]+)"
+        r"|last\s+([+-]?[0-9.]+)\s+(minute|hour|day)s?)\b", message.lower()))
+    window = dict(now=now, mode="unknown")
+    if not cues:
+        return dict(window, mode="current")
+    if len(cues) != 1:
+        return window
+    cue = cues[0]
+    if cue[0] == "latest":
+        return dict(window, mode="latest")
+    if cue[2]:
+        count = cue[2]
+        if not count.isdecimal() or len(count) > 9 or int(count) == 0:
+            return window
+        seconds = int(count) * {"minute": 60, "hour": 3600, "day": 86400}[cue[3]]
+        return dict(window, mode="rolling", seconds=seconds)
+
+    eastern = ZoneInfo("America/New_York")
+    today = now.astimezone(eastern).date()
+    if cue[1]:
+        try:
+            day = datetime.date.fromisoformat(cue[1])
+        except ValueError:
+            return window
+    elif cue[0] == "yesterday":
+        day = today - datetime.timedelta(days=1)
+    else:
+        day = today
+    if day > today:
+        return window
+    return dict(window, mode="today" if day == today else "historical", day=day, zone=eastern)
+
+
 def claim_freshness(candidates: list[dict], assessments: list[list[dict]],
-                    evidence: list[dict]) -> list[dict]:
-    """Evaluate supported facts at one instant, independently for each read."""
-    now = datetime.datetime.fromtimestamp(_wall(), datetime.timezone.utc)
+                    evidence: list[dict], window: dict | None = None) -> list[dict]:
+    """Keep raw age separate from eligibility for an explicit request."""
+    now = window["now"] if window else datetime.datetime.fromtimestamp(_wall(), datetime.timezone.utc)
     results = []
     for claim, records in zip(candidates, assessments, strict=True):
         reads = {i: {"state": "unknown", "age_seconds": None} for i in claim["evidence_indices"]}
@@ -645,6 +682,21 @@ def claim_freshness(candidates: list[dict], assessments: list[list[dict]],
             for timing in reads.values():
                 if timing["age_seconds"] is not None:
                     timing.update(state="unreliable", age_seconds=None)
+    if window and window["mode"] != "current":
+        for claim, reads in zip(candidates, results, strict=True):
+            price = KRAKEN_PRICE.fullmatch(" ".join(claim["text"].split()))
+            for entry in reads.values():
+                entry["eligible"] = False
+                age = entry["age_seconds"]
+                if age is None:
+                    continue
+                fresh = entry["state"] == "fresh"
+                if window["mode"] == "rolling":
+                    entry["eligible"] = fresh and age <= window["seconds"]
+                elif window["mode"] in ("today", "historical"):
+                    observed = now - datetime.timedelta(seconds=age)
+                    if observed.astimezone(window["zone"]).date() == window["day"]:
+                        entry["eligible"] = fresh if window["mode"] == "today" else bool(price)
     return results
 
 

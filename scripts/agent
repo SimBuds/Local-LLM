@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import http.client
 import importlib.util
 import json
@@ -581,15 +582,19 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         out["claim_candidates"], out["claim_assessments"], out["publishers_by_read"])
     out["independent_report_pairs"] = _web.independent_report_pairs(
         out["claim_candidates"], out["claim_assessments"], out["evidence_groups"], out["publishers_by_read"])
-    out["claim_freshness"] = _web.claim_freshness(out["claim_candidates"], out["claim_assessments"], evidence)
+    now = datetime.datetime.fromtimestamp(_web._wall(), datetime.timezone.utc)
+    window = _web.requested_timeframe(message, now)
+    out["requested_timeframe"] = window["mode"]
+    out["claim_freshness"] = _web.claim_freshness(
+        out["claim_candidates"], out["claim_assessments"], evidence, window)
     # Preserve the raw matches and all opposing evidence for the decision audit.
     current_primary = []
     current_pairs = []
     for timing, scopes, pairs in zip(out["claim_freshness"], out["primary_scope_matches"],
                                       out["independent_report_pairs"], strict=True):
-        fresh = {i for i, entry in timing.items() if entry["state"] == "fresh"}
-        current_primary.append({i: scope for i, scope in scopes.items() if i in fresh})
-        current_pairs.append([pair for pair in pairs if fresh.issuperset(pair)])
+        eligible = {i for i, entry in timing.items() if entry.get("eligible", entry["state"] == "fresh")}
+        current_primary.append({i: scope for i, scope in scopes.items() if i in eligible})
+        current_pairs.append([pair for pair in pairs if eligible.issuperset(pair)])
     out["claim_decisions"] = _web.claim_decisions(
         out["claim_candidates"], out["claim_assessments"], current_primary, current_pairs)
     return out, used

@@ -117,6 +117,49 @@ class PublisherTests(unittest.TestCase):
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
 
+    def test_requested_timeframe(self):
+        now = datetime.datetime.fromisoformat("2028-03-01T04:30:00Z")
+        for query, mode in [
+            ("price", "current"), ("notlatest", "current"), ("TODAY?", "today"),
+            ("on 2028-02-29", "today"), ("yesterday", "historical"),
+            ("on 2028-03-01", "unknown"), ("on 2027-02-29", "unknown"),
+            ("on 2027-2-1", "unknown"), ("last 0 days", "unknown"),
+            ("last -1 minutes", "unknown"), ("last 1.5 hours", "unknown"),
+            ("last " + "9"*5000 + " days", "unknown"), ("latest", "latest"),
+            ("latest today", "unknown"), ("today or yesterday", "unknown"),
+        ]:
+            self.assertEqual(web.requested_timeframe(query, now)["mode"], mode, query)
+        for query, seconds in [("last 1 minute", 60), ("LAST 2 HOURS?", 7200), ("last 2 days", 172800)]:
+            self.assertEqual(web.requested_timeframe(query, now)["seconds"], seconds)
+
+    def test_requested_evidence_dates(self):
+        for day, start, end in [("2027-03-14", "2027-03-14T05:00:00Z", "2027-03-15T04:00:00Z"),
+                                ("2027-11-07", "2027-11-07T04:00:00Z", "2027-11-08T05:00:00Z")]:
+            now = datetime.datetime.fromisoformat(end)
+            pages = [dict(retrieved_at=end), dict(retrieved_at=None)]
+            for query in ["yesterday", "on " + day]:
+                window = web.requested_timeframe(query, now)
+                for edge, delta, want in [(start, -1, False), (start, 0, True), (end, -1, True),
+                                          (end, 0, False), (end, 1, False)]:
+                    instant = datetime.datetime.fromisoformat(edge) + datetime.timedelta(seconds=delta)
+                    fact = "Kraken displayed BTC/USD 100 at " + instant.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    claim = dict(text=fact, evidence_indices=[0, 1])
+                    row = dict(status="supports", excerpt=fact, evidence_indices=[0, 1])
+                    reads = web.claim_freshness([claim], [[row]], pages, window)[0]
+                    self.assertIs(reads[0]["eligible"], want)
+                    self.assertFalse(reads[1]["eligible"])
+                    if edge == start and want:
+                        self.assertEqual(reads[0]["state"], "stale")
+                    today = web.requested_timeframe("today", now)
+                    current = web.claim_freshness([claim], [[row]], pages, today)[0]
+                    self.assertIs(current[0]["eligible"], edge == end and delta == 0)
+            claim = dict(text="Bridge opened", evidence_indices=[0])
+            for subject in ("news", "trend"):
+                row = dict(status="supports", excerpt=claim["text"], subject=subject, evidence_indices=[0],
+                           period_excerpt="Bridge opened for the period ending " + start)
+                page = dict(retrieved_at=end, published_at=start)
+                self.assertFalse(web.claim_freshness([claim], [[row]], [page], window)[0][0]["eligible"])
+
     def test_sports_identity(self):
         now = datetime.datetime.fromisoformat("2026-12-28T20:00:00Z")
         game = dict(id="g1", home_team="Foxes", away_team="Owls", competition="NFL",
