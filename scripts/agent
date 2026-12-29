@@ -544,9 +544,17 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         out["claim_candidates"], out["claim_assessments"], out["publishers_by_read"])
     out["independent_report_pairs"] = _web.independent_report_pairs(
         out["claim_candidates"], out["claim_assessments"], out["evidence_groups"], out["publishers_by_read"])
+    out["claim_freshness"] = _web.claim_freshness(out["claim_candidates"], out["claim_assessments"], evidence)
+    # Preserve the raw matches and all opposing evidence for the decision audit.
+    current_primary = []
+    current_pairs = []
+    for timing, scopes, pairs in zip(out["claim_freshness"], out["primary_scope_matches"],
+                                      out["independent_report_pairs"], strict=True):
+        fresh = {i for i, entry in timing.items() if entry["state"] == "fresh"}
+        current_primary.append({i: scope for i, scope in scopes.items() if i in fresh})
+        current_pairs.append([pair for pair in pairs if fresh.issuperset(pair)])
     out["claim_decisions"] = _web.claim_decisions(
-        out["claim_candidates"], out["claim_assessments"], out["primary_scope_matches"],
-        out["independent_report_pairs"])
+        out["claim_candidates"], out["claim_assessments"], current_primary, current_pairs)
     return out, used
 
 

@@ -504,6 +504,49 @@ def _event_date(text: str) -> datetime.date | None:
         return None
 
 
+def claim_freshness(candidates: list[dict], assessments: list[list[dict]],
+                    evidence: list[dict]) -> list[dict]:
+    """Evaluate current Kraken quotes at one instant, independently for each read."""
+    now = datetime.datetime.fromtimestamp(_wall(), datetime.timezone.utc)
+    results = []
+    for claim, records in zip(candidates, assessments, strict=True):
+        reads = {i: {"state": "unknown", "age_seconds": None} for i in claim["evidence_indices"]}
+        results.append(reads)
+        fact = " ".join(claim["text"].split())
+        if not fact.startswith("Kraken displayed "):
+            continue
+        price = KRAKEN_PRICE.fullmatch(fact)
+        observed = None
+        if price and price[1] != price[2] and price[3].strip("0."):
+            try:
+                observed = datetime.datetime.fromisoformat(price[4])
+            except ValueError:
+                pass
+        for row in records:
+            if row["status"] != "supports" or " ".join(row["excerpt"].split()) != fact:
+                continue
+            for i in row["evidence_indices"]:
+                if i not in reads:
+                    continue
+                timing = reads[i]
+                retrieved = evidence[i].get("retrieved_at")
+                if " at " not in fact or retrieved is None:
+                    timing["state"] = "undated"
+                    continue
+                timing["state"] = "unreliable"
+                if observed is None or not isinstance(retrieved, str) or not retrieved.endswith("Z"):
+                    continue
+                try:
+                    downloaded = datetime.datetime.fromisoformat(retrieved)
+                except ValueError:
+                    continue
+                if not observed <= downloaded <= now:
+                    continue
+                age = (now - observed).total_seconds()
+                timing.update(state="fresh" if age <= 300 else "stale", age_seconds=age)
+    return results
+
+
 def claim_decisions(candidates: list[dict], assessments: list[list[dict]],
                     primary: list[dict], independent: list[list[list[int]]]) -> list[dict]:
     """Apply conflict precedence without discarding the underlying evidence."""

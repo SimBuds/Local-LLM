@@ -98,7 +98,9 @@ Phase 43 keeps three separate values on each successful page read.
 
 Publication metadata is untrusted. An article's publication time alone
 cannot establish when an event occurred or a price was observed.
-Subject-specific freshness rules and Eastern time display remain pending.
+The [evidence freshness policy](#evidence-freshness-policy) defines which
+time matters for each subject. Current Kraken quotes have an internal
+freshness check. Eastern display remains pending.
 
 The internal `sources` result groups URLs into `opened` and `search_only`
 in first-seen order within each group. A successful page read contributes
@@ -432,6 +434,77 @@ dates and multiple four-digit years leave the assessment unchanged.
 This narrow check cannot resolve general time ranges, time zones or
 event identity. Those comparisons still depend on the assessor.
 Decisions remain provisional and do not change public answers.
+
+### Evidence freshness policy
+
+Phase 44 defines the policy. Phase 45 applies it to current Kraken quotes.
+For each claim, compare each source's relevant timestamp with the same
+answer time in UTC. Accept elapsed ages from zero through the limit,
+inclusive. Use a shorter window when the user requests one. For example,
+a quote exactly five minutes old meets the default age limit. One second
+later it is stale, even if the page was downloaded just now.
+
+| Subject | Maximum age | Required evidence |
+|---|---|---|
+| Cryptocurrency price | 5 minutes | Observation time for the quoted pair and venue |
+| Live sports score | 2 minutes | Score update time for the identified game while live |
+| Pregame odds | 10 minutes | Each bookmaker's update for that market, only before game start |
+| In-play odds | 2 minutes | Each bookmaker's update for that market during verified live play |
+| Current news | 24 hours | Article publication time for the relevant report |
+| General trends | 7 days | End of the period covered by the data |
+| Final sports score | No expiry | Verified completion and the exact game, including which meeting of the teams |
+| Historical research | No expiry | Evidence covering the requested historical period |
+
+Evaluate the requested timeframe first. A historical price can answer
+a question about that date. It cannot establish the current price.
+For "latest", require evidence of ordering as well as recency. A recent
+article about an older dataset cannot reset the age of that dataset.
+At game start, pregame prices cease to qualify. A scheduled start alone
+cannot establish live play. Only a verified final result qualifies for
+the final-score exception.
+
+**Effect on answers.** Show stale evidence as dated context with an
+explicit age warning beside the claim. Label missing dates as undated.
+Flag future or ambiguous timestamps as unreliable. None can support
+current confirmation. An unknown subject has no default freshness
+allowance. Both members of a corroborating pair must qualify separately.
+Preserve conflict precedence for incompatible accounts of the same
+observation. Changes between different observation times alone do not
+establish a conflict. Freshness never grants authority or independence.
+
+Use Eastern local dates for calendar requests such as "today" and show
+times with the applicable EST or EDT designation. Measure elapsed age
+in UTC even across daylight saving changes. Keep retrieval time and cache
+age visible as separate context. Neither substitutes for a missing source
+timestamp. Reusing a cached page does not reset the age of its facts.
+Keep the one-hour web cache policy. A freshness check never initiates
+another request, spends API credits or sends private context externally.
+
+**Current Kraken quotes.** After assessment, `claim_freshness` records
+one map per claim, keyed by cited read index. Each entry has a `state`
+and `age_seconds`. Compare the timestamp in the strict Kraken claim
+with one UTC answer time for the turn. The checked supporting excerpt
+must match the claim after whitespace normalization. For each read,
+require observation time ≤ retrieval time ≤ answer time. Do not use
+page publication or cache age to calculate quote age.
+
+A valid observation is `fresh` through 300 seconds and `stale` beyond
+that, before rounding. Missing timing is `undated`, malformed or
+inconsistent timing is `unreliable`, and unsupported subjects or
+unmatched evidence are `unknown`. Only fresh reads qualify for a
+positive internal decision. Both reads in a pair must qualify.
+Preserve all raw scope matches, pairs and evidence, including opposing
+reads. Conflict precedence still applies. These provisional checks do
+not change public answers or establish historical, latest or shorter
+user-requested windows.
+
+**Implementation gaps.** Page evidence already carries `published_at`
+and `retrieved_at`. The strict Kraken claim includes an observation time.
+The current final-score syntax alone cannot distinguish rematches.
+Native sports integration must preserve event identity, completion,
+score and bookmaker update times separately from scheduled start.
+Trend evidence needs the actual reporting period. Until those inputs
+are established, leave the corresponding current claims unverified.
 
 ### Reuse and gaps
 

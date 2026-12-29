@@ -116,6 +116,39 @@ class PublisherTests(unittest.TestCase):
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
 
+    def test_claim_freshness_uses_quote_time_at_full_precision(self):
+        fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
+        claim = dict(text=fact, evidence_indices=[0, 1])
+        row = dict(status="supports", excerpt=fact, evidence_indices=[0, 1])
+        evidence = [dict(retrieved_at="2027-01-15T08:00:00Z", cache_age_seconds=120),
+                    dict(retrieved_at="2027-01-15T07:59:59Z")]
+        for age, state in [(0, "fresh"), (120, "fresh"), (300, "fresh"), (300.000001, "stale")]:
+            with self.subTest(age=age), mock.patch.object(web, "_wall", return_value=1800000000 + age) as wall:
+                result = web.claim_freshness([claim, claim], [[row], [row]], evidence)
+                wall.assert_called_once()
+                self.assertEqual(result, [{0: dict(state=state, age_seconds=age),
+                                           1: dict(state="unreliable", age_seconds=None)}] * 2)
+
+    def test_claim_freshness_rejects_missing_or_inconsistent_evidence(self):
+        fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
+        now = "2027-01-15T08:00:00Z"
+        later = "2027-01-15T08:00:01Z"
+        for text, excerpt, retrieved, state in [
+            (fact, fact, None, "undated"), (fact, fact, "bad", "unreliable"),
+            (fact, fact, later, "unreliable"), (fact, fact, now[:-1], "unreliable"),
+            (fact, fact.replace("100", "101"), now, "unknown"),
+            (fact.replace(now, later), fact.replace(now, later), now, "unreliable"),
+            (fact.replace("01-15", "02-30"), fact.replace("01-15", "02-30"), now, "unreliable"),
+            ("Kraken displayed BTC/USD 100", "Kraken displayed BTC/USD 100", now, "undated"),
+            ("NFL final: Hawks 21, Bears 7", "NFL final: Hawks 21, Bears 7", now, "unknown"),
+            ("News", "News", now, "unknown"),
+        ]:
+            with self.subTest(text=text, retrieved=retrieved), mock.patch.object(web, "_wall", return_value=1800000000):
+                claim = dict(text=text, evidence_indices=[0])
+                row = dict(status="supports", excerpt=excerpt, evidence_indices=[0])
+                self.assertEqual(web.claim_freshness([claim], [[row]], [dict(retrieved_at=retrieved)]),
+                                 [{0: dict(state=state, age_seconds=None)}])
+
     def test_claim_decisions_ignore_only_clear_different_day_opposition(self):
         claim = dict(text="the bridge reopened on December 12, 2026", evidence_indices=[0, 1, 2])
         support = dict(status="supports", excerpt=claim["text"], evidence_indices=[0])
