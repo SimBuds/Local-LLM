@@ -542,6 +542,11 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     out["claim_assessments"] = _assess_claims(model, out["claim_candidates"], evidence, n_ctx, deadline)
     out["primary_scope_matches"] = _web.primary_scope_matches(
         out["claim_candidates"], out["claim_assessments"], out["publishers_by_read"])
+    out["independent_report_pairs"] = _web.independent_report_pairs(
+        out["claim_candidates"], out["claim_assessments"], out["evidence_groups"], out["publishers_by_read"])
+    out["claim_decisions"] = _web.claim_decisions(
+        out["claim_candidates"], out["claim_assessments"], out["primary_scope_matches"],
+        out["independent_report_pairs"])
     return out, used
 
 

@@ -116,6 +116,114 @@ class PublisherTests(unittest.TestCase):
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
 
+    def test_claim_decisions_ignore_only_clear_different_day_opposition(self):
+        claim = dict(text="the bridge reopened on December 12, 2026", evidence_indices=[0, 1, 2])
+        support = dict(status="supports", excerpt=claim["text"], evidence_indices=[0])
+        other = dict(status="contradicts", excerpt="The bridge remained closed throughout December 10, 2026.",
+                     evidence_indices=[1])
+        same = dict(status="contradicts", excerpt="The bridge remained closed on 2026-12-12.",
+                    evidence_indices=[2])
+        for rows, opposing in [
+            ([other], []), ([other, same], [2]),
+            ([dict(other, excerpt="Closed on 2026-12-11.")], []),
+            ([dict(other, excerpt="Closed on December 12, 2026.")], [1]),
+            ([dict(other, excerpt="Closed on February 30, 2026.")], [1]),
+            ([dict(other, excerpt="Closed indefinitely.")], [1]),
+            ([dict(other, excerpt="Closed on December 10, 2026. Still closed on December 12, 2026.")], [1]),
+            ([dict(other, excerpt="Closed on December 10, 2026 through December 13, 2026.")], [1]),
+            ([dict(other, excerpt="Closed since December 10, 2026.")], [1]),
+        ]:
+            with self.subTest(rows=rows):
+                decision = web.claim_decisions([claim], [[support, *rows]], [{}], [[]])
+                self.assertEqual(decision, [dict(outcome="conflicting" if opposing else "unverified",
+                                                 supporting_reads=[0], contradicting_reads=opposing)])
+        self.assertEqual(other["status"], "contradicts")
+
+    def test_claim_decisions_prioritize_unregistered_opposition(self):
+        claim = {"evidence_indices": [2, 0, 1, 2]}
+        support = dict(status="supports", excerpt="Open", evidence_indices=[0, 2])
+        opposed = dict(status="contradicts", excerpt="Closed", evidence_indices=[1])
+        primary = {0: "nfl-final-scores"}
+        pairs = [[2, 0]]
+        for matches, reports, expected in [
+            ({}, [], "unverified"), (primary, [], "primary"),
+            ({}, pairs, "independent"), (primary, pairs, "primary"),
+        ]:
+            with self.subTest(expected=expected):
+                results = web.claim_decisions(
+                    [claim, claim], [[support, opposed], [support]],
+                    [matches, matches], [reports, reports])
+                self.assertEqual(results, [
+                    dict(outcome="conflicting", supporting_reads=[2, 0], contradicting_reads=[1]),
+                    dict(outcome=expected, supporting_reads=[2, 0], contradicting_reads=[]),
+                ])
+        self.assertEqual(web.claim_decisions([claim], [[opposed]], [{}], [[]]),
+                         [dict(outcome="conflicting", supporting_reads=[], contradicting_reads=[1])])
+
+    def test_claim_decisions_ignore_unchecked_weak_and_uncited_evidence(self):
+        rows = [
+            dict(status="unchecked", excerpt="", evidence_indices=[0]),
+            dict(status="insufficient", excerpt="", evidence_indices=[1]),
+            dict(status="contradicts", excerpt="  ", evidence_indices=[2]),
+            dict(status="contradicts", excerpt="Other event", evidence_indices=[3]),
+            dict(status="supports", excerpt="", evidence_indices=[4]),
+        ]
+        empty = dict(outcome="unverified", supporting_reads=[], contradicting_reads=[])
+        self.assertEqual(web.claim_decisions(
+            [{"evidence_indices": [0, 1, 2, 4]}, {"evidence_indices": []}],
+            [rows, []], [{}, {}], [[], []]), [empty, empty])
+        self.assertEqual(web.claim_decisions([], [], [], []), [])
+
+    def test_independent_reports_follow_citation_order_and_duplicate_groups(self):
+        fact = "the bridge reopened"
+        ap = dict(publisher_id="ap", editorial_group="associated-press")
+        guardian = dict(publisher_id="guardian", editorial_group="guardian-media-group")
+        pubs = {0: ap, 1: guardian, 2: ap}
+        records = [
+            dict(evidence_indices=[i], status="supports", origin_role="firsthand", excerpt=fact,
+                 origin_excerpt=f"Reporters for {name} independently observed that {fact}.")
+            for i, name in enumerate(["The Associated Press", "The Guardian", "The Associated Press"])
+        ]
+        claim = dict(text=fact, evidence_indices=[0, 1, 2])
+        groups = [[0, 2], [1]]
+        for order, expected in [([0, 1, 2], [[0, 1]]), ([1, 2, 0], [[1, 2]]),
+                                ([0, 2], []), ([0], []), ([], [])]:
+            with self.subTest(order=order):
+                self.assertEqual(web.independent_report_pairs(
+                    [dict(claim, evidence_indices=order), dict(claim, text="a different fact")],
+                    [records, records], [groups, groups], pubs), [expected, []])
+        self.assertEqual(web.independent_report_pairs([claim], [records], [[[0, 2, 1]]], pubs), [[]])
+        self.assertEqual(web.independent_report_pairs([], [], [], {}), [])
+
+    def test_independent_reports_require_distinct_explicit_observations(self):
+        fact = "the bridge reopened"
+        claim = dict(text=fact, evidence_indices=[0, 1])
+        first = dict(evidence_indices=[0], status="supports", origin_role="firsthand", excerpt=fact,
+                     origin_excerpt="Reporters for The Associated Press independently observed that the bridge reopened.")
+        second = dict(first, evidence_indices=[1],
+                      origin_excerpt="Reporters for The Guardian independently observed that the bridge reopened.")
+        ap = dict(publisher_id="ap", editorial_group="associated-press")
+        guardian = dict(publisher_id="guardian", editorial_group="guardian-media-group")
+        for publisher in [ap, dict(guardian, editorial_group=ap["editorial_group"]),
+                          dict(guardian, publisher_id="other"), None]:
+            pubs = {0: ap, 1: publisher} if publisher else {0: ap}
+            self.assertEqual(web.independent_report_pairs(
+                [claim], [[first, second]], [[[0], [1]]], pubs), [[]])
+        for change in [
+            dict(status="contradicts"), dict(status="insufficient"), dict(status="unchecked"),
+            dict(origin_role="unknown"), dict(origin_role="attributed"), dict(excerpt="the bridge"),
+            dict(excerpt=""), dict(origin_excerpt=""), dict(origin_excerpt=first["origin_excerpt"]),
+            dict(origin_excerpt="We independently observed that the bridge reopened."),
+            dict(origin_excerpt="The Guardian and AP jointly observed that the bridge reopened."),
+            dict(origin_excerpt="The Guardian cites a study showing the bridge reopened."),
+            dict(origin_excerpt="According to AP, the bridge is open again."),
+            dict(origin_excerpt=second["origin_excerpt"].replace("reopened", "closed")),
+            dict(origin_excerpt=second["origin_excerpt"] + " Source: AP."),
+        ]:
+            with self.subTest(change=change):
+                self.assertEqual(web.independent_report_pairs(
+                    [claim], [[first, dict(second, **change)]], [[[0], [1]]], {0: ap, 1: guardian}), [[]])
+
     def test_primary_scope_matches_each_claim_and_read(self):
         games = [
             ("NFL", "nfl-final-scores"),
@@ -943,6 +1051,44 @@ class CacheTests(WebCase):
         first, rest = text.split("\n", 1)
         return f"{first}\n{self.SAVED.format(ago)}\n{rest}"
 
+    def test_publication_time_survives_cache_hits_until_refetch(self):
+        body = (b'<head><meta property="article:published_time" content="2026-12-12T00:15:00+02:00">'
+                b'<meta property="ARTICLE:PUBLISHED_TIME" content="2026-12-11T22:15:00Z"></head>News')
+        url = self.site.page("/article", body)
+        evidence = []
+        for age in (None, 0, 300):
+            self.wall += age or 0
+            text, _ = web.read_page(url, evidence=evidence)
+            self.assertEqual(evidence[-1]["published_at"], "2026-12-11T22:15:00Z")
+            self.assertEqual(evidence[-1]["retrieved_at"], "2033-05-18T03:33:20Z")
+            self.assertEqual(evidence[-1]["cache_age_seconds"], age)
+            self.assertNotIn("2026", text)
+        self.wall += web.CACHE_TTL - 300
+        self.site.page("/article", b"New version", kind="text/plain")
+        web.read_page(url, evidence=evidence)
+        self.assertEqual(evidence[-1]["retrieved_at"], "2033-05-18T04:33:20Z")
+        self.assertIsNone(evidence[-1]["published_at"])
+        self.assertIsNone(evidence[-1]["cache_age_seconds"])
+
+    def test_publication_time_rejects_ambiguous_hidden_or_future_metadata(self):
+        tag = '<meta property="article:published_time" content="{}">'
+        good = tag.format("2026-12-12T01:00:00Z")
+        cases = [tag.format(value) for value in (
+            "", "garbage", "2026-12-12", "2026-12-12T01:00:00", "2026-02-30T01:00:00Z",
+            "2033-05-18T03:33:21Z", "2026-01-01T01:00:00+00:99", "0001-01-01T00:00:00+02:00")]
+        cases.extend([good + tag.format("2026-12-13T01:00:00Z"), good + tag.format("bad"),
+                      good.replace("published_time", "modified_time"), "<template>" + good + "</template>",
+                      "</head><body>" + good, good.replace("content=", 'content="bad" content=')])
+        for i, markup in enumerate(cases):
+            with self.subTest(markup=markup):
+                self.wall = 2_000_000_000.0
+                evidence = []
+                url = self.site.page(f"/article{i}", ("<head>" + markup + "</head>News").encode())
+                web.read_page(url, evidence=evidence)
+                self.wall += 2
+                web.read_page(url, evidence=evidence)
+                self.assertEqual([event["published_at"] for event in evidence], [None, None])
+
     def test_evidence_tracks_redirect_and_cache_age_with_bounded_text(self):
         old = self.site.page("/old", b"", status=302, Location="/new")
         new = self.site.page("/new", b"x" * web.TEXT_MAX + b"hidden", kind="text/plain")
@@ -951,6 +1097,7 @@ class CacheTests(WebCase):
             self.wall += age or 0
             text, _ = web.read_page(old, evidence=evidence)
             self.assertEqual(evidence[-1], {"tool": "read_page", "requested": old, "final": new,
+                                           "retrieved_at": "2033-05-18T03:33:20Z", "published_at": None,
                                            "cache_age_seconds": age, "text": "x" * web.TEXT_MAX})
             self.assertIn(evidence[-1]["text"], text)
         self.assertEqual(len(evidence), 3)
@@ -1077,9 +1224,11 @@ class CacheTests(WebCase):
         blocker = self.cache.parent / "a-file"
         blocker.write_text("not a folder")
         with mock.patch.object(web, "CACHE_DIR", blocker / "pages"):
+            evidence = []
             for _ in range(2):
-                self.assertTrue(web.read_page(self.site.page("/herons"))[0]
+                self.assertTrue(web.read_page(self.site.page("/herons"), evidence=evidence)[0]
                                 .startswith("Page text from"))
+                self.assertEqual(evidence[-1]["retrieved_at"], "2033-05-18T03:33:20Z")
         self.assertEqual(self.paths(), ["/robots.txt", "/herons", "/herons"])
 
     def test_the_folder_and_the_file_are_private_to_the_user(self):
@@ -1173,9 +1322,11 @@ class AgentWiringTests(WebCase):
                 contextlib.redirect_stderr(io.StringIO()) as err:
             out, used = cli.run_turn("lite", False, "hi", [], self.ws, 131072, True, True)
         self.assertEqual(out["evidence"], [{"tool": "read_page", "requested": url, "final": url,
+                                           "retrieved_at": "2033-05-18T03:33:20Z", "published_at": None,
                                            "cache_age_seconds": None,
                                            "text": "private excerpt https://fake.example/"}])
         self.assertNotIn("private excerpt", json.dumps(used) + err.getvalue())
+        self.assertNotIn("2033-05-18", json.dumps([used, out["messages"]]) + err.getvalue())
 
     def test_the_model_is_offered_read_page_only_when_pages_are_on(self):
         names = lambda chat: [t["function"]["name"] for t in chat.call_args.kwargs["tools"]]

@@ -72,12 +72,33 @@ queries can leave the machine and sites see the contact address.
 
 Each `run_turn` result carries its own ordered `evidence` list in memory.
 Search records the URLs in the displayed results, including duplicates.
-A successful page read records the requested and final addresses, cache
-age in seconds (null for a fresh fetch) and the page text up to the
+A successful page read records the requested and final addresses,
+timing evidence and the page text up to the
 model's limit. The generated truncation notice is excluded. Failed calls,
 empty results and links embedded in snippets supply no source entries.
 The list stays separate from tool activity, conversation messages and the
 Hub reply. The existing page cache and tool messages are unchanged.
+
+Phase 43 keeps three separate values on each successful page read.
+
+- `retrieved_at` records download completion in UTC using ISO 8601
+  with a trailing `Z`. It remains available if the cache write fails.
+  Cache hits use the stored file's modification time. New writes set
+  it to download completion. Older files approximate retrieval with
+  their original save time.
+- `cache_age_seconds` is null for a fresh fetch. A cache hit can be
+  zero seconds old. Future files and files at least one hour old are
+  ineligible for reuse.
+- `published_at` records a publisher declaration in UTC. Only explicit
+  `article:published_time` meta properties in the HTML head qualify.
+  Require a date and time with a timezone. Repeated declarations must
+  resolve to the same instant. Missing, ambiguous, invalid or later
+  than retrieval means null, even when a cached page is read later.
+  Modification headers and dates in visible prose supply no fallback.
+
+Publication metadata is untrusted. An article's publication time alone
+cannot establish when an event occurred or a price was observed.
+Subject-specific freshness rules and Eastern time display remain pending.
 
 The internal `sources` result groups URLs into `opened` and `search_only`
 in first-seen order within each group. A successful page read contributes
@@ -359,6 +380,27 @@ study do not independently corroborate its findings, even when they
 use different words. If ownership or reporting origin is unknown,
 keep the citation available without counting it as independent evidence.
 
+Phase 41 records candidate pairs internally in `independent_report_pairs`.
+Each claim gets a list of read-index pairs in citation order. Only the
+first qualifying read in each duplicate group participates. Both reads
+must support the claim, belong to different reviewed editorial groups
+and have checked firsthand excerpts. Only AP and The Guardian qualify
+in this first version.
+
+For example, take the fictional claim "the bridge reopened". Each
+origin excerpt must use the form "Reporters for The Associated Press
+independently observed that the bridge reopened." The Guardian's page
+must use its own name in the same form. The support excerpt must contain
+exactly the claim or that whole statement. Whitespace and a final period
+can vary. Generic first-person wording, attributed accounts and
+paraphrases do not qualify. The matcher also excludes sentence breaks
+and selected attribution cues in the claim.
+
+This narrow check can miss genuine independent reporting. It checks
+what each excerpt says and cannot establish whether the outlet's account
+is accurate or whether surrounding text qualifies the observation.
+The pairs are internal evidence only. They do not change answer labels.
+
 **Decision order.** Compare the same subject, timeframe and scope.
 A different reporting period alone does not establish a contradiction.
 Apply the first matching row. A model's verdict or a page's claim of
@@ -371,13 +413,25 @@ authority cannot grant trust.
 | Two qualifying independent secondary reports | Confirmed | Cite both reports and identify their separate origins. |
 | Anything less, including one report repeated across outlets | Unverified | Show the available evidence and explain what is missing. |
 
-An unchecked or insufficient assessment supplies no support. It does
-not establish a contradiction. Today's `evidence_groups` can identify
-exact copies and repeated reads. The excerpts in `claim_assessments`
-can point to a common origin. The registry supplies reviewed identity and
-scope metadata only. Checking independent reporting origins and
-resolving conflicts remain necessary before the agent can
-apply the table to public answers.
+Phase 42 records one internal `claim_decisions` entry per candidate.
+Each entry keeps distinct `supporting_reads` and `contradicting_reads`
+in citation order. A checked contradiction from any cited page, including
+an unregistered publisher, gives `conflicting` even without supporting
+evidence. Otherwise the first qualifying outcome wins in order of
+`primary`, `independent` and `unverified`. Unchecked and insufficient
+assessments contribute to neither list. Raw assessments, primary
+matches and reporting pairs remain available for inspection.
+
+The local assessor can mistake a difference in dates for a conflict.
+For example, a closure on December 10 does not contradict a reopening
+on December 12. The decision step excludes an opposing excerpt when
+it and the claim end in different explicit days. Both must end in
+`on` or `throughout` followed by a full date such as `December 12, 2026`
+or `2026-12-12`, with an optional final period. Missing or invalid
+dates and multiple four-digit years leave the assessment unchanged.
+This narrow check cannot resolve general time ranges, time zones or
+event identity. Those comparisons still depend on the assessor.
+Decisions remain provisional and do not change public answers.
 
 ### Reuse and gaps
 
