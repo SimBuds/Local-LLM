@@ -1128,7 +1128,7 @@ repos, and one ended in a colon with no template after it.)
     unsloth UD-Q4_K_M release of 2026-12-07 were also pinned at 40.
   - `qwen4` loads a vision projector kept on the CPU with
     `no-mmproj-offload = true`, by Casey's decision of 2026-12-07, so
-    Auto-Agent's Hermes bot can read photos under the name it already calls.
+    Auto-Agent's former Hermes bot could read photos using the same model name.
     On the GPU the projector took about 1.3 GB of VRAM, which 40 does not
     have. Moving it to the GPU needs Casey's approval, a refit and a new spike
     test.
@@ -1219,9 +1219,9 @@ repos, and one ended in a colon with no template after it.)
   also serves `qwen4` since that day. Casey kept the names as they are: `qwen`
   stays on the Qwen3.6 file, and no app called `qwen4` then, so it was not a
   contract name. (2026-12-04)
-  `qwen4` is a contract name since 2026-12-07, by Casey's decision. Auto-Agent's
-  Hermes bot is pinned to it from a QEMU guest and sends it photos, so the name,
-  the model behind it and its vision projector are covered by this lock, and
+  `qwen4` is a contract name since 2026-12-07, by Casey's decision. Auto-Agent
+  is retired and its QEMU guest is gone. The lock still covers the name,
+  the model behind it and its vision projector, and
   `add-model` refuses the name. Before that day nothing here would have flagged
   a rename or removal that broke the bot. (2026-12-07)
   `rana` is a contract name since 2026-12-26, by Casey's decision. The Hub in

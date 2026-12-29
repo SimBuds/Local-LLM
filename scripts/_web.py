@@ -24,6 +24,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import http.client
 import ipaddress
@@ -181,6 +182,56 @@ def publishers_by_read(candidates: list[dict], evidence: list[dict]) -> dict:
         if authority.isascii() and authority.lower() in (host, host + ":443") and host in hosts:
             matches[i] = hosts[host]
     return matches
+
+
+FINAL_SCOPES = {
+    "NFL": "nfl-final-scores",
+    "NBA": "nba-final-scores",
+    "NCAA FBS football": "ncaa-fbs-final-scores",
+    "NCAA Division I men's basketball": "ncaa-mens-d1-basketball-final-scores",
+}
+TEAM = r"[A-Z][A-Za-z'-]*(?: [A-Z][A-Za-z'-]*){0,5}"
+FINAL_SCORE = re.compile(
+    rf"(.+?) final: ({TEAM}) (?:0|[1-9][0-9]{{0,2}}), ({TEAM}) (?:0|[1-9][0-9]{{0,2}})"
+)
+KRAKEN_PRICE = re.compile(
+    r"Kraken displayed ([A-Z][A-Z0-9]{1,9})/([A-Z][A-Z0-9]{1,9}) "
+    r"((?:0|[1-9][0-9]*)(?:\.[0-9]+)?) at ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"
+)
+
+
+def primary_scope_matches(candidates: list[dict], assessments: list[list[dict]],
+                          publishers: dict) -> list[dict]:
+    """Identify narrow scope matches per cited read, without confirming claims."""
+    results = []
+    for claim, records in zip(candidates, assessments, strict=True):
+        matches = {}
+        results.append(matches)
+        fact = " ".join(claim["text"].split())
+        if game := FINAL_SCORE.fullmatch(fact):
+            scope = FINAL_SCOPES.get(game[1])
+            if not scope or game[2].casefold() == game[3].casefold():
+                continue
+        elif price := KRAKEN_PRICE.fullmatch(fact):
+            if price[1] == price[2] or not price[3].strip("0."):
+                continue
+            try:
+                datetime.datetime.fromisoformat(price[4])
+            except ValueError:
+                continue
+            scope = "kraken-displayed-prices"
+        else:
+            continue
+        for record in records:
+            if (record["status"] != "supports" or record["origin_role"] != "firsthand"
+                    or not record["origin_excerpt"] or " ".join(record["excerpt"].split()) != fact):
+                continue
+            # Copies share an assessment but never inherit the original host's scopes.
+            for index in record["evidence_indices"]:
+                publisher = publishers.get(index)
+                if publisher and scope in publisher["primary_scopes"]:
+                    matches[index] = scope
+    return results
 
 
 def group_sources(evidence: list[dict]) -> dict[str, list[str]]:

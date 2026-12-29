@@ -218,9 +218,9 @@ The signed-in Library can browse the workspace read-only.
 ### Direction and scope
 
 Keep this loop, llama.cpp, bubblewrap and SearXNG. Use only the Python
-standard library for new agent code. Auto-Agent served its purpose. Its
-source at `e4b48fe` supplies tested logic and examples. The native agent
-must run independently of Hermes, its plugins, Telegram and the Debian VM.
+standard library for new agent code. Auto-Agent is retired and its
+Debian VM has been removed. Its source at `e4b48fe` remains a reference.
+The native agent runs independently of Hermes, its plugins and Telegram.
 
 Keep `rana` as the Studio prompt specialist and preserve the Hub's model
 preferences. `qwen4`, `qwen`, `gemma` and `lite` remain general-purpose
@@ -232,7 +232,6 @@ Public research includes sports odds, scores and crypto prices. Personal
 bet and financial tracking, holdings, positions, settlements and CSV
 migration are out of scope. Leave private trackers and guest data alone.
 Never log into financial accounts or place bets, orders, trades or transfers.
-VM retirement requires separate approval after verification.
 
 ### Delivery order and acceptance criteria
 
@@ -292,8 +291,46 @@ Each area may take several phases.
 ### Claim confirmation policy
 
 Phase 37 defines the decision rules for each claim. Phase 38 adds the
-local registry in `publishers.json`. It starts empty. The agent keeps
+local registry in `publishers.json`. Phase 39 supplies the first entries.
+The agent keeps
 matches and assessments internal. Public outcome labels are pending.
+
+**Registry review, 2026-12-28.** Each link below uses the exact approved
+host. The scopes limit claim checks. A host match alone says
+nothing about which sport, competition or price a page covers.
+
+| Publisher | Primary scope and evidence |
+|---|---|
+| [NFL](https://www.nfl.com/scores/) | `nfl-final-scores` for NFL final scores |
+| [NBA](https://www.nba.com/games) | `nba-final-scores` for NBA final scores |
+| NCAA | `ncaa-fbs-final-scores` for [FBS football](https://www.ncaa.com/scoreboard/football/fbs) and `ncaa-mens-d1-basketball-final-scores` for [Division I men's basketball](https://www.ncaa.com/scoreboard/basketball-men/d1) only. Both share one publisher. |
+| [Kraken](https://www.kraken.com/prices/bitcoin) | `kraken-displayed-prices` for the price Kraken displayed for a specific pair and time. No market-wide authority. [Payward group](https://www.kraken.com/legal). |
+| [The Odds API](https://the-odds-api.com/terms-and-conditions.html) | None. It aggregates bookmaker data. |
+| [AP News](https://apnews.com/) | None. Check original reporting by [The Associated Press](https://www.ap.org/) per claim. |
+| [The Guardian](https://www.theguardian.com/about) | None. [Guardian Media Group](https://www.theguardian.com/about) coverage may reuse wire reporting. |
+
+In-progress games, predictions and odds fall outside all final-score
+scopes. Pages on the NCAA host about other divisions or sports still
+match the publisher. Phase 40 checks scope separately for each cited destination.
+
+**Internal scope matches.** `primary_scope_matches` has one map per
+candidate claim. Each map links qualifying read indices to scope IDs.
+An empty map means no qualifying match. Identical texts can share an
+assessment, but each destination must carry the relevant primary scope.
+The assessment must support the whole claim and include a checked
+firsthand origin excerpt. After whitespace normalization the claim must
+equal the entire checked support excerpt in one of these strict formats.
+
+- `NFL final: Hawks 21, Bears 7` illustrates the score syntax. The other
+  league labels are `NBA`, `NCAA FBS football` and
+  `NCAA Division I men's basketball`. Require distinct team names and
+  integer scores. This checks format, not team membership.
+- `Kraken displayed BTC/USD 100 at 2026-12-28T12:30:00Z` illustrates
+  distinct asset symbols, a positive amount and a UTC timestamp.
+
+These examples are fictional. Extra punctuation, longer excerpts and
+paraphrases can leave valid facts unmatched. No extra search or model
+call follows. A match alone cannot establish freshness or resolve conflicts.
 
 For completed research turns with cited reads, `publishers_by_read`
 maps evidence indices to reviewed publisher IDs, editorial groups and
@@ -338,8 +375,8 @@ An unchecked or insufficient assessment supplies no support. It does
 not establish a contradiction. Today's `evidence_groups` can identify
 exact copies and repeated reads. The excerpts in `claim_assessments`
 can point to a common origin. The registry supplies reviewed identity and
-scope metadata only. Matching a claim to a scope, checking independent
-origins and resolving conflicts remain necessary before the agent can
+scope metadata only. Checking independent reporting origins and
+resolving conflicts remain necessary before the agent can
 apply the table to public answers.
 
 ### Reuse and gaps
@@ -349,7 +386,14 @@ apply the table to public answers.
   Adapt the useful research rules from `hermes-config/SOUL.md` into
   `eval/prompts/` alongside the existing agent instructions.
 - `aa_research/odds_collect.py` retains validation, caching, retry and
-  quota logic. Auto-Agent retired chat and scheduled odds integration.
+  quota logic. The retired Auto-Agent source remains available for review.
+  Casey reports existing access to The Odds API. The source
+  lives under `~/Apps/Auto-Agent/hermes-plugin/`. Adapt it locally without
+  a runtime dependency on that repo. Start with the [provider keys](https://the-odds-api.com/sports-odds-data/sports-apis.html)
+  `americanfootball_nfl`, `americanfootball_ncaaf`, `basketball_nba` and
+  `basketball_ncaab`. Verify college events meet the FBS or men's Division I
+  restriction before presenting them. Keep authenticated API access
+  separate from web page publisher matching.
   Native bindings and a crypto adapter are new work. The collector's
   six-hour cache, ten-minute refresh minimum and 25-credit reserve are
   reference defaults. Check remaining allowance against request cost
@@ -377,7 +421,7 @@ apply the table to public answers.
 | `~/.local/share/local-llm-agent/` | Reserved for memory, jobs, confirmations and quota state. Reject overlapping workspaces. Keep future data across restarts and cache cleanup. |
 | `~/.cache/local-llm-agent/pages` and future API responses | Disposable caches outside the workspace. Keep quota state separate. |
 | Credentials | Secret store or scoped environment outside model access. Never expose provider keys to prompts, sandbox helpers, reports or notifications. |
-| Guest data | Snapshot rollback or rebuild can discard changes. No bulk transfer or deletion is planned. |
+| Guest data | The Auto-Agent VM is gone. No native feature depends on guest storage. |
 
 Before enabling memory recall, decide what may enter web-enabled turns.
 Before scheduling, choose initial jobs, time zone, daylight saving and
@@ -488,7 +532,7 @@ new builder was silently ignored until someone edited it.
 |---|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M` with `mtp-google_gemma-4-26B-A4B-it-Q4_0` | 26B A4B MoE at Q4_K_M since 2026-11-20, with MTP from a separate file since 2026-12-10. It replaced the QAT Q4_0 file from the Ollama era, which crashed with Xid 31 far more often than the Q4_K_M models. |
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M` with `mtp-Qwen4-35B-A3B-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-10 in dealignai's edit with the refusals removed, by Casey's decision. It replaced OpenUncensored's edit of 2026-12-09. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The model Auto-Agent's Hermes bot is pinned to, and the first with a vision projector (2026-12-07). It holds about 19.7 GiB of RAM, so RAM is its tighter limit. |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M` with `mtp-Qwen4-35B-A3B-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-10 in dealignai's edit with the refusals removed, by Casey's decision. It replaced OpenUncensored's edit of 2026-12-09. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The first model with a vision projector (2026-12-07). It holds about 19.7 GiB of RAM, so RAM is its tighter limit. |
 | `lite` | `qwen3.5-9b-mtp` | Dense 9B. Speed anchor and third judge. |
 | `rana` | `qwen35-9b-heretic-forge-Q4_K_M` | The Hub's preferred chat model. Casey chose Heretic Forge on 2026-12-27 with MTP off and full GPU despite the risk of image failures under heavy GPU use. |
 
@@ -549,8 +593,7 @@ repos, not a local edit.
 
 - `POST http://localhost:8080/v1/chat/completions`, OpenAI format.
 - `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use, or
-  `qwen4`, which Auto-Agent's Hermes bot is pinned to (a contract name since
-  2026-12-07), or `rana`, the Hub's preferred model and a contract name
+  `qwen4`, a contract name since 2026-12-07, or `rana`, the Hub's preferred model and a contract name
   since 2026-12-26. All five accept images.
   Friends-Hermes runs in a QEMU guest that reaches the host's `127.0.0.1:8080`
   at `10.0.2.2:8080`, so the router stays bound to localhost. It called

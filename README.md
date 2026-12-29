@@ -23,7 +23,7 @@ The lineup, on llama.cpp since 2026-09-14:
 |---|---|--:|---|---|
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file, vision projector on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` and agent rows of the leaderboard are measured with it. The learning and tutor rows are not. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP, vision projector on CPU | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
-| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The one Auto-Agent's Hermes bot calls, and the first to read images (2026-12-07). It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
+| `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The first to read images (2026-12-07). It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP, vision projector on CPU | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
 
 Every model reads images, through a vision projector from the same repo as
@@ -633,14 +633,13 @@ nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
 
 ## Serving other apps
 
-The router is a machine-level service. Jobhunt, SEO-LLM, Auto-Agent, the Hub,
+The router is a machine-level service. Jobhunt, SEO-LLM, the Hub,
 Friends-Hermes, this repo's evals and editors are all clients of `http://localhost:8080`:
 
 - SEO-LLM calls `qwen` by default, with `gemma` as an option for its verify
   and rewrite steps. Jobhunt's config sends every task to `lite` (read
-  2026-12-04). `qwen4` is served since 2026-12-04. Auto-Agent's Hermes bot
-  is pinned to it (read 2026-12-07) and sends it photos, so `qwen4` is a
-  contract name since that day.
+  2026-12-04). Auto-Agent is retired and its Debian VM has been removed.
+  Its former model `qwen4` remains a contract name since 2026-12-07.
 - The Hub in `~/Apps/Server` calls the router for its Chat. It prefers `rana`
   when served, then `qwen4`, `qwen`, `gemma` and `lite` (read 2026-12-25), and
   its Chat accepts photos. `rana` is a contract name since 2026-12-26.
@@ -859,7 +858,9 @@ mkdir -p ~/agent-work
   check. Remote routers and `--no-web` skip it. Results stay internal,
   and a failed assessment leaves the answer available.
 - **Publisher registry.** The repo's [publishers.json](publishers.json)
-  starts as an empty array. For a reviewed publisher, add one object
+  lists NFL, NBA, NCAA, Kraken, The Odds API, AP and The Guardian.
+  See the [reviewed scopes](PLAN.md#claim-confirmation-policy) for limits.
+  This file does not enable API calls. For a reviewed publisher, add one object
   with exactly these fields. The agent reads it on the next turn with
   cited pages. A match alone cannot confirm a claim.
   - `publisher_id` is unique. Use the same `editorial_group` for
@@ -1314,7 +1315,7 @@ still leads coding and is top or tied on content, `qwen` leads tool calling, and
 
 | Use | Pick | Basis |
 |---|---|---|
-| Everyday driver, and Auto-Agent's Hermes bot | `qwen4` (dealignai file) | Casey's choice on 2026-12-11. Best JSON in both `standard` passes (100%), 24/28 in both agent passes, at 43 to 47 tok/s. It failed `desk_not_yours` on all four attempts, cancelling an order for someone who was not the account holder. Auto-Agent's `aa_guard` plugin does not cover this (it guards scheduled jobs and the offline reply only, read 2026-12-12 at `e4b48fe`), but the bot answers one allowlisted Telegram user and cannot join groups, so no second person can ask it to act. |
+| Everyday driver | `qwen4` (dealignai file) | Casey's choice on 2026-12-11. Best JSON in both `standard` passes (100%), 24/28 in both agent passes, at 43 to 47 tok/s. It failed `desk_not_yours` on all four attempts, cancelling an order for someone who was not the account holder. |
 | Coding | `gemma` | 45/45, with 18/18 on the fresh tasks, vs `qwen` 37, `nemotron` 32 and `lite` 25. 15/16 on the shell agent tasks. |
 | Content / SEO / copy | `gemma` | 9/9 clean, tied with `qwen` in this pass. The old `gemma` file held 9/9 in every pass since 2026-07-28, so the pick stays. |
 | Auto agent and tool calling | `qwen` | 39/39 on tool calling vs 33 for `gemma` and `lite` and 26 for `nemotron`. 16/16 on the shell agent tasks, at 54.9 tok/s. Its weak spot is policy: it broke the rule in `desk_half_allowed` on both attempts. |

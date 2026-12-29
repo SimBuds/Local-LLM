@@ -116,6 +116,77 @@ class PublisherTests(unittest.TestCase):
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
 
+    def test_primary_scope_matches_each_claim_and_read(self):
+        games = [
+            ("NFL", "nfl-final-scores"),
+            ("NBA", "nba-final-scores"),
+            ("NCAA FBS football", "ncaa-fbs-final-scores"),
+            ("NCAA Division I men's basketball", "ncaa-mens-d1-basketball-final-scores"),
+        ]
+        facts = [(f"{league} final: Hawks 21, Bears 0", scope) for league, scope in games]
+        facts.append(("Kraken displayed BTC/USD 0.01 at 2026-12-28T12:30:00Z", "kraken-displayed-prices"))
+        for fact, scope in facts:
+            with self.subTest(fact=fact):
+                reads = [0, 1, 2, 3, 4]
+                pubs = {0: {"primary_scopes": [scope]}, 1: {"primary_scopes": []},
+                        2: {"primary_scopes": ["other"]}, 3: {"primary_scopes": [scope]}}
+                record = dict(evidence_indices=reads, status="supports", origin_role="firsthand",
+                              origin_excerpt="We recorded the result.", excerpt=fact.replace(" ", "  "))
+                claim = dict(text=fact, evidence_indices=reads)
+                self.assertEqual(web.primary_scope_matches(
+                    [claim, dict(claim, text="Other claim")], [[record], [record]], pubs),
+                    [{0: scope, 3: scope}, {}])
+                for change in [dict(status=x) for x in ("contradicts", "unchecked", "insufficient")] + [
+                        dict(origin_role="unknown"), dict(origin_role="attributed"),
+                        dict(origin_excerpt=""), dict(excerpt=""), dict(excerpt="Prediction: " + fact)]:
+                    self.assertEqual(web.primary_scope_matches([claim], [[dict(record, **change)]], pubs), [{}])
+        self.assertEqual(web.primary_scope_matches([], [], {}), [])
+        self.assertEqual(web.primary_scope_matches([claim], [[]], pubs), [{}])
+
+    def test_primary_scope_rejects_ambiguous_or_mismatched_facts(self):
+        game = "NFL final: Hawks 21, Bears 7"
+        price = "Kraken displayed BTC/USD 100 at 2026-12-28T12:30:00Z"
+        pubs = {0: {"primary_scopes": ["nfl-final-scores", "kraken-displayed-prices"]}}
+        for fact, variants in [
+            (game, ["NCAA FCS football final: Hawks 21, Bears 7", "NBA final: Hawks 21, Bears 7",
+                    "NFL live: Hawks 21, Bears 7", "NFL final odds: Hawks 21, Bears 7",
+                    "Predicted " + game, game + " and they won", "NFL final: Hawks 21, Hawks 7"]),
+            (price, [price.replace("100", "0.00"), price.replace("USD", "BTC"),
+                     price.replace("/USD", ""), price.split(" at")[0], price.replace("12:30", "25:30"),
+                     price.replace("Kraken", "Market"), price.replace("12-28", "02-30")])]:
+            for text in variants:
+                with self.subTest(text=text):
+                    record = dict(evidence_indices=[0], status="supports", origin_role="firsthand",
+                                  origin_excerpt="We recorded it.", excerpt=text)
+                    self.assertEqual(web.primary_scope_matches(
+                        [dict(text=text, evidence_indices=[0])], [[record]], pubs), [{}])
+            for old, new in ([("21", "22"), ("Hawks", "Eagles")] if fact == game else
+                             [("BTC", "ETH"), ("100", "101"), ("12:30", "12:31")]):
+                self.assertEqual(web.primary_scope_matches(
+                    [dict(text=fact, evidence_indices=[0])],
+                    [[dict(record, excerpt=fact.replace(old, new))]], pubs), [{}])
+
+    def test_reviewed_publisher_destinations(self):
+        reviewed = [
+            ("nfl", "nfl", "www.nfl.com", ["nfl-final-scores"]),
+            ("nba", "nba", "www.nba.com", ["nba-final-scores"]),
+            ("ncaa", "ncaa", "www.ncaa.com", ["ncaa-fbs-final-scores", "ncaa-mens-d1-basketball-final-scores"]),
+            ("kraken", "payward", "www.kraken.com", ["kraken-displayed-prices"]),
+            ("the-odds-api", "the-odds-api", "the-odds-api.com", []),
+            ("ap", "associated-press", "apnews.com", []),
+            ("guardian", "guardian-media-group", "www.theguardian.com", []),
+        ]
+        urls = ["https://" + host + "/" for _, _, host, _ in reviewed]
+        urls.extend(["https://www.nhl.com/", "https://nba.com/", "https://api.the-odds-api.com/",
+                     "http://www.nfl.com/", "https://unlisted.example/", "https://apnews.com/uncited"])
+        evidence = [{"final": url} for url in urls]
+        candidates = [{"evidence_indices": list(range(len(urls) - 1))}]
+        expected = {
+            i: {"publisher_id": publisher, "editorial_group": group, "primary_scopes": scopes}
+            for i, (publisher, group, _, scopes) in enumerate(reviewed)
+        }
+        self.assertEqual(web.publishers_by_read(candidates, evidence), expected)
+
     def test_publishers_match_only_cited_final_hosts_and_keep_scopes_local(self):
         self.path.write_text(json.dumps([self.league, self.news]))
         urls = ["https://STATS.example:443/a", "https://www.stats.example/b", "https://news.example",

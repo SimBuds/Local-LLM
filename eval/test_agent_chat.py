@@ -817,6 +817,10 @@ class WebSearchTests(SearchCase):
 
         registry.assert_called_once()
         self.assertEqual(first["publishers_by_read"], {0: publisher})
+        self.assertEqual(first["primary_scope_matches"], [{}])
+        self.assertEqual(failed["primary_scope_matches"], [{}])
+        self.assertEqual(stopped["primary_scope_matches"], [])
+        self.assertEqual(offline["primary_scope_matches"], [])
         self.assertNotIn("publisher_id", json.dumps([activity, first["messages"]]))
         for turn in (failed, stopped, offline):
             self.assertEqual(turn["publishers_by_read"], {})

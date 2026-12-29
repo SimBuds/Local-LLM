@@ -1,1 +1,67 @@
-[]
+[
+  {
+    "publisher_id": "nfl",
+    "editorial_group": "nfl",
+    "hosts": [
+      "www.nfl.com"
+    ],
+    "primary_scopes": [
+      "nfl-final-scores"
+    ]
+  },
+  {
+    "publisher_id": "nba",
+    "editorial_group": "nba",
+    "hosts": [
+      "www.nba.com"
+    ],
+    "primary_scopes": [
+      "nba-final-scores"
+    ]
+  },
+  {
+    "publisher_id": "ncaa",
+    "editorial_group": "ncaa",
+    "hosts": [
+      "www.ncaa.com"
+    ],
+    "primary_scopes": [
+      "ncaa-fbs-final-scores",
+      "ncaa-mens-d1-basketball-final-scores"
+    ]
+  },
+  {
+    "publisher_id": "kraken",
+    "editorial_group": "payward",
+    "hosts": [
+      "www.kraken.com"
+    ],
+    "primary_scopes": [
+      "kraken-displayed-prices"
+    ]
+  },
+  {
+    "publisher_id": "the-odds-api",
+    "editorial_group": "the-odds-api",
+    "hosts": [
+      "the-odds-api.com"
+    ],
+    "primary_scopes": []
+  },
+  {
+    "publisher_id": "ap",
+    "editorial_group": "associated-press",
+    "hosts": [
+      "apnews.com"
+    ],
+    "primary_scopes": []
+  },
+  {
+    "publisher_id": "guardian",
+    "editorial_group": "guardian-media-group",
+    "hosts": [
+      "www.theguardian.com"
+    ],
+    "primary_scopes": []
+  }
+]
