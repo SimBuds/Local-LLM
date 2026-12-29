@@ -116,6 +116,44 @@ class PublisherTests(unittest.TestCase):
         with mock.patch.object(web, "PUBLISHERS", self.path):
             return web.publishers_by_read(candidates, events)
 
+    def test_timing46_news_and_trend_limits(self):
+        fact = "Traffic rose"
+        now = "2027-01-15T08:00:00Z"
+        period = fact + " for the period ending 2027-01-15T03:00:00-05:00"
+        for subject, limit in [("news", 86400), ("trend", 604800)]:
+            for age in (0, limit, limit + .000001):
+                claim = dict(text=fact, evidence_indices=[0, 1])
+                row = dict(status="supports", excerpt=fact, evidence_indices=[0, 1],
+                           subject=subject, period_excerpt=period if subject == "trend" else "")
+                pages = [dict(published_at=now, retrieved_at=now), dict(published_at=now, retrieved_at=None)]
+                with self.subTest(subject=subject, age=age), mock.patch.object(web, "_wall", return_value=1800000000+age):
+                    result = web.claim_freshness([claim], [[row]], pages)[0]
+                    self.assertEqual(result[0], dict(state="fresh" if age <= limit else "stale", age_seconds=age))
+                    self.assertEqual(result[1]["state"], "undated")
+        self.assertEqual(web.claim_freshness([], [], []), [])
+
+    def test_timing46_rejects_uncertain_reports(self):
+        now = "2027-01-15T08:00:00Z"
+        fact = "Traffic rose"
+        passage = fact + " for the period ending "
+        old = "2027-01-01T08:00:00Z"
+        for subject, published, period, state in [
+            ("news", None, "", "undated"), ("news", "bad", "", "unreliable"),
+            ("news", now.replace("08:", "09:"), "", "unreliable"),
+            ("trend", now, "", "undated"), ("trend", now, passage + old, "stale"),
+            ("trend", old, passage + now, "unreliable"),
+            ("trend", now, passage + old + " or " + now, "unreliable"),
+            ("trend", now, passage + "2027-02-30T08:00:00Z", "unreliable"),
+            ("trend", now, passage + now[:-1], "unreliable"),
+            ("trend", now, passage + now.replace("08:", "09:"), "unreliable"),
+            ("trend", None, passage + now, "fresh"),
+        ]:
+            claim = dict(text=fact, evidence_indices=[0])
+            row = dict(status="supports", excerpt=fact, evidence_indices=[0], subject=subject, period_excerpt=period)
+            with self.subTest(period=period, published=published), mock.patch.object(web, "_wall", return_value=1800000000):
+                result = web.claim_freshness([claim], [[row]], [dict(retrieved_at=now, published_at=published)])
+                self.assertEqual(result[0][0]["state"], state)
+
     def test_claim_freshness_uses_quote_time_at_full_precision(self):
         fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
         claim = dict(text=fact, evidence_indices=[0, 1])
@@ -1083,6 +1121,17 @@ class CacheTests(WebCase):
     def with_saved_line(self, text: str, ago: str) -> str:
         first, rest = text.split("\n", 1)
         return f"{first}\n{self.SAVED.format(ago)}\n{rest}"
+
+    def test_v2_page_title_is_bounded_normalized_and_observed(self):
+        for i, title in enumerate(["  ", " A   B " + "é" * 300]):
+            body = f'<head><title>{title}</title><meta property="article:published_time" content="bad"></head>Body'
+            url = self.site.page(f"/title{i}", body.encode())
+            events = []
+            for age in (None, 0):
+                web.read_page(url, evidence=events)
+                self.assertEqual(events[-1].get("title"), "A B " + "é" * 252 if i else None)
+                self.assertIsNone(events[-1]["published_at"])
+                self.assertEqual(events[-1]["cache_age_seconds"], age)
 
     def test_publication_time_survives_cache_hits_until_refetch(self):
         body = (b'<head><meta property="article:published_time" content="2026-12-12T00:15:00+02:00">'

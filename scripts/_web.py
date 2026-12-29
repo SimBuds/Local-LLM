@@ -504,46 +504,78 @@ def _event_date(text: str) -> datetime.date | None:
         return None
 
 
+def _read_timing(source, retrieved, now, limit):
+    """Validate the source and retrieval instants before computing elapsed age."""
+    if source is None or retrieved is None:
+        return dict(state="undated", age_seconds=None)
+    unreliable = dict(state="unreliable", age_seconds=None)
+    if not isinstance(retrieved, str) or not retrieved.endswith("Z") or not _publication_time([retrieved], now):
+        return unreliable
+    downloaded = datetime.datetime.fromisoformat(retrieved)
+    if not isinstance(source, str) or not _publication_time([source], downloaded):
+        return unreliable
+    age = (now - datetime.datetime.fromisoformat(source)).total_seconds()
+    return dict(state="fresh" if age <= limit else "stale", age_seconds=age)
+
+
 def claim_freshness(candidates: list[dict], assessments: list[list[dict]],
                     evidence: list[dict]) -> list[dict]:
-    """Evaluate current Kraken quotes at one instant, independently for each read."""
+    """Evaluate supported facts at one instant, independently for each read."""
     now = datetime.datetime.fromtimestamp(_wall(), datetime.timezone.utc)
     results = []
     for claim, records in zip(candidates, assessments, strict=True):
         reads = {i: {"state": "unknown", "age_seconds": None} for i in claim["evidence_indices"]}
         results.append(reads)
         fact = " ".join(claim["text"].split())
-        if not fact.startswith("Kraken displayed "):
+        supporting = [row for row in records if row["status"] == "supports"]
+        if fact.startswith("Kraken displayed "):
+            price = KRAKEN_PRICE.fullmatch(fact)
+            source = "" if " at " in fact else None
+            if price and price[1] != price[2] and price[3].strip("0."):
+                source = price[4]
+            for row in supporting:
+                if " ".join(row["excerpt"].split()) == fact:
+                    for i in row["evidence_indices"]:
+                        if i in reads:
+                            reads[i] = _read_timing(source, evidence[i].get("retrieved_at"), now, 300)
             continue
-        price = KRAKEN_PRICE.fullmatch(fact)
-        observed = None
-        if price and price[1] != price[2] and price[3].strip("0."):
-            try:
-                observed = datetime.datetime.fromisoformat(price[4])
-            except ValueError:
-                pass
-        for row in records:
-            if row["status"] != "supports" or " ".join(row["excerpt"].split()) != fact:
+
+        subjects = {row.get("subject") for row in supporting} - {None, "unknown"}
+        if len(subjects) != 1 or FINAL_SCORE.fullmatch(fact.removesuffix(".")):
+            continue
+        subject = subjects.pop()
+        ends = set()
+        for row in supporting:
+            if row.get("subject") != subject:
                 continue
+            end = None
+            if subject == "trend" and row["period_excerpt"]:
+                # Require the timestamp to modify this observation directly.
+                passage = row["period_excerpt"].removesuffix(".")
+                prefix, _, stamp = passage.rpartition(" for the period ending ")
+                end = ""
+                if prefix in (row["excerpt"], row.get("origin_excerpt")) and row["excerpt"] in prefix:
+                    end = _publication_time([stamp], now) or ""
+                    if end:
+                        ends.add(end)
             for i in row["evidence_indices"]:
                 if i not in reads:
                     continue
-                timing = reads[i]
+                published = evidence[i].get("published_at")
                 retrieved = evidence[i].get("retrieved_at")
-                if " at " not in fact or retrieved is None:
-                    timing["state"] = "undated"
-                    continue
-                timing["state"] = "unreliable"
-                if observed is None or not isinstance(retrieved, str) or not retrieved.endswith("Z"):
-                    continue
-                try:
-                    downloaded = datetime.datetime.fromisoformat(retrieved)
-                except ValueError:
-                    continue
-                if not observed <= downloaded <= now:
-                    continue
-                age = (now - observed).total_seconds()
-                timing.update(state="fresh" if age <= 300 else "stale", age_seconds=age)
+                if subject == "news":
+                    reads[i] = _read_timing(published, retrieved, now, 86400)
+                elif subject == "trend":
+                    timing = _read_timing(end, retrieved, now, 604800)
+                    if published is not None and timing["age_seconds"] is not None:
+                        article = _read_timing(published, retrieved, now, 86400)
+                        if article["age_seconds"] is None or article["age_seconds"] > timing["age_seconds"]:
+                            timing = dict(state="unreliable", age_seconds=None)
+                    reads[i] = timing
+        if len(ends) > 1:
+            for timing in reads.values():
+                if timing["age_seconds"] is not None:
+                    timing.update(state="unreliable", age_seconds=None)
     return results
 
 
@@ -621,15 +653,8 @@ def _unverified_labels(text: str) -> str:
         lambda m: m[0] if m["prefix"] is None else m["prefix"] + "Unverified", text)
 
 
-def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bool = False) -> str:
-    """Append only observed URLs. Count headings, separators and notice in the budget."""
-    if not text.strip():
-        return text
-    if research:
-        text = _unverified_labels(text)
-    if not any(sources.values()):
-        return _mark_links(text, sources, evidence) if research else text
-    body = _without_source_lists(text)
+def _select_sources(body: str, sources: dict, evidence: list[dict]) -> tuple[dict, str, str]:
+    """Select the same bounded URLs for the answer footer and structured replies."""
     cited = set()
     for link in LINK.findall(body):
         for candidate in (link, link.rstrip(".,;:!?*_)>'`")):
@@ -663,6 +688,22 @@ def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bo
 
     footer = "".join(heading + "\n" + "\n".join(shown[group])
                      for group, heading in headings.items() if shown[group])
+    return shown, footer, notice
+
+
+def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bool = False,
+                 selected: dict | None = None) -> str:
+    """Append only observed URLs. Count headings, separators and notice in the budget."""
+    if not text.strip():
+        return text
+    if research:
+        text = _unverified_labels(text)
+    if not any(sources.values()):
+        return _mark_links(text, sources, evidence) if research else text
+    body = _without_source_lists(text)
+    shown, footer, notice = _select_sources(body, sources, evidence)
+    if selected is not None:
+        selected.update(shown)
     body = body if footer else text
     if research:
         body = _mark_links(body, sources, evidence)
@@ -1018,6 +1059,8 @@ def read_page(url: object, *, evidence: list[dict] | None = None) -> tuple[str, 
                          "retrieved_at": instant.isoformat().replace("+00:00", "Z"),
                          "published_at": _publication_time(publication_times, instant),
                          "cache_age_seconds": age, "text": text[:TEXT_MAX]})
+        if title:
+            evidence[-1]["title"] = title[:256]
     if len(text) > TEXT_MAX:
         text = f"{text[:TEXT_MAX]}\n[cut: {len(text) - TEXT_MAX} more characters not shown]"
     return f"{head}\n\n{text}", True

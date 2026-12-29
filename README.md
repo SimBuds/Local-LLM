@@ -923,6 +923,45 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
   `AGENT_CACHE_DIR` work as they do in the terminal chat. A turn can take up
   to 600 seconds, plus a cold model load.
 
+#### Structured sources in JSON replies
+
+Use `--json --reply-version 2` to get the current turn's observed sources
+separately from the model's prose. The default and `--reply-version 1`
+keep the original byte format. An explicit version requires `--json`.
+Unknown versions are usage errors. Both versions keep the same `answer`,
+including its footer.
+
+Every version 2 reply includes a `sources` object like this one.
+
+```json
+{
+  "opened": [
+    {
+      "url": "https://example.org/report",
+      "title": "Bridge report",
+      "published_at": "2026-01-01T09:00:00Z",
+      "retrieved_at": "2026-01-01T10:00:00Z",
+      "cache_age_seconds": null
+    }
+  ],
+  "search_only": [{"url": "https://example.org/other"}]
+}
+```
+
+- Both arrays can be empty. On success they follow the footer's exact
+  URLs and order, up to ten per group. The combined footer has a 4096-byte
+  UTF-8 limit. The JSON metadata is outside that budget.
+- Opened pages use the first observed final URL and that read's metadata.
+  Titles are normalized plain text capped at 256 characters. Missing titles
+  and unavailable timestamps are `null`. Timestamps use UTC with a trailing
+  `Z`. A fresh download has `null` cache age. A cached read has a numeric
+  age in seconds, possibly zero, and retains the original retrieval time.
+- On `ok: false`, request and setup errors have empty arrays. A stopped
+  turn can include completed observations under the same limits in first-seen
+  order. It has no `answer`, `web` or `pages` fields.
+- Treat titles and links as untrusted. Listing a page records access only.
+  Neither array conveys claim verification.
+
 ### Web search service (SearXNG)
 
 The agent's web search goes through a [SearXNG](https://docs.searxng.org/)

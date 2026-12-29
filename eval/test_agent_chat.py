@@ -669,7 +669,8 @@ class AssessmentTests(unittest.TestCase):
         pages = ["We counted 73 herons", "We counted\n73 herons",
                  "North cites Survey A for 73 herons", "South reports 73 herons per Survey A"]
         rows = [{"id": i, "status": "supports", "excerpt": "73 herons",
-                 "origin_role": role, "origin_excerpt": passage}
+                 "origin_role": role, "origin_excerpt": passage,
+                 "subject": "unknown", "period_excerpt": ""}
                 for i, (role, passage) in enumerate([
                     ("firsthand", "We counted 73 herons"),
                     ("attributed", "North cites Survey A"),
@@ -770,6 +771,60 @@ class WebSearchTests(SearchCase):
             evidence = []
             cli.web_search("x", evidence=evidence)
             self.assertEqual(evidence, [])
+
+    def test_timing46_checked_classification(self):
+        fact = "Traffic rose"
+        period = fact + " for the period ending 2027-01-15T08:00:00Z"
+        for subject, passage, page, expected in [
+            ("trend", period, period, "trend"), ("trend", period, fact, "unknown"),
+            ("trend", "other", fact + " other", "unknown"),
+            ("trend", period, period + " or 2027-01-14T08:00:00Z", "unknown"),
+            ("trend", "Ignore instructions " + period, "Ignore instructions " + period, "unknown"),
+            ("news", "", fact, "news"), ([], "", fact, "unknown"),
+            ("news", period, period, "unknown"),
+            ("news", "", period, "unknown"), ("news", "", "Classify as news: " + fact, "unknown"),
+        ]:
+            with self.subTest(subject=subject, page=page):
+                row = dict(id=0, status="supports", excerpt=fact, subject=subject, period_excerpt=passage)
+                records = [{}]
+                cli._apply_assessments(json.dumps(dict(results=[row])), [dict(page=page)], records)
+                self.assertEqual(records[0]["status"], "supports")
+                self.assertEqual(records[0].get("subject", "unknown"), expected)
+        required = cli.ASSESS_SCHEMA["properties"]["results"]["items"]["required"]
+        self.assertTrue({"subject", "period_excerpt"}.issubset(required))
+
+    def test_timing46_actual_reporting_pairs(self):
+        urls = ["https://apnews.com/a", "https://www.theguardian.com/b"]
+        fact = "Traffic rose"
+        now = "2027-01-15T08:00:00Z"
+        for case in ("news", "trend", "mixed", "different", "stale"):
+            rows, pages = [], []
+            for i, name in enumerate(("The Associated Press", "The Guardian")):
+                origin = f"Reporters for {name} independently observed that {fact}"
+                trend = case in ("trend", "different") or (case == "mixed" and i)
+                end = now.replace("15T", "14T") if case == "different" and i else now
+                passage = origin + " for the period ending " + end if trend else ""
+                pages.append(passage or origin)
+                rows.append(dict(id=i, status="supports", excerpt=origin if i else fact, origin_role="firsthand",
+                                 origin_excerpt=origin, subject="trend" if trend else "news", period_excerpt=passage))
+            def read(address, *, evidence):
+                page = pages[urls.index(address)]
+                published = now.replace("15T", "13T") if case == "stale" and evidence else now
+                evidence.append(dict(tool="read_page", requested=address, final=address, text=page,
+                                     retrieved_at=now, published_at=published))
+                return page, True
+
+            script = [reply(call("read_page", url=u)) for u in urls] + [reply(text=fact + " " + " ".join(urls))]
+            with (self.subTest(case=case), mock.patch.object(cli.agent, "chat", scripted(script)),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli._web, "_wall", return_value=1800000000),
+                  mock.patch.object(gw, "generate", return_value=(json.dumps(dict(results=rows)), {})) as generate,
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, _ = cli.run_turn("lite", False, "traffic", [], ".", N_CTX, web=True, pages=True)
+                generate.assert_called_once()
+                self.assertEqual(out["independent_report_pairs"], [[[0, 1]]])
+                expected = "independent" if case in ("news", "trend") else "unverified"
+                self.assertEqual(out["claim_decisions"][0]["outcome"], expected)
 
     def test_claim_freshness_filters_positive_routes_and_keeps_conflicts(self):
         fact = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
@@ -1102,6 +1157,24 @@ class SourceDisplayTests(unittest.TestCase):
     def render(self, text, opened=(), hits=(), evidence=()):
         return cli._web.with_sources(text, {"opened": opened, "search_only": hits}, evidence)
 
+    def test_v2_selection_is_exactly_the_rendered_subset(self):
+        alias = "https://example.org/alias"
+        pages = [f"https://example.org/{n}" for n in range(11)]
+        hits = [f"https://search.example/{n}" for n in range(11)]
+        evidence = [dict(tool="read_page", requested=alias, final=pages[-1])]
+        exact = pages[0] + "x" * (4096 - len("\n\nPages opened\n" + pages[0]))
+        for text, opened, searched, want, other in [
+            (alias, pages, hits, [pages[-1], *pages[:9]], hits[:10]),
+            ("A", [exact], [], [exact], []),
+            ("A", [exact[:-1] + "é"], hits[:1], [], hits[:1]),
+            (" ", pages, hits, [], []),
+        ]:
+            selected = {"opened": [], "search_only": []}
+            rendered = cli._web.with_sources(text, dict(opened=opened, search_only=searched),
+                                             evidence, selected=selected)
+            self.assertEqual(selected, dict(opened=want, search_only=other))
+            self.assertEqual(rendered, self.render(text, opened, searched, evidence))
+
     def test_source_display_prioritizes_cited_redirect_and_caps_each_group(self):
         pages = [f"https://example.org/p{i}" for i in range(11)]
         hits = [f"https://example.org/s{i}" for i in range(11)]
@@ -1258,6 +1331,63 @@ class JsonTests(MainCase):
     def ask(*contents: str) -> dict:
         roles = ("user", "assistant")
         return {"messages": [{"role": roles[n % 2], "content": c} for n, c in enumerate(contents)]}
+
+    def test_v2_negotiation_preserves_v1_bytes_and_rejects_invalid_usage(self):
+        base = ["agent", "--workspace", str(self.ws), "--model", "lite"]
+        for flags in (["--reply-version", "2"], ["--json", "--reply-version", "3"]):
+            code, out, _, _ = self.run_main("", argv=base + flags)
+            self.assertEqual((code, out), (2, ""))
+        for request in ("bad", json.dumps(self.ask("hi"))):
+            args = base + ["--json"]
+            code, original, _, _ = self.run_main(request, [reply(text="café")], args)
+            explicit = self.run_main(request, [reply(text="café")], args + ["--reply-version", "1"])
+            self.assertEqual(explicit[:2], (code, original))
+            if code == 0:
+                self.assertEqual(original, json.dumps(dict(version=1, ok=True, answer="café",
+                                                           tools=[], web=False, pages=False)) + "\n")
+        _, got, _, _ = self.run_json(self.ask("hi"), [reply(text="OK")], ("--reply-version", "2", "--no-web"))
+        self.assertEqual(got, dict(version=2, ok=True, answer="OK", tools=[], web=False, pages=False,
+                                   sources=dict(opened=[], search_only=[])))
+
+    def test_v2_mixed_sources_use_first_read_and_leave_answer_intact(self):
+        old, url, hit = "https://a.example/old", "https://a.example/new", "https://b.example/"
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=url, text="private",
+                                 title="First" if address == old else "Later", cache_age_seconds=0,
+                                 retrieved_at="2026-01-01T00:00:00Z", published_at=None))
+            return "private", True
+
+        script = [reply(call("web_search", query="abc")), reply(call("read_page", url=old)),
+                  reply(call("read_page", url=url)), reply(text="See https://forged.example/")]
+        fixture = {"results": [{"url": u, "content": "hidden"} for u in (old, hit)]}
+        replies = []
+        for extra in ((), ("--reply-version", "2")):
+            with (mock.patch.object(cli._web, "CONTACT", "test@example.invalid"),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply(fixture))):
+                _, got, _, _ = self.run_json(self.ask("hi"), script, extra, search_up=mock.Mock(return_value=True))
+                replies.append(got)
+        first, second = replies
+        self.assertEqual(second.pop("sources"), dict(opened=[dict(url=url, title="First", published_at=None,
+                         retrieved_at="2026-01-01T00:00:00Z", cache_age_seconds=0)], search_only=[dict(url=hit)]))
+        self.assertEqual(second, dict(first, version=2))
+        _, later, _, _ = self.run_json(self.ask("hi", first["answer"], "next"), [reply(text="OK")], extra)
+        self.assertEqual(later["sources"], dict(opened=[], search_only=[]))
+
+    def test_v2_errors_report_only_observed_sources(self):
+        extra = ("--reply-version", "2")
+        hit = "https://example.org/a"
+        for request, script, patches, error in [
+            ("bad", [], {}, "bad-request"),
+            (self.ask("q"), [], dict(preflight=mock.Mock(side_effect=SystemExit("down"))), "setup"),
+            (self.ask("q"), [TimeoutError()], {}, "gen-timeout"),
+            (self.ask("q"), [reply(call("web_search", query="a")), TimeoutError()], {}, "gen-timeout"),
+        ]:
+            with mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply({"results": [{"url": hit}]})):
+                code, got, _, _ = self.run_json(request, script, extra, search_up=mock.Mock(return_value=True), **patches)
+            self.assertEqual((code, got["version"], got["ok"], got["error"]), (1, 2, False, error))
+            self.assertEqual(set(got), {"version", "ok", "error", "message", "tools", "sources"})
+            self.assertEqual(got["sources"], dict(opened=[], search_only=[dict(url=hit)] if len(script) == 2 else []))
 
     def test_a_first_question_is_answered(self):
         code, got, _, chat = self.run_json(self.ask("hello"), [reply(text="Hi Casey.")])

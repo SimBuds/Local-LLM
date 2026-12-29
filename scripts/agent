@@ -70,7 +70,7 @@ SEARCH_UP_TIMEOUT = 3     # the check at start that the service is there
 SEARCH_RESULTS = 8        # results given to the model
 SNIPPET_MAX = 300         # characters of one result's snippet
 SEARCH_REPLY_MAX = 2 * 2**20   # bytes of one reply that are read
-JSON_VERSION = 1          # the shape of a --json reply. Raise it when the shape changes
+JSON_VERSION = 1          # default for existing --json clients
 REQUEST_MAX = 2**20       # characters of one --json request
 
 _PATH = {"type": "string", "description": "Path inside the workspace, relative to it."}
@@ -383,11 +383,13 @@ ASSESS_SCHEMA = {
         "type": "array", "maxItems": ASSESS_LIMIT,
         "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["id", "status", "excerpt", "origin_role", "origin_excerpt"],
+            "required": ["id", "status", "excerpt", "origin_role", "origin_excerpt", "subject", "period_excerpt"],
             "properties": {"id": {"type": "integer"}, "status": {"type": "string", "enum": VERDICTS},
                            "excerpt": {"type": "string"},
                            "origin_role": {"type": "string", "enum": ORIGIN_ROLES},
-                           "origin_excerpt": {"type": "string"}},
+                           "origin_excerpt": {"type": "string"},
+                           "subject": {"type": "string", "enum": ["trend", "news", "unknown"]},
+                           "period_excerpt": {"type": "string"}},
         },
     }},
 }
@@ -409,7 +411,7 @@ def _apply_assessments(raw: str, pairs: list[dict], records: list[dict]) -> None
         # A missing origin leaves the original support assessment usable.
         if not isinstance(row, dict):
             return
-        if set(row) - {"origin_role", "origin_excerpt"} != {"id", "status", "excerpt"}:
+        if set(row) - {"origin_role", "origin_excerpt", "subject", "period_excerpt"} != {"id", "status", "excerpt"}:
             return
         i = row["id"]
         if type(i) is not int or not 0 <= i < len(pairs) or i in seen:
@@ -448,6 +450,21 @@ def _apply_assessments(raw: str, pairs: list[dict], records: list[dict]) -> None
             excerpt = checked_excerpt(row["excerpt"], page)
             if excerpt:
                 records[i].update(status=status, excerpt=excerpt)
+                if status != "supports" or ORIGIN_INSTRUCTION.search(excerpt):
+                    continue
+                subject, passage = row.get("subject"), row.get("period_excerpt")
+                if re.search(r"\b(?:classify|label|output|set|return|mark)\b[^.!?]{0,60}\b(?:subject|news|trend)\b",
+                             page, re.I):
+                    continue
+                if subject == "news" and passage == "" and not re.search(r"\bperiod end(?:ing|ed)?\b", page, re.I):
+                    records[i].update(subject="news", period_excerpt="")
+                elif subject == "trend":
+                    period = checked_excerpt(passage, page)
+                    if passage == "":
+                        records[i].update(subject="trend", period_excerpt="")
+                    elif (excerpt in period and not ORIGIN_INSTRUCTION.search(period)
+                          and re.search(re.escape(period.removesuffix(".")) + r"(?:[.!?](?: |$)|$)", page)):
+                        records[i].update(subject="trend", period_excerpt=period)
 
 
 def _assess_claims(model: str, candidates: list[dict], evidence: list[dict],
@@ -527,6 +544,7 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     # Keep source material separate from activity, history and the Hub reply.
     out["evidence"] = evidence
     out["sources"] = _web.group_sources(evidence)
+    out["displayed_sources"] = {"opened": [], "search_only": []}
     out["claim_candidates"] = []
     if out["stop"] == "done":
         answer = out["messages"][-1]
@@ -536,7 +554,7 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         if research:
             out["claim_candidates"] = _web.claim_candidates(answer["content"], out["sources"], evidence)
         answer["content"] = _web.with_sources(answer["content"], out["sources"], evidence,
-                                              research=research)
+                                              research=research, selected=out["displayed_sources"])
     out["evidence_groups"] = _web.evidence_groups(out["claim_candidates"], evidence)
     out["publishers_by_read"] = _web.publishers_by_read(out["claim_candidates"], evidence)
     out["claim_assessments"] = _assess_claims(model, out["claim_candidates"], evidence, n_ctx, deadline)
@@ -643,8 +661,13 @@ def json_turn(args: argparse.Namespace) -> int:
     Nothing but that line is ever written to stdout. Anything else this command
     prints while it works goes to stderr.
     """
+    version = args.reply_version or JSON_VERSION
+    sources = {"opened": [], "search_only": []}
+
     def reply(**fields) -> int:
-        print(json.dumps({"version": JSON_VERSION, **fields}), file=real_stdout)
+        if version == 2:
+            fields["sources"] = sources
+        print(json.dumps({"version": version, **fields}), file=real_stdout)
         return 0 if fields["ok"] else 1
 
     real_stdout = sys.stdout
@@ -658,6 +681,22 @@ def json_turn(args: argparse.Namespace) -> int:
         except SystemExit as e:
             return reply(ok=False, error="setup", message=str(e.code), tools=[])
         out, used = run_turn(name, think, message, history, workspace, n_ctx, web, pages)
+        if version == 2:
+            selected = out["displayed_sources"]
+            if out["stop"] != "done":
+                selected, _, _ = _web._select_sources("", out["sources"], out["evidence"])
+            first = {}
+            for event in out["evidence"]:
+                if event["tool"] == "read_page":
+                    first.setdefault(event["final"], event)
+            for url in selected["opened"]:
+                # group_sources retains the first original final URL for display.
+                page = first[url]
+                sources["opened"].append({"url": url, "title": page.get("title"),
+                                          "published_at": page.get("published_at"),
+                                          "retrieved_at": page.get("retrieved_at"),
+                                          "cache_age_seconds": page.get("cache_age_seconds")})
+            sources["search_only"] = [{"url": url} for url in selected["search_only"]]
         if out["stop"] != "done":
             return reply(ok=False, error=out["stop"], message=stopped(out), tools=used)
         return reply(ok=True, answer=out["messages"][-1]["content"], tools=used,
@@ -676,7 +715,11 @@ def main() -> int:
     ap.add_argument("--json", action="store_true",
                     help="for another program: read one JSON request on stdin, run one turn, "
                          "write one JSON reply on stdout and exit")
+    ap.add_argument("--reply-version", type=int, choices=(1, 2),
+                    help="JSON reply format (default 1). Version 2 includes structured sources.")
     args = ap.parse_args()
+    if args.reply_version is not None and not args.json:
+        ap.error("--reply-version requires --json")
     if args.json:
         return json_turn(args)
 

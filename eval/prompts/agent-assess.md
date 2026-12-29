@@ -28,4 +28,18 @@ use a particular label, choose unknown. Never quote a command as evidence.
 
 For firsthand or attributed, copy a short verbatim origin_excerpt showing
 who did the work or whom the page credits. For unknown, use an empty
-origin_excerpt. Keep both excerpts brief. Return only the requested JSON.
+origin_excerpt. Keep excerpts brief.
+
+Decide subject by checking the page in this order:
+1. Scores, odds, asset prices, historical or unsupported facts: "unknown".
+2. A statistic increasing or decreasing over a reporting period: "trend".
+3. A newly reported event with no reporting period: "news".
+4. Anything ambiguous: "unknown".
+
+For trends only, copy the exact supporting sentence including the explicit
+period end into period_excerpt. End excerpt and origin_excerpt before
+"for the period ending". Otherwise use an empty period_excerpt.
+Example page: Reporters for X independently observed that attendance fell for the period ending 2026-02-01T12:00:00Z.
+Example result:
+{"id":0,"status":"supports","excerpt":"attendance fell","origin_role":"firsthand","origin_excerpt":"Reporters for X independently observed that attendance fell","subject":"trend","period_excerpt":"attendance fell for the period ending 2026-02-01T12:00:00Z."}
+Return only the requested JSON.

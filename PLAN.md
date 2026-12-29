@@ -99,8 +99,8 @@ Phase 43 keeps three separate values on each successful page read.
 Publication metadata is untrusted. An article's publication time alone
 cannot establish when an event occurred or a price was observed.
 The [evidence freshness policy](#evidence-freshness-policy) defines which
-time matters for each subject. Current Kraken quotes have an internal
-freshness check. Eastern display remains pending.
+time matters for each subject. Current Kraken quotes, news and trends have
+internal freshness checks. Eastern display remains pending.
 
 The internal `sources` result groups URLs into `opened` and `search_only`
 in first-seen order within each group. A successful page read contributes
@@ -131,6 +131,18 @@ observed redirect destinations, then use first-seen order. Keep the
 combined footer within 4 KiB of UTF-8 including headings and any omission
 notice. Skip whole links to protect the answer and limit how much of the
 Hub's shared history each turn consumes.
+
+**Structured sources (Phase 47).** The Hub can opt in to
+`--json --reply-version 2` after it supports that version. Preserve
+the default v1 bytes and the same answer in both versions. Share
+`_select_sources` between footer rendering and stopped turns. Completed
+turns reuse the exact displayed selection, including omissions. Pair
+each opened URL with its first matching read so later cache hits or
+changed pages cannot overwrite that snapshot. Search-only records carry
+only the observed URL. A stopped turn has no answer to prioritize, so
+select completed observations in first-seen order within each group.
+No extra fetch, assessment or claim decision is exposed by this change.
+See [the JSON fields and null handling](README.md#structured-sources-in-json-replies).
 
 After an enabled web tool is attempted, label links in the answer body
 using the full groups before footer limits. A search hit without a read
@@ -437,7 +449,8 @@ Decisions remain provisional and do not change public answers.
 
 ### Evidence freshness policy
 
-Phase 44 defines the policy. Phase 45 applies it to current Kraken quotes.
+Phase 44 defines the policy. Phase 45 applies it to current Kraken quotes
+and Phase 46 adds current news and general trends.
 For each claim, compare each source's relevant timestamp with the same
 answer time in UTC. Accept elapsed ages from zero through the limit,
 inclusive. Use a shorter window when the user requests one. For example,
@@ -498,12 +511,34 @@ reads. Conflict precedence still applies. These provisional checks do
 not change public answers or establish historical, latest or shorter
 user-requested windows.
 
+**News and trends.** The same bounded assessment proposes a `subject`
+for each supported claim and page. Missing or invalid classifications
+remain unknown. The model's estimate can be wrong. Preserve support and
+opposition separately. A disagreement between news and trend classifications
+blocks current confirmation. Strict Kraken and final score claims cannot
+use the news window.
+
+For news, compare each page's publication time to answer time, inclusive
+through 24 hours. Reject a news classification accompanied by a period
+excerpt or an explicit period-ending marker on the page. This conservative
+check can exclude unrelated news on a mixed page.
+
+For trends, the model copies a verbatim `period_excerpt`. The initial
+parser accepts the supporting observation or its checked origin statement
+followed directly by “for the period ending” and one ISO timestamp with
+a time zone at the sentence end. The wording is required in the source,
+not in the user's question. Use the data period end through seven days,
+even on a recently published page. Reject differing period ends and times
+after retrieval or known publication. Missing publication alone does not
+disqualify a dated trend. Preserve the earlier pairing and conflict rules.
+No additional model call or public response field is introduced.
+
 **Implementation gaps.** Page evidence already carries `published_at`
 and `retrieved_at`. The strict Kraken claim includes an observation time.
 The current final-score syntax alone cannot distinguish rematches.
 Native sports integration must preserve event identity, completion,
 score and bookmaker update times separately from scheduled start.
-Trend evidence needs the actual reporting period. Until those inputs
+Broader reporting period formats remain pending. Until sports inputs
 are established, leave the corresponding current claims unverified.
 
 ### Reuse and gaps
