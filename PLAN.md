@@ -471,12 +471,30 @@ The Hub must handle older v2 replies without this field. Absence means
 the feature is unavailable. Return an empty array on failed turns and
 when no claim can be displayed. Neither case establishes a verdict.
 
-**Why decisions are still private.** `claim_decisions` retains every
-supporting read, including stale ones. It loses the exact primary read
-or pair that qualified. Its indexes refer to turn evidence, which can
-include searches and repeated reads. The footer selects at most ten
-opened pages within a shared byte limit. JSON describes the first
-snapshot of each selected page. A later read can carry different facts.
+**Deciding evidence (Phase 53).** Each internal decision now keeps
+`decisive_reads` separately from all supporting and opposing reads.
+For a conflict, retain every checked contradiction that survives the
+date filter, once each in citation order. Otherwise select the first
+eligible supporting primary in citation order or, if none qualifies,
+the first eligible independent pair in reporting-pair order. Require
+two distinct supporting reads for a pair. An unverified claim has an
+empty list even when a stale page supports it.
+
+**Displayed snapshots (Phase 54).** Turn evidence includes searches and
+repeated reads. For each opened page selected by the footer, retain the
+index of the first read with that exact final URL. Use the same read
+for v2 metadata. A later read can carry different facts.
+
+Each internal `claim_source_maps` entry maps cited read indexes to
+zero-based positions in `sources.opened`, preserving citation order.
+An empty map means no displayed evidence. A null entry withholds the
+claim because at least one deciding or opposing read is absent. This
+includes later reads of the same URL, even with identical text. Omit
+unmapped optional support. Never replace a deciding pair. Unique
+redirects resolve during citation matching. Ambiguous aliases, invented
+links and search-only hits supply no read. These maps stay private.
+
+**Why decisions are still private.**
 The current date comparison handles only narrow single-day statements.
 A rematch or a change over time can look like a contradiction.
 
@@ -530,8 +548,8 @@ independent firsthand reports. The JSON below shows one member of
 
 **Estimated release sequence.** Each item needs a separate plan and review.
 
-1. Retain the deciding read or pair and comparable opposition internally.
-2. Map those reads to displayed snapshots and test omissions and redirects.
+1. Retain the deciding reads internally (complete in Phase 53).
+2. Map reads to displayed snapshots (complete in Phase 54).
 3. Review eligibility across periods and events, warning text, answer
    label consistency, privacy and response size limits. Withhold unsafe
    verdicts until the required evidence exists.

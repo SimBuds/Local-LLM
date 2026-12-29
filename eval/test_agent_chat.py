@@ -772,6 +772,25 @@ class AssessmentTests(unittest.TestCase):
 
 
 class WebSearchTests(SearchCase):
+    def test_displayed_claim_mapping(self):
+        a, b, hit = ["https://example.org/" + path for path in ("a", "b", "hit")]
+        self.serve({"results": [{"url": hit}]})
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=address, text="fixture"))
+            return "fixture", True
+
+        body = f"Fact {b} {a}\nOther {hit} https://example.org/invented"
+        calls = [reply(call("web_search", query="x")), reply(call("read_page", url=a)),
+                 reply(call("read_page", url=b))]
+        for enabled, script, expected in [(True, calls + [reply(text=body)], [{2: 1, 1: 0}, {}]),
+                                          (True, [TimeoutError()], []), (False, [reply(text=body)], [])]:
+            with (mock.patch.object(cli.agent, "chat", scripted(script)),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli, "_assess_claims", side_effect=lambda m, c, *args: [[] for _ in c]),
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, _ = cli.run_turn("lite", False, "go", [], ".", N_CTX, web=enabled, pages=enabled)
+                self.assertEqual(out["claim_source_maps"], expected)
+
     def test_tool_reason_search(self):
         for response, reason in [(TimeoutError(), "timeout"), (urllib.error.URLError(TimeoutError()), "timeout"),
                                  (OSError("timeout"), "network"), (http_error(403), "http-status"),
@@ -891,6 +910,8 @@ class WebSearchTests(SearchCase):
             ):
                 out, _ = cli.run_turn("lite", False, question, [], ".", N_CTX, web=True, pages=True)
                 self.assertEqual(out["claim_decisions"][0]["outcome"], expected)
+                decisive = {"primary": [0], "independent": [0, 1], "conflicting": [1], "unverified": []}
+                self.assertEqual(out["claim_decisions"][0]["decisive_reads"], decisive[expected])
                 self.assertEqual(out["primary_scope_matches"], scopes)
                 self.assertEqual(out["independent_report_pairs"], pairs)
                 self.assertEqual(out["claim_freshness"][0][0]["age_seconds"], age)
@@ -984,7 +1005,7 @@ class WebSearchTests(SearchCase):
         self.assertEqual(failed["independent_report_pairs"], [[]])
         self.assertEqual(stopped["independent_report_pairs"], [])
         self.assertEqual(offline["independent_report_pairs"], [])
-        empty = dict(outcome="unverified", supporting_reads=[], contradicting_reads=[])
+        empty = dict(outcome="unverified", supporting_reads=[], contradicting_reads=[], decisive_reads=[])
         self.assertEqual(first["claim_decisions"], [empty])
         self.assertEqual(failed["claim_decisions"], [empty])
         self.assertEqual(stopped["claim_decisions"], [])
@@ -1467,6 +1488,31 @@ class JsonTests(MainCase):
         _, got, _, _ = self.run_json(self.ask("hi"), [reply(text="OK")], ("--reply-version", "2", "--no-web"))
         self.assertEqual(got, dict(version=2, ok=True, answer="OK", tools=[], web=False, pages=False,
                                    sources=dict(opened=[], search_only=[])))
+
+    def test_snapshot_mapping_preserves_replies(self):
+        url = "https://example.org/a"
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=url, text="body",
+                                 title="Later" if evidence else "First"))
+            return "body", True
+
+        replies = []
+        for version in ("1", "2"):
+            script = [reply(call("read_page", url=url)) for _ in range(2)] + [reply(text="Fact " + url)]
+            with (mock.patch.object(cli._web, "CONTACT", "fixture@example.invalid"),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli, "_assess_claims", return_value=[[]]),
+                  mock.patch.object(cli._web, "displayed_read_indices",
+                                    wraps=cli._web.displayed_read_indices) as select):
+                code, got, _, _ = self.run_json(self.ask("go"), script, ("--reply-version", version),
+                                                search_up=mock.Mock(return_value=True))
+                self.assertEqual(code, 0)
+                self.assertTrue(select.called)
+                self.assertNotIn("claim_source_maps", got)
+                replies.append(got)
+        first, second = replies
+        self.assertEqual(second.pop("sources")["opened"][0]["title"], "First")
+        self.assertEqual(second, dict(first, version=2))
 
     def test_v2_mixed_sources_use_first_read_and_leave_answer_intact(self):
         old, url, hit = "https://a.example/old", "https://a.example/new", "https://b.example/"

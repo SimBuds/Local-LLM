@@ -307,6 +307,23 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(web.claim_freshness([claim], [[row]], [dict(retrieved_at=retrieved)]),
                                  [{0: dict(state=state, age_seconds=None)}])
 
+    def test_decisive_reads_follow_eligible_order(self):
+        claim = dict(evidence_indices=[3, 0, 2, 1, 3, 4])
+        support = dict(status="supports", excerpt="Open", evidence_indices=[0, 1, 2, 3])
+        opposition = dict(status="contradicts", excerpt="Closed", evidence_indices=[4, 3, 4])
+        for scopes, pairs, extra, outcome, decisive in [
+            ({0: "a", 3: "a"}, [[0, 2]], [], "primary", [3]),
+            ({4: "a", 0: "a"}, [[3, 2]], [], "primary", [0]),
+            ({}, [[4, 0], [2, 2], [0, 1], [3, 1]], [], "independent", [0, 1]),
+            ({}, [[0, 4], [1, 1]], [], "unverified", []),
+            ({0: "a"}, [[0, 1]], [opposition], "conflicting", [3, 4]),
+        ]:
+            with self.subTest(outcome=outcome, decisive=decisive):
+                decision, = web.claim_decisions([claim], [[support, *extra]], [scopes], [pairs])
+                self.assertEqual(decision, dict(outcome=outcome, decisive_reads=decisive,
+                                                supporting_reads=[3, 0, 2, 1],
+                                                contradicting_reads=[3, 4] if extra else []))
+
     def test_claim_decisions_ignore_only_clear_different_day_opposition(self):
         claim = dict(text="the bridge reopened on December 12, 2026", evidence_indices=[0, 1, 2])
         support = dict(status="supports", excerpt=claim["text"], evidence_indices=[0])
@@ -327,7 +344,8 @@ class PublisherTests(unittest.TestCase):
             with self.subTest(rows=rows):
                 decision = web.claim_decisions([claim], [[support, *rows]], [{}], [[]])
                 self.assertEqual(decision, [dict(outcome="conflicting" if opposing else "unverified",
-                                                 supporting_reads=[0], contradicting_reads=opposing)])
+                                                 supporting_reads=[0], contradicting_reads=opposing,
+                                                 decisive_reads=opposing)])
         self.assertEqual(other["status"], "contradicts")
 
     def test_claim_decisions_prioritize_unregistered_opposition(self):
@@ -345,11 +363,12 @@ class PublisherTests(unittest.TestCase):
                     [claim, claim], [[support, opposed], [support]],
                     [matches, matches], [reports, reports])
                 self.assertEqual(results, [
-                    dict(outcome="conflicting", supporting_reads=[2, 0], contradicting_reads=[1]),
-                    dict(outcome=expected, supporting_reads=[2, 0], contradicting_reads=[]),
+                    dict(outcome="conflicting", supporting_reads=[2, 0], contradicting_reads=[1], decisive_reads=[1]),
+                    dict(outcome=expected, supporting_reads=[2, 0], contradicting_reads=[],
+                         decisive_reads={"primary": [0], "independent": [2, 0], "unverified": []}[expected]),
                 ])
         self.assertEqual(web.claim_decisions([claim], [[opposed]], [{}], [[]]),
-                         [dict(outcome="conflicting", supporting_reads=[], contradicting_reads=[1])])
+                         [dict(outcome="conflicting", supporting_reads=[], contradicting_reads=[1], decisive_reads=[1])])
 
     def test_claim_decisions_ignore_unchecked_weak_and_uncited_evidence(self):
         rows = [
@@ -359,7 +378,7 @@ class PublisherTests(unittest.TestCase):
             dict(status="contradicts", excerpt="Other event", evidence_indices=[3]),
             dict(status="supports", excerpt="", evidence_indices=[4]),
         ]
-        empty = dict(outcome="unverified", supporting_reads=[], contradicting_reads=[])
+        empty = dict(outcome="unverified", supporting_reads=[], contradicting_reads=[], decisive_reads=[])
         self.assertEqual(web.claim_decisions(
             [{"evidence_indices": [0, 1, 2, 4]}, {"evidence_indices": []}],
             [rows, []], [{}, {}], [[], []]), [empty, empty])
@@ -546,6 +565,43 @@ class ClaimCandidateTests(unittest.TestCase):
 
     def collect(self, text, events):
         return web.claim_candidates(text, web.group_sources(events), events)
+
+    def test_displayed_read_indices(self):
+        a = self.a + "?id=1&utm_source=x"
+        b = self.a + "?id=2"
+        page = dict(tool="read_page", requested=self.old, final=a, text="")
+        events = [dict(tool="web_search", urls=[self.b]), page,
+                  dict(page, text="changed"), dict(page, final=self.a + "?id=1", text="same key"),
+                  dict(page, requested=b, final=b, text="other")]
+        self.assertEqual(web.displayed_read_indices([], []), [])
+        self.assertEqual(web.displayed_read_indices([b, a], events), [4, 1])
+        claim, = self.collect(f"Fact {a}", events)
+        self.assertEqual(claim["evidence_indices"], [2, 3])
+        self.assertIsNone(web.claim_source_map(claim, dict(decisive_reads=[2], contradicting_reads=[]), [4, 1]))
+
+    def test_claim_source_map(self):
+        page = dict(tool="read_page", requested=self.old, final=self.a, text="first")
+        events = [dict(tool="web_search", urls=[self.b]), page, dict(page, cache_age_seconds=3),
+                  dict(page, text="changed"), dict(page, requested=self.b, final=self.b)]
+        claim, = self.collect(f"Fact {self.b} {self.old} {self.a}", events)
+        decision = dict(decisive_reads=[1], contradicting_reads=[])
+        mapped = web.claim_source_map(claim, decision, [1, 4])
+        self.assertEqual(list(mapped.items()), [(4, 1), (1, 0)])
+        self.assertEqual(web.claim_source_map(claim, decision, [1]), {1: 0})
+        for decisive, opposing in [([2], []), ([3], []), ([1, 4], []), ([1, 2], []), ([], [4])]:
+            result = web.claim_source_map(claim, dict(decisive_reads=decisive, contradicting_reads=opposing), [1])
+            self.assertIsNone(result)
+        events.append(dict(page, final=self.b))
+        ambiguous, = self.collect(f"Fact {self.old}", events)
+        empty = dict(decisive_reads=[], contradicting_reads=[])
+        self.assertEqual(web.claim_source_map(ambiguous, empty, [1, 4]), {})
+        for urls in [[self.a + str(i) for i in range(11)], [self.a, self.b + "x" * 4096]]:
+            reads = [dict(page, requested=u, final=u) for u in urls]
+            body = "Fact " + " ".join(urls)
+            selected, _, _ = web._select_sources(body, web.group_sources(reads), reads)
+            shown = web.displayed_read_indices(selected["opened"], reads)
+            last = dict(decisive_reads=[len(reads) - 1], contradicting_reads=[])
+            self.assertIsNone(web.claim_source_map(self.collect(body, reads)[0], last, shown))
 
     def test_claim_candidates_follow_citation_order_and_keep_read_indices(self):
         a, b, old = self.a, self.b, self.old

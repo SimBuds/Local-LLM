@@ -389,6 +389,24 @@ CLAIM_START = re.compile(r"^(?:[-+*•]|\d+[.)])\s+")
 CLAIM_LABEL = re.compile(r"^(?:\*\*|__)?(?:confirmed|unverified)(?:\*\*|__)?:(?:\*\*|__)?(?:\s+|$)", re.I)
 
 
+def displayed_read_indices(opened: list[str], evidence: list[dict]) -> list[int]:
+    """Return the first exact final-URL read for each displayed page, in display order."""
+    first = {}
+    for i, event in enumerate(evidence):
+        if event["tool"] == "read_page":
+            first.setdefault(event["final"], i)
+    return [first[url] for url in opened]
+
+
+def claim_source_map(claim: dict, decision: dict, displayed: list[int]) -> dict[int, int] | None:
+    """Map cited reads to opened indexes. None withholds the entire claim."""
+    positions = {read: index for index, read in enumerate(displayed)}
+    mapped = {i: positions[i] for i in claim["evidence_indices"] if i in positions}
+    if any(i not in mapped for i in decision["decisive_reads"] + decision["contradicting_reads"]):
+        return None
+    return mapped
+
+
 def claim_candidates(text: str, sources: dict, evidence: list[dict]) -> list[dict]:
     """Associate a line's trailing citations with reads, without inferring support."""
     searched, destinations, indices = _citation_index(sources, evidence)
@@ -724,14 +742,19 @@ def claim_decisions(candidates: list[dict], assessments: list[list[dict]],
         contradicting_reads = [i for i in cited if i in opposition]
         if contradicting_reads:
             outcome = "conflicting"
-        elif any(i in scopes for i in supporting_reads):
+            decisive = contradicting_reads.copy()
+        elif (first := next((i for i in supporting_reads if i in scopes), None)) is not None:
             outcome = "primary"
-        elif any(a in supporting_reads and b in supporting_reads for a, b in pairs):
-            outcome = "independent"
+            decisive = [first]
         else:
-            outcome = "unverified"
+            decisive = []
+            for a, b in pairs:
+                if a != b and a in supporting_reads and b in supporting_reads:
+                    decisive = [a, b]
+                    break
+            outcome = "independent" if decisive else "unverified"
         decisions.append({"outcome": outcome, "supporting_reads": supporting_reads,
-                          "contradicting_reads": contradicting_reads})
+                          "contradicting_reads": contradicting_reads, "decisive_reads": decisive})
     return decisions
 
 

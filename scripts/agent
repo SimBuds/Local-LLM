@@ -597,6 +597,12 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         current_pairs.append([pair for pair in pairs if eligible.issuperset(pair)])
     out["claim_decisions"] = _web.claim_decisions(
         out["claim_candidates"], out["claim_assessments"], current_primary, current_pairs)
+    displayed = _web.displayed_read_indices(out["displayed_sources"]["opened"], evidence)
+    out["displayed_read_indices"] = displayed
+    out["claim_source_maps"] = [
+        _web.claim_source_map(claim, decision, displayed)
+        for claim, decision in zip(out["claim_candidates"], out["claim_decisions"], strict=True)
+    ]
     return out, used
 
 
@@ -711,15 +717,12 @@ def json_turn(args: argparse.Namespace) -> int:
                              reply_version=version)
         if version == 2:
             selected = out["displayed_sources"]
+            displayed = out["displayed_read_indices"]
             if out["stop"] != "done":
                 selected, _, _ = _web._select_sources("", out["sources"], out["evidence"])
-            first = {}
-            for event in out["evidence"]:
-                if event["tool"] == "read_page":
-                    first.setdefault(event["final"], event)
-            for url in selected["opened"]:
-                # group_sources retains the first original final URL for display.
-                page = first[url]
+                displayed = _web.displayed_read_indices(selected["opened"], out["evidence"])
+            for url, index in zip(selected["opened"], displayed, strict=True):
+                page = out["evidence"][index]
                 sources["opened"].append({"url": url, "title": page.get("title"),
                                           "published_at": page.get("published_at"),
                                           "retrieved_at": page.get("retrieved_at"),
