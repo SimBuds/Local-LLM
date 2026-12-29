@@ -459,13 +459,14 @@ or `2026-12-12`, with an optional final period. Missing or invalid
 dates and multiple four-digit years leave the assessment unchanged.
 This narrow check cannot resolve general time ranges, time zones or
 event identity. Those comparisons still depend on the assessor.
-Decisions remain provisional and do not change public answers.
+Raw decisions remain internal. The guarded v2 projection leaves answer text intact.
 
 #### Structured claims for Server Chat (Phase 52 design)
 
-**Release status.** Local-LLM does not yet return `claims`. The reviewed
-Hub parser accepts only v1. Ship the producer first. When ready, add
-`claims` to opt-in `--json --reply-version 2` only. Preserve v1 bytes,
+**Release status (Phase 56).** Local-LLM returns
+[`claims`](README.md#research-claims-in-json-v2) with opt-in
+`--json --reply-version 2` only. The reviewed Hub parser still accepts
+only v1. Server adoption is separate. Preserve v1 bytes,
 the answer including its footer, existing v2 fields and exit codes.
 The Hub must handle older v2 replies without this field. Absence means
 the feature is unavailable. Return an empty array on failed turns and
@@ -498,7 +499,7 @@ links and search-only hits supply no read. These maps stay private.
 The current date comparison handles only narrow single-day statements.
 A rematch or a change over time can look like a contradiction.
 
-**Proposed wire example.** Suppose the first two displayed pages are
+**Wire example.** Suppose the first two displayed pages are
 independent firsthand reports. The JSON below shows one member of
 `claims`. A third report supports the claim but is too old to count.
 
@@ -546,15 +547,52 @@ independent firsthand reports. The JSON below shows one member of
 | `confirmed` | `independent` | Two eligible supporting reads from a qualifying independent pair |
 | `unverified` | null | Empty list when evidence falls short |
 
-**Estimated release sequence.** Each item needs a separate plan and review.
+**Display checks (Phase 55).** The internal `claim_displayable` list
+has one boolean per candidate. A false entry withholds the entire claim
+and leaves the underlying decision intact. Require a mapped read and
+one occurrence of the exact text in the answer body. Skip status-labeled
+lines, embedded links, nonprinting characters and text over 512 characters.
+Keep excerpts, prompts and assessment details private. The Hub must render
+claim text as untrusted plain text and link only through displayed sources.
+
+An unverified claim can still show the available evidence. For positive
+or conflicting verdicts every cited link must resolve and every cited
+read must have a completed assessment. The assessor checks at most four
+distinct claim and page pairs per turn. An unchecked page might disagree.
+
+Require eligible deciding reads for a strict Kraken primary or independent
+news or trend pair. Trend observations must share the same period end.
+For conflicts require different positive Kraken prices for the same
+asset pair at the same valid UTC timestamp across all deciding excerpts.
+Do not compare different events based on a shared calendar day.
+
+Page assessments cannot verify sports event identity. Reject the strict
+final-score format and common league, score and game wording on the
+independent path. This wording check can miss paraphrases and exclude
+unrelated news. It cannot establish sports eligibility. Keep sports
+confirmation dependent on verified event data.
+
+**Phase 56 output limits.** Include at most four complete claims in
+answer order. Limit the ASCII-encoded JSON array to 16 KiB including
+delimiters. Skip whole entries that do not fit. Account for the Hub's
+2 MiB limit on the entire reply including its newline. If adding even
+an empty array field would exceed that limit, omit the field. This
+preserves the existing answer and footer. A base reply that already
+exceeds the limit can still be rejected by the Hub.
+
+For the Hub, show stale age beside the source. Use “Observation time
+missing” for undated evidence, “Timing inconsistent” for unreliable
+timestamps and “Freshness unknown” when timing cannot be evaluated.
+Label a historical match with its period so readers can distinguish it
+from a current observation. These warnings belong in the future display.
+
+**Local-LLM release sequence**
 
 1. Retain the deciding reads internally (complete in Phase 53).
 2. Map reads to displayed snapshots (complete in Phase 54).
-3. Review eligibility across periods and events, warning text, answer
-   label consistency, privacy and response size limits. Withhold unsafe
-   verdicts until the required evidence exists.
+3. Apply internal display checks and define output limits (Phase 55).
 4. Serialize bounded v2 claims and verify failure replies, v1 compatibility
-   and controlled end-to-end cases before handing off to Server.
+   and controlled end-to-end cases (Phase 56).
 
 Server adoption is separate. The Hub should show the requested period,
 evidence links and age warnings alongside any verdict. A missing claim
@@ -620,7 +658,8 @@ Keep raw freshness and requested eligibility separate for each read.
 Apply eligibility to primary matches and both members of a pair. Retain
 opposing evidence. Multiple recognized cues, invalid recognized windows,
 future dates and "latest" block positive decisions. We have no ordering
-proof yet. Other phrasing may go unrecognized. This policy stays internal.
+proof yet. Other phrasing may go unrecognized. V2 reports the selected
+mode and each displayed read's timing eligibility.
 
 **Current Kraken quotes.** After assessment, `claim_freshness` records
 one map per claim, keyed by cited read index. Each entry has a `state`
@@ -634,11 +673,10 @@ A valid observation is `fresh` through 300 seconds and `stale` beyond
 that, before rounding. Missing timing is `undated`, malformed or
 inconsistent timing is `unreliable`, and unsupported subjects or
 unmatched evidence are `unknown`. Only fresh reads qualify for a
-positive internal decision. Both reads in a pair must qualify.
+current positive decision. Both reads in a pair must qualify.
 Preserve all raw scope matches, pairs and evidence, including opposing
-reads. Conflict precedence still applies. These provisional checks do
-not change public answers or establish historical, latest or shorter
-user-requested windows.
+reads. Conflict precedence still applies. Requested timeframes are
+evaluated separately from elapsed age.
 
 **News and trends.** The same bounded assessment proposes a `subject`
 for each supported claim and page. Missing or invalid classifications

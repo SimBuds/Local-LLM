@@ -969,6 +969,51 @@ Every version 2 reply includes a `sources` object like this one.
 - Treat titles and links as untrusted. Listing a page records access only.
   Neither array conveys claim verification.
 
+#### Research claims in JSON v2
+
+`scripts/agent --json --reply-version 2` can return a top-level `claims`
+array. Each item describes one finding in the answer. For example, a
+page may support a statement without establishing that it is the latest.
+
+```json
+{
+  "text": "The bridge reopened.",
+  "citations": [0],
+  "outcome": "unverified",
+  "basis": null,
+  "decisive": [],
+  "supporting": [0],
+  "contradicting": [],
+  "timeframe": "latest",
+  "freshness": [
+    {"source": 0, "state": "undated", "age_seconds": null, "eligible": false}
+  ]
+}
+```
+
+- All indexes point into this reply's `sources.opened`, starting at zero.
+  `citations` follows citation order. `supporting` can include stale reads.
+  `decisive` identifies the reads behind the result. Never infer a verdict
+  from the answer or from the number of links.
+- `confirmed` requires a `primary` basis with one deciding read or an
+  `independent` basis with two. `conflicting` lists comparable opposition
+  in `contradicting` and `decisive`. `unverified` has no deciding reads.
+  Both use a null basis. These are automated assessments and can be wrong.
+- `timeframe` is `current`, `today`, `historical`, `rolling`, `latest` or
+  `unknown`. Each citation gets one timing row. States are `fresh`, `stale`,
+  `undated`, `unreliable` or `unknown`. Age is elapsed seconds at answer time
+  or null. `eligible` concerns timing only. A historical observation can be
+  stale today and still match the requested day.
+- Treat text as untrusted plain text. Render only claims the agent returns.
+  Missing findings carry no verdict. The agent can withhold a claim when
+  evidence is ambiguous, omitted or inconsistent with a visible label.
+- The agent returns at most four complete entries in answer order, with
+  at most 512 characters per text and 16 KiB for the ASCII JSON array.
+  Failed turns and turns without displayable claims return `[]`. If even
+  the empty field would exceed the Hub's 2 MiB reply limit including the
+  newline, the agent omits it. Older v2 producers can also omit it.
+  Treat absence as unavailable. V1 and the answer footer stay unchanged.
+
 #### Tool failure reasons in JSON v2
 
 With `--json --reply-version 2`, check each tool's optional `reason`

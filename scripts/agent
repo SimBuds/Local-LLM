@@ -72,6 +72,9 @@ SEARCH_RESULTS = 8        # results given to the model
 SNIPPET_MAX = 300         # characters of one result's snippet
 SEARCH_REPLY_MAX = 2 * 2**20   # bytes of one reply that are read
 JSON_VERSION = 1          # default for existing --json clients
+HUB_REPLY_BYTES = 2 * 2**20
+CLAIMS_BYTES = 16 * 1024
+CLAIM_LIMIT = 4
 REQUEST_MAX = 2**20       # characters of one --json request
 
 _PATH = {"type": "string", "description": "Path inside the workspace, relative to it."}
@@ -566,13 +569,17 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     out["sources"] = _web.group_sources(evidence)
     out["displayed_sources"] = {"opened": [], "search_only": []}
     out["claim_candidates"] = []
+    display_context = []
+    body = ""
     if out["stop"] == "done":
         answer = out["messages"][-1]
         # Empty searches and failed page reads leave no evidence.
         research = web and any(call["name"] == "web_search" or (pages and call["name"] == "read_page")
                                for call in used)
         if research:
-            out["claim_candidates"] = _web.claim_candidates(answer["content"], out["sources"], evidence)
+            body = _web._without_source_lists(answer["content"])
+            out["claim_candidates"] = _web.claim_candidates(
+                answer["content"], out["sources"], evidence, display_context=display_context)
         answer["content"] = _web.with_sources(answer["content"], out["sources"], evidence,
                                               research=research, selected=out["displayed_sources"])
     out["evidence_groups"] = _web.evidence_groups(out["claim_candidates"], evidence)
@@ -602,6 +609,12 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     out["claim_source_maps"] = [
         _web.claim_source_map(claim, decision, displayed)
         for claim, decision in zip(out["claim_candidates"], out["claim_decisions"], strict=True)
+    ]
+    out["claim_displayable"] = [
+        _web.claim_displayable(claim, body, mapped, context, records, decision, timing)
+        for claim, mapped, context, records, decision, timing in zip(
+            out["claim_candidates"], out["claim_source_maps"], display_context,
+            out["claim_assessments"], out["claim_decisions"], out["claim_freshness"], strict=True)
     ]
     return out, used
 
@@ -685,6 +698,35 @@ def read_request(text: str) -> tuple[list[dict], str]:
     return messages[:-1], messages[-1]["content"]
 
 
+def public_claims(out: dict, budget: int) -> list[dict]:
+    """Project displayable decisions onto opened sources within the ASCII JSON budget."""
+    claims = []
+    for claim, decision, mapped, timing, display in zip(
+            out["claim_candidates"], out["claim_decisions"], out["claim_source_maps"],
+            out["claim_freshness"], out["claim_displayable"], strict=True):
+        if not display or not mapped:
+            continue
+        outcome = decision["outcome"]
+        basis = outcome if outcome in ("primary", "independent") else None
+        freshness = []
+        for read, source in mapped.items():
+            entry = timing[read]
+            freshness.append(dict(source=source, state=entry["state"], age_seconds=entry["age_seconds"],
+                                  eligible=entry.get("eligible", entry["state"] == "fresh")))
+        item = dict(
+            text=claim["text"], citations=list(mapped.values()),
+            outcome="confirmed" if basis else outcome, basis=basis,
+            decisive=[mapped[i] for i in decision["decisive_reads"]],
+            supporting=[mapped[i] for i in decision["supporting_reads"] if i in mapped],
+            contradicting=[mapped[i] for i in decision["contradicting_reads"]],
+            timeframe=out["requested_timeframe"], freshness=freshness)
+        if len(json.dumps([*claims, item])) <= min(budget, CLAIMS_BYTES):
+            claims.append(item)
+            if len(claims) == CLAIM_LIMIT:
+                break
+    return claims
+
+
 def json_turn(args: argparse.Namespace) -> int:
     """Run one turn for another program: one JSON request in, one line of JSON out.
 
@@ -700,6 +742,11 @@ def json_turn(args: argparse.Namespace) -> int:
             if not fields["ok"]:
                 fields.update(web=web, pages=pages)
             fields["sources"] = sources
+            # json.dumps escapes non-ASCII by default. Reserve the final newline.
+            size = len(json.dumps({"version": version, **fields, "claims": []})) + 1
+            if size <= HUB_REPLY_BYTES:
+                budget = HUB_REPLY_BYTES - size + len("[]")
+                fields["claims"] = public_claims(out, budget) if fields["ok"] else []
         print(json.dumps({"version": version, **fields}), file=real_stdout)
         return 0 if fields["ok"] else 1
 

@@ -772,6 +772,26 @@ class AssessmentTests(unittest.TestCase):
 
 
 class WebSearchTests(SearchCase):
+    def test_claim_release_checks(self):
+        url = "https://example.org/report"
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=address, text="private page"))
+            return "page", True
+
+        body = f"Confirmed: Fact {url}\nOther {url}\nOther {url}\nUnique {url}"
+        script = [reply(call("read_page", url=url)), reply(text=body)]
+        for enabled, steps, flags in [(True, script, [False, False, False, True]),
+                                      (True, [TimeoutError()], []), (False, [reply(text=body)], [])]:
+            with (mock.patch.object(cli.agent, "chat", scripted(steps)),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli, "_assess_claims", side_effect=lambda m, c, *a: [[] for _ in c]),
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, _ = cli.run_turn("lite", False, "go", [], ".", N_CTX, web=enabled, pages=enabled)
+                self.assertEqual(out["claim_displayable"], flags)
+                self.assertEqual([d["outcome"] for d in out["claim_decisions"]], ["unverified"] * len(flags))
+                if flags:
+                    self.assertIn("Unverified: Fact", out["messages"][-1]["content"])
+
     def test_displayed_claim_mapping(self):
         a, b, hit = ["https://example.org/" + path for path in ("a", "b", "hit")]
         self.serve({"results": [{"url": hit}]})
@@ -1472,6 +1492,86 @@ class JsonTests(MainCase):
                 self.assertFalse(valid)
                 self.assertEqual(getattr(result, "reason", None), reason)
 
+    def test_public_claims(self):
+        timing = {3: dict(state="stale", age_seconds=90000, eligible=True),
+                  1: dict(state="unknown", age_seconds=None), 4: dict(state="fresh", age_seconds=10)}
+        for outcome, decisive, basis in [("primary", [3], "primary"), ("independent", [3, 4], "independent"),
+                                         ("conflicting", [1], None), ("unverified", [], None)]:
+            decision = dict(outcome=outcome, decisive_reads=decisive, supporting_reads=[3, 2, 4],
+                            contradicting_reads=[1] if outcome == "conflicting" else [])
+            out = dict(claim_candidates=[dict(text="Fact", citations=["private"])],
+                       claim_decisions=[decision], claim_source_maps=[{3: 1, 1: 0, 4: 2}],
+                       claim_freshness=[timing], requested_timeframe="historical",
+                       claim_displayable=[True], claim_assessments=["private"])
+            self.assertEqual(cli.public_claims(out, 16384), [dict(
+                text="Fact", citations=[1, 0, 2], outcome="confirmed" if basis else outcome,
+                basis=basis, decisive=[{3: 1, 1: 0, 4: 2}[i] for i in decisive], supporting=[1, 2],
+                contradicting=[0] if outcome == "conflicting" else [], timeframe="historical",
+                freshness=[dict(source=1, state="stale", age_seconds=90000, eligible=True),
+                           dict(source=0, state="unknown", age_seconds=None, eligible=False),
+                           dict(source=2, state="fresh", age_seconds=10, eligible=True)])])
+            out.update(claim_displayable=[False], claim_source_maps=[None])
+            self.assertEqual(cli.public_claims(out, 16384), [])
+
+    def test_claim_limits(self):
+        candidates = [dict(text=str(i)) for i in range(5)]
+        decision = dict(outcome="unverified", decisive_reads=[], supporting_reads=[], contradicting_reads=[])
+        out = dict(claim_candidates=candidates, claim_decisions=[decision]*5, claim_source_maps=[{0: 0}]*5,
+                   claim_freshness=[{0: dict(state="stale", age_seconds=400)}]*5,
+                   requested_timeframe="current", claim_displayable=[True]*5)
+        claims = cli.public_claims(out, 99999)
+        self.assertEqual([c["text"] for c in claims], list("0123"))
+        self.assertFalse(claims[0]["freshness"][0]["eligible"])
+        candidates[0]["text"] = "🌊"*512
+        size = len(json.dumps(cli.public_claims(out, 99999)[:1]))
+        self.assertEqual(len(json.dumps(cli.public_claims(out, size))), size)
+        self.assertEqual(cli.public_claims(out, size-1)[0]["text"], "1")
+        for i in range(5):
+            candidates[i]["text"] = "🌊"*511 + str(i)
+        self.assertEqual(len(cli.public_claims(out, 99999)), 2)
+
+    def test_claim_reply_budget(self):
+        extra = ("--reply-version", "2", "--no-web")
+        _, got, _, _ = self.run_json(self.ask("hi"), [reply(text="OK")], extra)
+        self.assertEqual(got["claims"], [])
+        size = len(json.dumps(got)) + 1
+        for limit in (size, size-1):
+            with mock.patch.object(cli, "HUB_REPLY_BYTES", limit):
+                _, actual, _, _ = self.run_json(self.ask("hi"), [reply(text="OK")], extra)
+            self.assertEqual("claims" in actual, limit == size)
+            self.assertEqual(actual["answer"], "OK")
+            self.assertLessEqual(len(json.dumps(actual))+1, limit)
+
+    def test_v2_claims_end_to_end(self):
+        url = "https://www.kraken.com/a"
+        text = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
+        def read(address, *, evidence):
+            evidence.append(dict(tool="read_page", requested=address, final=address, text=text,
+                                 retrieved_at="2027-01-15T08:00:00Z"))
+            return text, True
+
+        row = dict(status="supports", excerpt=text, evidence_indices=[0],
+                   origin_role="firsthand", origin_excerpt="private fixture")
+        results = []
+        for flags in ((), ("--reply-version", "1"), ("--reply-version", "2")):
+            with (mock.patch.object(cli._web, "CONTACT", "fixture@example.invalid"),
+                  mock.patch.object(cli._web, "read_page", read),
+                  mock.patch.object(cli._web, "_wall", return_value=1800000000),
+                  mock.patch.object(cli, "_assess_claims", return_value=[[row]])):
+                code, got, _, _ = self.run_json(self.ask("price"), [reply(call("read_page", url=url)),
+                                                  reply(text=text + " " + url)], flags,
+                                                  search_up=mock.Mock(return_value=True))
+            self.assertEqual(code, 0)
+            self.assertNotIn("private fixture", json.dumps(got))
+            results.append(got)
+        original, explicit, new = results
+        self.assertEqual(original, explicit)
+        self.assertNotIn("claims", original)
+        self.assertEqual(original["answer"], new["answer"])
+        claim, = new["claims"]
+        self.assertEqual((claim["outcome"], claim["basis"], claim["decisive"]), ("confirmed", "primary", [0]))
+        self.assertEqual(new["sources"]["opened"][claim["decisive"][0]]["url"], url)
+
     def test_v2_negotiation_preserves_v1_bytes_and_rejects_invalid_usage(self):
         base = ["agent", "--workspace", str(self.ws), "--model", "lite"]
         for flags in (["--reply-version", "2"], ["--json", "--reply-version", "3"]):
@@ -1487,7 +1587,7 @@ class JsonTests(MainCase):
                                                            tools=[], web=False, pages=False)) + "\n")
         _, got, _, _ = self.run_json(self.ask("hi"), [reply(text="OK")], ("--reply-version", "2", "--no-web"))
         self.assertEqual(got, dict(version=2, ok=True, answer="OK", tools=[], web=False, pages=False,
-                                   sources=dict(opened=[], search_only=[])))
+                                   sources=dict(opened=[], search_only=[]), claims=[]))
 
     def test_snapshot_mapping_preserves_replies(self):
         url = "https://example.org/a"
@@ -1512,6 +1612,8 @@ class JsonTests(MainCase):
                 replies.append(got)
         first, second = replies
         self.assertEqual(second.pop("sources")["opened"][0]["title"], "First")
+        claim, = second.pop("claims")
+        self.assertEqual((claim["text"], claim["outcome"], claim["citations"]), ("Fact", "unverified", [0]))
         self.assertEqual(second, dict(first, version=2))
 
     def test_v2_mixed_sources_use_first_read_and_leave_answer_intact(self):
@@ -1535,6 +1637,7 @@ class JsonTests(MainCase):
         first, second = replies
         self.assertEqual(second.pop("sources"), dict(opened=[dict(url=url, title="First", published_at=None,
                          retrieved_at="2026-01-01T00:00:00Z", cache_age_seconds=0)], search_only=[dict(url=hit)]))
+        self.assertEqual(second.pop("claims"), [])
         self.assertEqual(second, dict(first, version=2))
         _, later, _, _ = self.run_json(self.ask("hi", first["answer"], "next"), [reply(text="OK")], extra)
         self.assertEqual(later["sources"], dict(opened=[], search_only=[]))
@@ -1553,7 +1656,8 @@ class JsonTests(MainCase):
                     mock.patch.object(cli.urllib.request, "urlopen", return_value=FakeReply({"results": [{"url": hit}]})):
                 code, got, _, _ = self.run_json(request, script, extra, search_up=probe, **patches)
             self.assertEqual((code, got["version"], got["ok"], got["error"]), (1, 2, False, error))
-            self.assertEqual(set(got), {"version", "ok", "error", "message", "tools", "sources", "web", "pages"})
+            self.assertEqual(set(got), {"version", "ok", "error", "message", "tools", "sources", "web", "pages", "claims"})
+            self.assertEqual(got["claims"], [])
             started = error == "gen-timeout"
             self.assertIs(got["web"], started)
             self.assertIs(got["pages"], started)

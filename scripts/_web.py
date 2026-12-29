@@ -37,6 +37,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.robotparser
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -407,7 +408,8 @@ def claim_source_map(claim: dict, decision: dict, displayed: list[int]) -> dict[
     return mapped
 
 
-def claim_candidates(text: str, sources: dict, evidence: list[dict]) -> list[dict]:
+def claim_candidates(text: str, sources: dict, evidence: list[dict], *,
+                     display_context: list[dict] | None = None) -> list[dict]:
     """Associate a line's trailing citations with reads, without inferring support."""
     searched, destinations, indices = _citation_index(sources, evidence)
     # Keep fenced examples out of the line parser, even across blank lines.
@@ -438,14 +440,79 @@ def claim_candidates(text: str, sources: dict, evidence: list[dict]) -> list[dic
             continue
         citations = []
         reads = {}
+        unresolved = False
         for url, key in reversed(links):
             citations.append(url)
             targets = destinations.get(key, set())
-            if len(targets) == 1:
-                target, = targets
-                reads.update(dict.fromkeys(indices.get(target, ())))
+            matched = indices.get(next(iter(targets)), ()) if len(targets) == 1 else ()
+            if not matched:
+                unresolved = True
+            reads.update(dict.fromkeys(matched))
+        if display_context is not None:
+            display_context.append(dict(labeled=bool(label), unresolved=unresolved))
         candidates.append({"text": claim, "citations": citations, "evidence_indices": list(reads)})
     return candidates
+
+
+def claim_displayable(claim: dict, body: str, mapped: dict | None, context: dict,
+                      records: list[dict], decision: dict, timing: dict) -> bool:
+    """Withhold unsafe public claims without changing the internal decision."""
+    text = claim["text"]
+    if (not mapped or context["labeled"] or not 0 < len(text) <= 512
+            or not text.isprintable() or body.count(text) != 1
+            or LINK.search(text) or re.search(r"://|www\.|\]\(|\]\[|mailto:", text, re.I)
+            or re.match(r"[*_]*(?:confirmed|unverified|conflicting)[*_]*\s*:", text, re.I)):
+        return False
+    outcome = decision["outcome"]
+    if outcome == "unverified":
+        return True
+    rows = {i: row for row in records for i in row["evidence_indices"]}
+    if context["unresolved"] or any(
+            rows.get(i, {}).get("status") not in ("supports", "contradicts", "insufficient")
+            for i in claim["evidence_indices"]):
+        return False
+    decisive = decision["decisive_reads"]
+    if not decisive or any(i not in mapped for i in decisive):
+        return False
+
+    fact = " ".join(text.split())
+    price = KRAKEN_PRICE.fullmatch(fact)
+    if outcome == "conflicting":
+        if not price or price[1] == price[2] or not Decimal(price[3]):
+            return False
+        try:
+            datetime.datetime.fromisoformat(price[4])
+        except ValueError:
+            return False
+        for i in decisive:
+            other = KRAKEN_PRICE.fullmatch(" ".join(rows[i]["excerpt"].split()))
+            if (rows[i]["status"] != "contradicts" or not other
+                    or (price[1], price[2], price[4]) != (other[1], other[2], other[4])
+                    or not Decimal(other[3]) or Decimal(price[3]) == Decimal(other[3])):
+                return False
+        return True
+
+    for i in decisive:
+        entry = timing.get(i, {})
+        if rows[i]["status"] != "supports" or not entry.get("eligible", entry.get("state") == "fresh"):
+            return False
+    if outcome == "primary":
+        return price is not None and len(decisive) == 1
+    if outcome != "independent" or len(decisive) != 2:
+        return False
+    # Sports identity is not yet verified by the page assessment.
+    if (FINAL_SCORE.fullmatch(fact.removesuffix("."))
+            or re.search(r"\b\d{1,3}\s*[-:–]\s*\d{1,3}\b", fact)
+            or re.search(r"\b(?:NFL|NBA|NCAA\w*|FBS|odds|scores?|kickoff|touchdowns?|bookmakers?"
+                         r"|games?|rematch|overtime|playoffs?|basketball|football|matchup|halftime"
+                         r"|beat|defeated|won|lost|tied|moneyline|point spread)\b", fact, re.I)):
+        return False
+    subjects = {rows[i].get("subject") for i in decisive}
+    if subjects == {"trend"}:
+        # All elapsed ages use the same answer instant and validated period ends.
+        ages = {timing[i].get("age_seconds") for i in decisive}
+        return None not in ages and len(ages) == 1
+    return subjects == {"news"}
 
 
 def evidence_groups(candidates: list[dict], evidence: list[dict]) -> list[list[list[int]]]:

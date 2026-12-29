@@ -566,6 +566,72 @@ class ClaimCandidateTests(unittest.TestCase):
     def collect(self, text, events):
         return web.claim_candidates(text, web.group_sources(events), events)
 
+    def test_display_context(self):
+        page = dict(tool="read_page", requested=self.old, final=self.a, text="body")
+        events = [page, dict(tool="web_search", urls=[self.b])]
+        text = f"Confirmed: Fact {self.old}\nOther {self.a} {self.b}\nUnverified: Missing\nKnown {self.a}"
+        flags = []
+        claims = web.claim_candidates(text, web.group_sources(events), events, display_context=flags)
+        self.assertEqual(claims, self.collect(text, events))
+        self.assertEqual([(f["labeled"], f["unresolved"]) for f in flags],
+                         [(True, False), (False, True), (True, False), (False, False)])
+        for extra in [dict(page, final=self.b), dict(page, requested=self.b, final=self.b, text="")]:
+            flags = []
+            events = [page, extra]
+            web.claim_candidates(f"Fact {self.old} {self.b}", web.group_sources(events), events,
+                                 display_context=flags)
+            self.assertTrue(flags[0]["unresolved"])
+
+    def test_claim_displayable(self):
+        price = "Kraken displayed BTC/USD 100 at 2027-01-15T08:00:00Z"
+        other = price.replace("100", "101")
+        ok = dict(state="fresh", age_seconds=60)
+        support = dict(status="supports", evidence_indices=[0], excerpt=price)
+        args = dict(claim=dict(text=price, evidence_indices=[0]), body=price, mapped={0: 0},
+                    context=dict(labeled=False, unresolved=False), records=[support],
+                    decision=dict(outcome="primary", decisive_reads=[0]), timing={0: ok})
+        self.assertTrue(web.claim_displayable(**args))
+        for change in [dict(body="missing"), dict(body=price + " " + price), dict(mapped={}),
+                       dict(mapped=None), dict(context=dict(labeled=True, unresolved=False)),
+                       dict(context=dict(labeled=False, unresolved=True)),
+                       dict(records=[dict(support, status="unchecked")]),
+                       dict(timing={0: dict(ok, eligible=False)}), dict(timing={0: dict(state="undated")})]:
+            self.assertFalse(web.claim_displayable(**dict(args, **change)), change)
+        self.assertTrue(web.claim_displayable(**dict(args, timing={0: dict(state="stale", eligible=True)})))
+        unverified = dict(outcome="unverified", decisive_reads=[])
+        for text, want in [("x"*512, True), ("x"*513, False), ("a\tb", False), ("a\u202eb", False),
+                           ("see https://example.org/a here", False), ("[click](file:///tmp/x)", False),
+                           ("Open [link](javascript:alert)", False), ("Conflicting: text", False)]:
+            case = dict(args, claim=dict(text=text, evidence_indices=[0]), body=text, decision=unverified)
+            self.assertIs(web.claim_displayable(**case), want, text)
+
+        conflict = dict(outcome="conflicting", decisive_reads=[0])
+        for text, excerpt, want in [
+            (price, other, True), (price, price.replace("100", "100.00"), False),
+            (price, other.replace("BTC", "ETH"), False), (price, other.replace("08:", "09:"), False),
+            (price, other.replace("101", "0"), False),
+            (price.replace("01-15", "02-30"), other.replace("01-15", "02-30"), False),
+            ("NFL final: Foxes 7, Owls 3", "NFL final: Foxes 3, Owls 7", False),
+        ]:
+            row = dict(support, status="contradicts", excerpt=excerpt)
+            case = dict(args, claim=dict(text=text, evidence_indices=[0]), body=text,
+                        decision=conflict, records=[row])
+            self.assertIs(web.claim_displayable(**case), want, excerpt)
+        pair = dict(outcome="independent", decisive_reads=[0, 1])
+        for text, subject, age, want in [("Bridge opened", "news", 120, True),
+                                         ("Traffic rose", "trend", 60, True),
+                                         ("Traffic rose", "trend", 61, False),
+                                         ("NFL final: Foxes 7, Owls 3", "news", 60, False),
+                                         ("NBA odds changed", "news", 60, False),
+                                         ("Foxes beat Owls 21-7", "news", 60, False),
+                                         ("The game ended in overtime", "news", 60, False)]:
+            rows = [dict(support, subject=subject, excerpt=text, evidence_indices=[i]) for i in (0, 1)]
+            case = dict(args, claim=dict(text=text, evidence_indices=[0, 1]), body=text,
+                        decision=pair, records=rows, timing={0: ok, 1: dict(ok, age_seconds=age)},
+                        mapped={0: 0, 1: 1})
+            self.assertIs(web.claim_displayable(**case), want, text)
+            self.assertFalse(web.claim_displayable(**dict(case, records=rows[:1])))
+
     def test_displayed_read_indices(self):
         a = self.a + "?id=1&utm_source=x"
         b = self.a + "?id=2"
