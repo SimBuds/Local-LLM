@@ -8,6 +8,68 @@ when choosing a model today. A new dated note is added here, not there.
 A note written before that date says `TESTING.md` for a section that is now in
 this file.
 
+### 2026-12-30 Rana scratch comparison, Phase 60
+
+Build 13729 on RTX 3080 10 GiB, microbatch 512, 131072 context, full GPU,
+RANA F16 on CPU. Each cold load answered the 5280 token lighthouse input
+then chart_5_s11. Medians across five cycles per setting.
+
+| External MTP | Cycles | Load s | Prompt tok/s | Generation tok/s | Chart s | GPU MiB after chart |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5/5 | 1.31 | 4051 | 99.8 | 2.72 | 7761 |
+| Q4_K_M, maximum 3 | 5/5 | 1.81 | 3444 | 123.2 | 2.64 | 9304 |
+
+All ten charts scored 5/5. GPU readings include desktop use and are
+samples, not peak allocations. Normal load only. No repeat of the 3 GiB
+spike test. Prefer 512 with MTP off for mixed use. At worst only 934 MiB
+remained after images with MTP. Production preset unchanged.
+
+### 2026-12-30 Rana scratch comparison, Phase 59
+
+Build 13729, microbatch 512, CPU F16, 131072 context, temperature zero.
+Three requests per input and setting with the local prompt stack. External
+mtp-Qwen3.5-9B-Q4_K_M.gguf with draft-mtp and draft maximum 3 loaded
+34/34 on GPU alongside Rana. Medians in tokens/s.
+
+| Input tokens | Prompt off / on | Generation off / on | Accepted per first reply |
+| --- | ---: | ---: | ---: |
+| 5280 | 4076 / 3813 | 99.0 / 126.1 | 39/84 |
+| 2747 | 3906 / 3694 | 101.3 / 124.1 | 43/105 |
+
+The shorter request took 1.459 vs 1.376 s median after loading. Loading
+took 1.31 s off vs 1.82 to 2.11 s on. Total GPU use after requests rose
+from about 7739 to 9240 MiB and process RSS from about 2394 to 3083 MiB.
+Both generated coherent lighthouse camera moves but missed the exact
+75 word target. Short input wording differed. These are synthetic Studio
+requests through the gateway, not Hub timings. Keep MTP experimental given
+the smaller margin and slower prompt processing.
+
+### 2026-12-30 Rana scratch comparison, Phase 58
+
+Build 13729, microbatch 512, 131072 context, 34/34 GPU layers, MTP off.
+Both CPU projectors returned identical answers on chart_5_s11 (5/5) and
+digits_4x8_s41 (4/4). RANA F16 took 2.74 and 3.00 s, mmproj-BF16.gguf
+2.77 and 3.07 s. Both sampled at 7764 to 7765 MiB total GPU. One run
+per image cannot establish a speed difference or general photo quality.
+Keep F16 for the next comparison because no accuracy gain was observed.
+
+### 2026-12-30 Rana scratch comparison, Phase 57
+
+Build 13729, 131072 context, GPU layers 99, CPU F16 projector, MTP off.
+Three identical 5280 token requests per batch, temperature zero, thinking off.
+Median prompt and generation tokens/s, then total GPU MiB sampled after calls
+and model process RSS MiB. Each load took 1.31 s in the complete run.
+
+| Microbatch | Prompt | Generation | GPU | RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 128 | 3434 | 96.4 | 7614 to 7618 | 2276 to 2277 |
+| 256 | 4015 | 98.1 | 7650 to 7654 | 2313 to 2315 |
+| 512 | 4099 | 99.3 | 7768 to 7788 | 2396 to 2397 |
+
+Carry 512 into scratch comparisons. 256 trades about 2% prompt speed for
+more room. Generation rates overlap. An earlier run stopped on a startup
+503 before testing 256. The complete rerun waited one second before probing.
+
 ### Split lock as it stood until 2026-12-08
 
 The 2 GB fit-margin rule in the project section of `AGENTS.md` had grown into a

@@ -9,7 +9,7 @@ BASE_MODEL="qwen35-9b-heretic-forge-Q4_K_M.gguf"
 # identical for every model, so PARAMS is deliberately absent here.
 LOAD=(
   'n-gpu-layers = 99'
-  'ubatch-size = 128'
+  'ubatch-size = 512'
   "mmproj = ${GGUF_DIR:-$HOME/models/gguf}/mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf"
   'no-mmproj-offload = true'
 )
