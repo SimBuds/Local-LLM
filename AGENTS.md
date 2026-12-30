@@ -1225,12 +1225,13 @@ repos, and one ended in a colon with no template after it.)
   `add-model` refuses the name. Before that day nothing here would have flagged
   a rename or removal that broke the bot. (2026-12-07)
   `rana` is a contract name since 2026-12-26, by Casey's decision. The Hub in
-  `~/Apps/Server` calls the router for its Chat and prefers `rana`, then
-  `qwen4`, `qwen`, `gemma` and `lite` (read 2026-12-25 in its `local_llm.py`).
+  `~/Apps/Server` prefers `qwen4`, then `rana`, `qwen`, `gemma` and `lite`
+  (Server `13859b6`, checked 2026-12-30). Casey moved `qwen4` first on
+  2026-12-28 and kept `rana` for Studio prompts.
   Its Chat accepts photos, so the name, the model behind it and its vision
   projector are covered by this lock, and `add-model` refuses the name. The
   finding sat in the deferred list from 2026-12-25 while nothing here would
-  have flagged a rename or removal that broke the Hub's default. (2026-12-26)
+  have flagged a rename or removal that broke the Hub's then-default. (2026-12-26)
 - **A new model is added with `./add-model`, not by copying a builder.** It
   refuses a router name that collides with the `gemma` / `qwen` / `qwen4` / `lite` / `rana` / `freedom` contract,
   reads MTP support from the GGUF header rather than the filename (gemma4-26b

@@ -118,8 +118,8 @@ other query fields remain significant. Keep the first original URL for
 display. Grouping alone establishes neither agreement nor independence.
 
 After a successful turn, the agent appends the current groups to the
-assistant's answer once. Terminal history and the Hub's version 1
-`answer` field therefore carry the same text. A trailing model-written
+assistant's answer once. Terminal history and the `answer` field in both
+JSON versions carry the same text. A trailing model-written
 `Sources` list is replaced only when it consists of standalone links,
 there is prose before it and at least one observed link fits. Keep
 list-only answers and prose containing URLs. With no sources, leave
@@ -132,8 +132,8 @@ combined footer within 4 KiB of UTF-8 including headings and any omission
 notice. Skip whole links to protect the answer and limit how much of the
 Hub's shared history each turn consumes.
 
-**Structured sources (Phase 47).** The Hub can opt in to
-`--json --reply-version 2` after it supports that version. Preserve
+**Structured sources (Phase 47).** The Hub opts in with
+`--json --reply-version 2`. Preserve
 the default v1 bytes and the same answer in both versions. Share
 `_select_sources` between footer rendering and stopped turns. Completed
 turns reuse the exact displayed selection, including omissions. Pair
@@ -257,11 +257,13 @@ before origin assessment took 3.11–3.13 seconds for four 12000-character pages
 (8904 input and 158 output tokens). Four short pages took 0.71–0.72
 seconds (359 input and 105 output tokens). These are fixture measurements.
 
-Server at `85a40d4` already runs text Chat through `scripts/agent --json`.
-One process handles one turn. The Hub sends text messages on stdin,
-prefixes the model's instructions and reads one version 1 JSON reply on
-stdout. It owns shared history. A photo anywhere in the retained turns
-sends the conversation directly to the router, including text follow-ups.
+Server at `13859b6` (reviewed 2026-12-30) prefers `qwen4`, then `rana`,
+`qwen`, `gemma` and `lite`. For general text Chat it runs
+`scripts/agent --json --reply-version 2` once per turn, prefixes the model's
+instructions and accepts a single v2 reply. The Hub owns shared history.
+Rana goes directly to the router for Studio drafting, including text alone.
+A retained photo also sends general Chat directly to the router, including
+text follow-ups. Neither direct route offers agent tools.
 The signed-in Library can browse the workspace read-only.
 
 ### Direction and scope
@@ -273,9 +275,8 @@ The native agent runs independently of Hermes, its plugins and Telegram.
 
 Keep `rana` as the Studio prompt specialist and preserve the Hub's model
 preferences. `qwen4`, `qwen`, `gemma` and `lite` remain general-purpose
-agents. Preserve each model's instructions. Make eligible tools available
-automatically, independent of model choice, subject to permissions and
-service availability. Keep the Hub web switch.
+agents. Preserve each model's instructions. On agent turns, offer eligible
+tools subject to permissions, service availability and the Hub web switch.
 
 Public research includes sports odds, scores and crypto prices. Personal
 bet and financial tracking, holdings, positions, settlements and CSV
@@ -465,8 +466,8 @@ Raw decisions remain internal. The guarded v2 projection leaves answer text inta
 
 **Release status (Phase 56).** Local-LLM returns
 [`claims`](README.md#research-claims-in-json-v2) with opt-in
-`--json --reply-version 2` only. The reviewed Hub parser still accepts
-only v1. Server adoption is separate. Preserve v1 bytes,
+`--json --reply-version 2` only. The Hub validates claims against the
+opened sources before display. Preserve the default v1 bytes,
 the answer including its footer, existing v2 fields and exit codes.
 The Hub must handle older v2 replies without this field. Absence means
 the feature is unavailable. Return an empty array on failed turns and
@@ -584,19 +585,23 @@ For the Hub, show stale age beside the source. Use “Observation time
 missing” for undated evidence, “Timing inconsistent” for unreliable
 timestamps and “Freshness unknown” when timing cannot be evaluated.
 Label a historical match with its period so readers can distinguish it
-from a current observation. These warnings belong in the future display.
+from a current observation. These are display goals. The current panel
+shows the timeframe, evidence roles, state, age when known and eligibility.
+It displays publication and retrieval times as received. Eastern conversion
+and clearer period and warning labels remain Server work.
 
 **Local-LLM release sequence**
 
 1. Retain the deciding reads internally (complete in Phase 53).
 2. Map reads to displayed snapshots (complete in Phase 54).
-3. Apply internal display checks and define output limits (Phase 55).
+3. Apply internal display checks and define output limits (complete in Phase 55).
 4. Serialize bounded v2 claims and verify failure replies, v1 compatibility
-   and controlled end-to-end cases (Phase 56).
+   and controlled end-to-end cases (complete in Phase 56).
 
-Server adoption is separate. The Hub should show the requested period,
-evidence links and age warnings alongside any verdict. A missing claim
-must never imply that the rest of the answer was checked.
+Server Chat displays opened and search-only sources separately, labels
+automated assessments and maps known tool failure codes to explanations.
+On turn failures after setup it can still show observed sources and tool
+availability. A missing claim must never imply that the answer was checked.
 
 ### Evidence freshness policy
 
@@ -768,6 +773,21 @@ Before enabling memory recall, decide what may enter web-enabled turns.
 Before scheduling, choose initial jobs, time zone, daylight saving and
 missed-run behavior, retention and notification expectations.
 
+### Recommended order for remaining native work
+
+1. Resolve the two repository-local scratch test assumptions and check
+   Rana under GPU contention before relying on its image margin. Compare
+   actual Studio requests and photographs with the synthetic tests.
+2. Extend evidence coverage for periods, publication dates and independent
+   reporting. Require ordering evidence before confirming a latest result.
+3. Coordinate opt-in progress events and prior tool context with Server.
+   Preserve the single-reply interface. Keep private file contents out of
+   progress messages and prior tool summaries.
+4. Connect validated public data with quota and cache controls. Follow with
+   approved memory, isolated schedules and report delivery under the
+   privacy and persistence decisions above. Revisit Telegram after the Hub
+   workflow is reliable.
+
 ### Verification
 
 The discovery audit counted 470 Auto-Agent test methods by inspection.
@@ -875,7 +895,7 @@ new builder was silently ignored until someone edited it.
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M` with `mtp-Qwen4-35B-A3B-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-10 in dealignai's edit with the refusals removed, by Casey's decision. It replaced OpenUncensored's edit of 2026-12-09. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The first model with a vision projector (2026-12-07). It holds about 19.7 GiB of RAM, so RAM is its tighter limit. |
 | `lite` | `qwen3.5-9b-mtp` | Dense 9B. Speed anchor and third judge. |
-| `rana` | `qwen35-9b-heretic-forge-Q4_K_M` | The Hub's preferred chat model. Casey chose Heretic Forge on 2026-12-27 with MTP off and full GPU despite the risk of image failures under heavy GPU use. |
+| `rana` | `qwen35-9b-heretic-forge-Q4_K_M` | Studio prompt specialist. Casey chose Heretic Forge on 2026-12-27 with MTP off and full GPU. Microbatch 512 since 2026-12-30. Heavy GPU use can still cause image failures. |
 
 `gemma`, `qwen` and `qwen4` are mixture-of-experts: few parameters are active
 per token, so spilling experts to system RAM stays usable even though none
@@ -934,7 +954,8 @@ repos, not a local edit.
 
 - `POST http://localhost:8080/v1/chat/completions`, OpenAI format.
 - `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use, or
-  `qwen4`, a contract name since 2026-12-07, or `rana`, the Hub's preferred model and a contract name
+  `qwen4`, the Hub's first choice and a contract name since 2026-12-07,
+  or `rana`, the Studio prompt specialist and a contract name
   since 2026-12-26. All five accept images.
   Friends-Hermes runs in a QEMU guest that reaches the host's `127.0.0.1:8080`
   at `10.0.2.2:8080`, so the router stays bound to localhost. It called

@@ -1,15 +1,14 @@
 # AI Context Stack
 
-Layered Markdown prompts served with local GGUF models through a llama.cpp
-`llama-server` router, plus an eval suite that picks the best model for each job.
-There is no fine-tuning. Behavior comes from `prompts/`, durable memory, and each
-model builder's context and offload settings.
+Local-LLM serves five GGUF models through one llama.cpp router. The terminal
+and Server Hub can use the native agent for sandboxed workspace tasks and
+research with linked sources. Inference runs on the workstation. Web
+searches and page requests can leave it.
 
-- **Purpose:** run a small set of local models on one workstation, wire them into
-  editor assistants (Continue and Cline), and keep a measured record of which
-  model wins which task.
-- **Testing:** every model is benchmarked on speed, coding, content and SEO, tool
-  calling, learning, and leak-gated tutoring.
+The builders assemble Markdown prompts for clients that choose to send
+them. The Hub supplies its own instructions. The evaluation suite compares
+general assistants across tasks. Rana has separate Studio and vision checks
+in the [testing history](TESTING-HISTORY.md).
 
 This README covers what the project is and how to run it. Runner docs, safety
 notes and current results are in [`TESTING.md`](TESTING.md), and the dated history
@@ -24,11 +23,12 @@ The lineup, on llama.cpp since 2026-09-14:
 | `gemma` | `google_gemma-4-26B-A4B-it-Q4_K_M.gguf` and `mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf` | 128K | 28 MoE layers on CPU, MTP from the second file, vision projector on CPU | 26B A4B MoE, Q4_K_M since 2026-11-20. The pick for coding, content and teaching. MTP since 2026-12-10, about a third faster with no loss of quality found (`TESTING-HISTORY.md`, *gemma with MTP, and the QAT file it beat*). The `standard` and agent rows of the leaderboard are measured with it. The learning and tutor rows are not. |
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP, vision projector on CPU | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The first to read images (2026-12-07). It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
-| `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP, vision projector on CPU | Dense 9B. The only one that fits in 10 GB, so it is the speed anchor. |
+| `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP, vision projector on CPU | Dense 9B. Speed baseline for the general assistants. |
+| `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | 128K | all GPU, MTP off, vision projector on CPU | Studio prompt specialist. Microbatch 512. |
 
-Every model reads images, through a vision projector from the same repo as
-its GGUF, kept on the CPU so the pinned splits keep their VRAM margin (`qwen4`
-since 2026-12-07, the others since 2026-12-12). A 1280x960 image takes about
+All five models read images through CPU vision projectors to conserve VRAM.
+Rana keeps its earlier RANA F16 projector with Heretic Forge. The other
+four use projectors from their model repositories. A 1280x960 image takes about
 9 to 14 s to read, and a projector holds about 1 to 2 GB of RAM while its
 model is loaded ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image input on
 gemma, qwen and lite*).
@@ -37,8 +37,8 @@ gemma, qwen and lite*).
   parameters per token, so the expert layers kept in system RAM cost little.
   `lite` needs no spillover, which makes it the baseline the others are measured
   against.
-- **MTP** (multi-token prediction) is speculative decoding, on for all four
-  models. `qwen` and `lite` carry the MTP heads in their own GGUF. `gemma` and
+- **MTP** (multi-token prediction) is speculative decoding, enabled for
+  the four general assistants. `qwen` and `lite` carry the MTP heads in their own GGUF. `gemma` and
   `qwen4` load them from a separate `mtp-` file.
 - **Weights history.** Until 2026-11-20 `gemma` and `qwen` were the files the
   Ollama-era benchmarks used, copied byte for byte. Both are Hugging Face files
@@ -110,10 +110,12 @@ and names the path if its file is missing.
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
 | `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | Local Heretic Forge weights with MTP disabled. Reuses `mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf` on the CPU. |
 
-`rana` keeps all model layers on the GPU. On build 13729 it passed five
-text and image cycles with 1500 MiB of other GPU use. At about 3000 MiB,
-one image request failed with CUDA out of memory. Close GPU-heavy apps
-before using photos if memory is tight.
+`rana` keeps all model layers on the GPU. On build 13729, microbatch 512
+passed five cold loads with text and chart requests under normal desktop
+load ([Phase 60 results](TESTING-HISTORY.md)). The earlier microbatch 128
+passed five cycles with 1500 MiB of competing GPU use and failed one image
+request at about 3000 MiB. Those spike tests have not been repeated at 512.
+Close GPU-heavy apps before using photos if memory is tight.
 
 Check the files against these local checksums. Each line must print
 `OK`:
@@ -163,14 +165,13 @@ EOF
   `curl -L --fail -C - -o ~/models/gguf/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mtp-google_gemma-4-26B-A4B-it-Q4_0.gguf`
   and its projector with
   `curl -L --fail -C - -o ~/models/gguf/mmproj-google_gemma-4-26B-A4B-it-f16.gguf https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/mmproj-google_gemma-4-26B-A4B-it-f16.gguf`.
-- Each builder names its projector, so a model whose projector file is
-  missing fails to load. The checksum list above includes all four.
+- Each builder checks that its model, projector and any separate draft
+  file exist before assembly. The checksums above cover all five presets.
 - The Ollama-era `gemma` and `qwen` files are gone, and every score dated before
   2026-11-20 is theirs. The files above are different weights files, so each
   starts a new baseline for its model.
-- `~/models/gguf` also holds files no builder uses (read 2026-12-10): `qwen4`'s
-  earlier OpenUncensored and unsloth files.
-  Four other GGUFs copied from Ollama were
+- The earlier OpenUncensored and unsloth `qwen4` files are no longer
+  required. Four other GGUFs copied from Ollama were
   deleted on 2026-11-09. Their 2026-10-09 load checks are in
   [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Other GGUFs on disk*.
 
@@ -188,7 +189,7 @@ EOF
 ├── models/models.ini     # generated router preset: server.ini + every preset.ini
 ├── server.ini            # llama-server settings shared by every model
 ├── build-common.sh       # shared assembly of the prompt stack and presets
-├── build-*               # one per model (gemma, qwen, qwen4, lite), discovered by make
+├── build-*               # one per model (gemma, qwen, qwen4, lite, rana), discovered by make
 ├── add-model             # scaffolds a new build-* from a staged or remote GGUF
 ├── apply-universal.py    # ports the portable half of AGENTS.md between repos
 ├── check-agents.py       # read-only size and repeated-rule report for AGENTS.md
@@ -236,14 +237,14 @@ GGUF stops with the reason.
   builder.
 - It asks for the router name and refuses one that is malformed, taken, or part
   of the `gemma` / `qwen` / `qwen4` / `lite` / `rana` contract, or the retired name `freedom`.
-- It reads the GGUF header for MTP heads and emits `spec-type = draft-mtp` only
-  when they exist.
-- When the model has no heads of its own, it looks in `$GGUF_DIR` for a file
-  named `mtp-` plus the model's file name. If that file's header carries the
-  heads, the builder loads it with `spec-draft-model` beside
-  `spec-type = draft-mtp`, and the fit probe loads it too. `--mtp FILE` names an
-  MTP file that is staged under another name. It refuses a file with no heads,
-  and a model that already has its own.
+- It treats a positive `<arch>.nextn_predict_layers` header value as
+  evidence of integrated MTP and emits `spec-type = draft-mtp`. This
+  check can give a false positive. Heretic Forge declares one layer but
+  lacks its prediction tensors. Keep MTP off in `build-rana`.
+- Without that marker, it looks for `mtp-` plus the model's file name in
+  `$GGUF_DIR`. Use `--mtp FILE` for a different name. The draft must
+  declare the marker and the main model must lack it. Both the builder
+  and the fit probe load a separate draft with `spec-draft-model`.
 - A separate MTP file is never offered or accepted as a model.
 - It writes no `PARAMS`, because the sampler baseline lives in `server.ini` (see
   *Build And Tune*).
@@ -640,9 +641,13 @@ Friends-Hermes, this repo's evals and editors are all clients of `http://localho
   and rewrite steps. Jobhunt's config sends every task to `lite` (read
   2026-12-04). Auto-Agent is retired and its Debian VM has been removed.
   Its former model `qwen4` remains a contract name since 2026-12-07.
-- The Hub in `~/Apps/Server` calls the router for its Chat. It prefers `rana`
-  when served, then `qwen4`, `qwen`, `gemma` and `lite` (read 2026-12-25), and
-  its Chat accepts photos. `rana` is a contract name since 2026-12-26.
+- The Hub in `~/Apps/Server` prefers `qwen4`, then `rana`, `qwen`, `gemma`
+  and `lite` (Server `13859b6`). For research, choose a general assistant
+  in a conversation without photos. Chat requests
+  `scripts/agent --json --reply-version 2` for these turns and displays sources and assessments
+  when available. The CLI still defaults to v1 in JSON mode. All Rana
+  requests and conversations with a retained photo go directly to the
+  router without agent tools. `rana` is a contract name since 2026-12-26.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
@@ -1105,9 +1110,8 @@ repos:
 
 - Endpoint `POST http://localhost:8080/v1/chat/completions` (OpenAI format). Any
   non-empty API key is accepted.
-- `model` is one of `gemma`, `qwen`, `qwen4`, `lite`. All four read images,
-  sent as OpenAI `image_url` parts (`qwen4` since 2026-12-07, the others since
-  2026-12-12).
+- `model` is one of `gemma`, `qwen`, `qwen4`, `lite` or `rana`. All five
+  read images sent as OpenAI `image_url` parts.
 - The app sends its own system message. A request without one gets the bare base
   model.
 - Context is fixed at 131072 tokens by the preset (65536 until 2026-10-30), with
@@ -1131,7 +1135,7 @@ repos:
 
 Both extensions use the router's OpenAI-compatible API at
 `http://localhost:8080/v1` with the `llama-server` service running. The model
-names are `gemma`, `qwen`, `qwen4` and `lite`, and any non-empty key is
+names are `gemma`, `qwen`, `qwen4`, `lite` and `rana`, and any non-empty key is
 accepted.
 
 A client that does not send `models/<name>/prompt.txt` as its system message
