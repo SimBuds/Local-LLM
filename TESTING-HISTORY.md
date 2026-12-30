@@ -8,6 +8,28 @@ when choosing a model today. A new dated note is added here, not there.
 A note written before that date says `TESTING.md` for a section that is now in
 this file.
 
+### 2026-12-30 Rana GPU contention, Phase 63
+
+On build 13729 with an RTX 3080, run `eval/spike-test.py rana --cycles 1
+--target-mib 1500` five times, starting a fresh spare router each time.
+The repository and deployed Rana presets matched. Heretic Forge used
+microbatch 512, 131072 context, full GPU offload, CPU F16 vision and MTP off.
+Each load took 1.3 s. Competing use was 1501 MiB in every cycle.
+
+| Cycle | Load/text peak MiB | Image peak MiB | Total minus peak MiB | Text tok/s |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 8535 | 8590 | 1650 | 100.2 |
+| 2 | 8532 | 8577 | 1663 | 99.7 |
+| 3 | 8532 | 8588 | 1652 | 99.6 |
+| 4 | 8532 | 8596 | 1644 | 99.0 |
+| 5 | 8531 | 8583 | 1657 | 105.9 |
+
+All five text and 1280x960 image requests completed without logged OOM
+or new kernel Xid errors. Median text speed was 99.7 tokens/s. The image
+check requires a nonempty reply and does not score accuracy. Sampling at
+250 ms can miss brief peaks. Total minus peak includes driver reservations
+(347 MiB reported after the test). The 3000 MiB target remains untested at 512.
+
 ### 2026-12-30 Rana scratch comparison, Phase 60
 
 Build 13729 on RTX 3080 10 GiB, microbatch 512, 131072 context, full GPU,

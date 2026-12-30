@@ -270,25 +270,34 @@ class LeaderboardRefreshAdviceTests(unittest.TestCase):
 class RealRunTests(unittest.TestCase):
     def test_summaries_are_listed_from_the_out_root_and_eval_runs_is_untouched(self):
         with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve() / "repo"
+
             def fake_run(cmd, *a, **k):
-                # Stand in for a runner: honour --out-root like the real ones do.
                 root = Path(cmd[cmd.index("--out-root") + 1])
+                self.assertEqual(root, expected_root)
                 stamp = root / "20260925T000000Z" / Path(cmd[1]).stem.removeprefix("run-")
                 stamp.mkdir(parents=True, exist_ok=True)
-                (stamp / "summary.md").write_text("# fake\n", encoding="utf-8")
+                summary = stamp / "summary.md"
+                summary.write_text("# fake\n", encoding="utf-8")
+                expected.append(summary)
                 return mock.Mock(returncode=0)
 
-            before = sorted(p.name for p in profile.RUNS.iterdir()) if profile.RUNS.is_dir() else []
-            with mock.patch.object(profile.subprocess, "run", side_effect=fake_run):
-                rc, text = run_main(["smoke", "--models", "lite", "--out-root", d])
-            after = sorted(p.name for p in profile.RUNS.iterdir()) if profile.RUNS.is_dir() else []
-
-        self.assertEqual(rc, 0)
-        self.assertEqual(before, after, "a run with --out-root created something in eval/runs/")
-        listed = [ln.strip() for ln in text.splitlines() if ln.strip().endswith("summary.md")]
-        self.assertEqual(len(listed), len(profile.PROFILES["smoke"]))
-        for path in listed:
-            self.assertTrue(path.startswith(str(Path(d).resolve())), path)
+            for expected_root in (repo / "scratch", repo.parent / "external"):
+                with self.subTest(root=expected_root):
+                    expected = []
+                    before = sorted(profile.RUNS.iterdir()) if profile.RUNS.is_dir() else []
+                    with mock.patch.object(profile, "EVAL_DIR", repo / "eval"), \
+                            mock.patch.object(profile.subprocess, "run", side_effect=fake_run):
+                        rc, text = run_main(["smoke", "--models", "lite", "--out-root", str(expected_root)])
+                    self.assertEqual(rc, 0)
+                    after = sorted(profile.RUNS.iterdir()) if profile.RUNS.is_dir() else []
+                    self.assertEqual(before, after, "a run with --out-root changed eval/runs/")
+                    listed = [Path(line.strip()) for line in text.splitlines()
+                              if line.strip().endswith("summary.md")]
+                    self.assertEqual(len(listed), len(profile.PROFILES["smoke"]))
+                    self.assertCountEqual([(repo / path).resolve() for path in listed], expected)
+                    for path in listed:
+                        self.assertEqual(path.is_absolute(), expected_root.parent != repo)
 
 
 if __name__ == "__main__":

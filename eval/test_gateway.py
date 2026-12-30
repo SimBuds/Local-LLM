@@ -947,9 +947,18 @@ class SandboxExecTests(unittest.TestCase):
         self.assertNotIn("leak-me", out)
         self.assertIn(f"HOME={self.wd}", out)
 
-    def test_home_directory_is_absent(self):
-        code, _ = gw.sandbox_exec(["ls", "/home"], self.wd, 20)
-        self.assertNotEqual(code, 0)
+    def test_host_sibling_is_inaccessible(self):
+        # A bind under /home creates its ancestors even in an isolated sandbox.
+        inside = Path(self.wd) / "visible"
+        inside.write_text("inside", encoding="utf-8")
+        with tempfile.NamedTemporaryFile(dir=inside.parent.parent) as sibling:
+            sibling.write(b"outside")
+            sibling.flush()
+            self.assertEqual(Path(sibling.name).read_bytes(), b"outside")
+            self.assertEqual(gw.sandbox_exec(["cat", str(inside)], self.wd, 20), (0, "inside"))
+            code, output = gw.sandbox_exec(["cat", sibling.name], self.wd, 20)
+            self.assertEqual(code, 1)
+            self.assertNotEqual(output, "outside")
 
     def test_host_network_is_unreachable(self):
         with socket.socket() as srv:

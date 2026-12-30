@@ -111,11 +111,12 @@ and names the path if its file is missing.
 | `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | Local Heretic Forge weights with MTP disabled. Reuses `mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf` on the CPU. |
 
 `rana` keeps all model layers on the GPU. On build 13729, microbatch 512
-passed five cold loads with text and chart requests under normal desktop
-load ([Phase 60 results](TESTING-HISTORY.md)). The earlier microbatch 128
-passed five cycles with 1500 MiB of competing GPU use and failed one image
-request at about 3000 MiB. Those spike tests have not been repeated at 512.
-Close GPU-heavy apps before using photos if memory is tight.
+passed five cold loads with text and image requests at 1501 MiB of competing
+GPU use. Peak sampled usage reached 8596 MiB on the 10 GiB card
+([Phase 63 results](TESTING-HISTORY.md)). At about 3000 MiB of competing
+use the earlier microbatch 128 failed one image request. That higher load
+remains untested at 512. Close GPU-heavy apps before using photos if memory
+is tight.
 
 Check the files against these local checksums. Each line must print
 `OK`:
