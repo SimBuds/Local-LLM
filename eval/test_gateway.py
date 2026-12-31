@@ -114,6 +114,13 @@ class GatewayCase(unittest.TestCase):
 
 
 class GenerateTests(GatewayCase):
+    def test_cached_prompt(self):
+        self.serve(CHAT_RESPONSE, CHAT_RESPONSE)
+        gw.chat("lite", [], 30, cache_prompt=True)
+        gw.chat("lite", [], 30)
+        self.assertIs(self.sent(0)["cache_prompt"], True)
+        self.assertIs(self.sent(1)["cache_prompt"], False)
+
     def test_plain_call_shapes_request_and_normalizes_meta(self):
         self.serve(CHAT_RESPONSE)
         text, meta = gw.generate("lite", "Name one prime number.", timeout=30)

@@ -42,11 +42,8 @@ MODELS_URL = f"{LLM_URL}/models"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Built by `make build`: models/<name>/prompt.txt is the assembled prompt stack.
 MODELS_DIR = REPO_ROOT / "models"
-# Prompt caching reuses KV from the previous request, and the server docs warn the
-# logits are then not bit-identical to an uncached run. Reproducibility is already
-# the weak spot here (see TESTING.md, Reproducibility), so every call re-processes
-# its whole prompt. Costs the ~3k-token system prompt on each call; flip this to
-# trade determinism for speed.
+# Cached prefixes can change logits. Evaluations always process the entire
+# prompt. Interactive Qwen4 tool follow-ups opt in per request.
 CACHE_PROMPT = False
 # Ollama option names the runners use, mapped to llama-server request fields.
 OPTION_FIELDS = {
@@ -185,7 +182,8 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
          options: dict | None = None, fmt: dict | str | None = None,
          tools: list[dict] | None = None,
          system: str | None = None,
-         images: list[bytes | Path] | None = None) -> tuple[str, list[dict], dict]:
+         images: list[bytes | Path] | None = None, *,
+         cache_prompt: bool = CACHE_PROMPT) -> tuple[str, list[dict], dict]:
     """Message-list call. Returns (response_text, tool_calls, meta).
 
     `generate()` is the single-turn wrapper around this, so both share one
@@ -215,7 +213,7 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
         "model": model,
         "messages": full,
         "stream": False,
-        "cache_prompt": CACHE_PROMPT,
+        "cache_prompt": cache_prompt,
         "chat_template_kwargs": {"enable_thinking": think},
         **fields,
     }

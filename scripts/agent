@@ -60,6 +60,7 @@ _spec.loader.exec_module(agent)
 PROMPT = (EVAL / "prompts" / "agent-chat.md").read_text(encoding="utf-8")
 DEFAULT_MODEL = "qwen4"   # README, Current picks: the everyday driver
 MAX_STEPS = 25            # model replies in one turn, tool calls included
+JSON_WALL_S = 840         # includes setup, with 60 seconds left for Hub overhead
 TURN_WALL_S = 600         # wall clock for one turn
 GEN_TIMEOUT = 300         # one model reply, a cold load included
 TOOL_TIMEOUT = 30         # one file tool
@@ -532,7 +533,7 @@ def _assess_claims(model: str, candidates: list[dict], evidence: list[dict],
 
 def run_turn(model: str, think: bool, message: str, history: list[dict], workspace: str,
              n_ctx: int, web: bool = False, pages: bool = False, *,
-             reply_version: int = 1) -> tuple[dict, list[dict]]:
+             reply_version: int = 1, json_deadline: float | None = None) -> tuple[dict, list[dict]]:
     """Run one message through the loop. Returns (the loop's result, the tool calls made).
 
     Each tool call is shown on stderr as it finishes and listed as
@@ -541,7 +542,10 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
     used: list[dict] = []
     evidence: list[dict] = []
 
+    first_result = {}
+
     def execute(call: dict) -> tuple[str, bool]:
+        before = len(evidence)
         result, well_formed = execute_call(call, workspace, web, pages, evidence=evidence)
         args = call.get("arguments") if call.get("arguments_ok") else {}
         key = {"web_search": "query", "read_page": "url"}.get(call.get("name"), "path")
@@ -550,20 +554,38 @@ def run_turn(model: str, think: bool, message: str, history: list[dict], workspa
         shown = first if result.startswith(("error:", "wrote ", "No results")) \
             else f"{len(result)} characters"
         activity = {"name": call.get("name"), "target": what, "result": shown}
-        if reply_version == 2:
+        if reply_version >= 2:
             if isinstance(result, _web.ToolFailure):
                 activity.update(reason=result.reason, result=f"error: {result.reason}")
             elif call.get("name") in ("read_file", "list_files"):
                 activity["result"] = f"{len(result)} characters"
         used.append(activity)
         print(f"  [{call.get('name')} {what}] {activity['result']}", file=sys.stderr)
+        # Only successful web tools append evidence. Keep their full records
+        # for citation checks and shorten only the text sent to the model.
+        if len(evidence) > before:
+            page = evidence[-1]
+            header, body = "", str(result)
+            if page["tool"] == "read_page":
+                head, separator, content = body.partition("\n\n")
+                if separator:
+                    header, body = head + separator, content
+            identity = (page["tool"], page.get("final"), body)
+            original = first_result.setdefault(identity, len(used))
+            if original != len(used):
+                note = f"[Same content as tool result {original} in this turn.]"
+                if len(note) < len(body):
+                    return header + note, well_formed
         return str(result), well_formed
 
     tools = _turn_tools(web, pages)
     deadline = time.monotonic() + TURN_WALL_S
+    if json_deadline is not None:
+        deadline = min(deadline, json_deadline)
     out = agent.run_loop(model, think, message, tools, PROMPT, execute,
                          {"num_predict": agent.NUM_PREDICT}, GEN_TIMEOUT,
-                         deadline, n_ctx, MAX_STEPS, history=history)
+                         deadline, n_ctx, MAX_STEPS, history=history, cache_prompt=model == "qwen4",
+                         answer_reserve=120 if web else 0)
     # Keep source material separate from activity, history and the Hub reply.
     out["evidence"] = evidence
     out["sources"] = _web.group_sources(evidence)
@@ -733,15 +755,35 @@ def json_turn(args: argparse.Namespace) -> int:
     Nothing but that line is ever written to stdout. Anything else this command
     prints while it works goes to stderr.
     """
+    json_deadline = time.monotonic() + JSON_WALL_S
     version = args.reply_version or JSON_VERSION
     web = pages = False
     sources = {"opened": [], "search_only": []}
 
     def reply(**fields) -> int:
-        if version == 2:
+        if version >= 2:
             if not fields["ok"]:
                 fields.update(web=web, pages=pages)
             fields["sources"] = sources
+            if version == 3:
+                fields["partial_answer"] = None
+                if not fields["ok"] and any(sources.values()):
+                    lines = ["Incomplete research. Sources only."]
+                    for group, label in _web.SOURCE_LABELS.items():
+                        if not sources[group]:
+                            continue
+                        lines.extend(["", label])
+                        for source in sources[group]:
+                            title = source.get("title") or ""
+                            # Keep untrusted titles on one line, including bidi controls.
+                            title = "".join(c if c.isprintable() else " " for c in title)
+                            title = " ".join(title.split())
+                            lines.append((title + " — " if title else "") + source["url"])
+                    recap = "\n".join(lines)
+                    candidate = dict(version=version, **fields, claims=[])
+                    candidate["partial_answer"] = recap
+                    if len(json.dumps(candidate)) + 1 <= HUB_REPLY_BYTES:
+                        fields["partial_answer"] = recap
             # json.dumps escapes non-ASCII by default. Reserve the final newline.
             size = len(json.dumps({"version": version, **fields, "claims": []})) + 1
             if size <= HUB_REPLY_BYTES:
@@ -761,8 +803,8 @@ def json_turn(args: argparse.Namespace) -> int:
         except SystemExit as e:
             return reply(ok=False, error="setup", message=str(e.code), tools=[])
         out, used = run_turn(name, think, message, history, workspace, n_ctx, web, pages,
-                             reply_version=version)
-        if version == 2:
+                             reply_version=version, json_deadline=json_deadline)
+        if version >= 2:
             selected = out["displayed_sources"]
             displayed = out["displayed_read_indices"]
             if out["stop"] != "done":
@@ -776,7 +818,10 @@ def json_turn(args: argparse.Namespace) -> int:
                                           "cache_age_seconds": page.get("cache_age_seconds")})
             sources["search_only"] = [{"url": url} for url in selected["search_only"]]
         if out["stop"] != "done":
-            return reply(ok=False, error=out["stop"], message=stopped(out), tools=used)
+            message = stopped(out)
+            if out["stop"] == "wall-clock" and time.monotonic() >= json_deadline:
+                message = f"Stopped: the {JSON_WALL_S} second JSON budget including setup expired."
+            return reply(ok=False, error=out["stop"], message=message, tools=used)
         return reply(ok=True, answer=out["messages"][-1]["content"], tools=used,
                      web=web, pages=pages)
 
@@ -793,8 +838,8 @@ def main() -> int:
     ap.add_argument("--json", action="store_true",
                     help="for another program: read one JSON request on stdin, run one turn, "
                          "write one JSON reply on stdout and exit")
-    ap.add_argument("--reply-version", type=int, choices=(1, 2),
-                    help="JSON reply format (default 1). Version 2 includes structured sources.")
+    ap.add_argument("--reply-version", type=int, choices=(1, 2, 3),
+                    help="JSON reply format (default 1). Version 2 adds sources. Version 3 adds a partial source recap.")
     args = ap.parse_args()
     if args.reply_version is not None and not args.json:
         ap.error("--reply-version requires --json")

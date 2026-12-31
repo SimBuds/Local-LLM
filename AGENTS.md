@@ -1176,6 +1176,10 @@ repos, and one ended in a colon with no template after it.)
   state that cached prompt prefixes make logits not bit-identical, and `--seed`
   reproducibility is already unresolved. Turning caching on for speed needs
   Casey's approval and a reproducibility measurement. (2026-09-14)
+  Approved exception (2026-12-31, Phase 68). Only interactive Qwen4 tool
+  follow-ups in the same agent turn may request prefix reuse. First calls,
+  claim assessments and evaluations stay uncached. Count the entire prompt
+  toward context. See PLAN.md for the scratch measurement.
 - **Locked: JSON schemas are sent as `response_format.json_schema.schema`.** The
   top-level `response_format.schema` shape shown in the llama-server README was
   accepted and silently ignored on build 10968, returning `{}`.

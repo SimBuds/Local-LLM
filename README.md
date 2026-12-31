@@ -605,6 +605,11 @@ override:
   and turns prompt caching off. The llama-server docs warn that cached prefixes
   break bit-identical results, and reproducibility is already the weak spot (see
   [`TESTING.md`](TESTING.md)).
+- **Interactive Qwen4 agent turns** start uncached. After a tool returns,
+  `scripts/agent` requests reuse of the matching prompt prefix to speed up
+  long searches. The full conversation still counts toward the context
+  limit. This works with `cache-ram = 0` and leaves the ten-minute turn
+  limit unchanged. Cached replies can vary from an uncached replay.
 - **Restarting the router invalidates a run in flight.** `run-learn.py`,
   `run-persona.py` and `run-tutor.py` abort on a streak of connection failures
   rather than scoring them as model failures, but the run is still lost. Let a
@@ -872,6 +877,14 @@ mkdir -p ~/agent-work
     and digits, with optional hyphens or underscores between words.
   - Missing or invalid files disable lookup for that turn. Check stderr
     for a warning. Chat and citations continue to work.
+- **Repeated web results** can use a short reference to earlier text in
+  the same turn. Changed results still appear in full within the normal
+  tool limits. The agent keeps the original sources for citation checks.
+- **Research stops to leave time for an answer.** After a web tool runs,
+  the agent asks for a final answer with no tools on the last step or
+  with 150 seconds left. It aims to keep 120 seconds for that answer.
+  A slow tool already running can reduce that time. The final request
+  adds `eval/prompts/agent-finish.md` to the agent instructions.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.
@@ -921,18 +934,21 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
 - **`version` changes when the shape of the reply does.** A caller should
   refuse a version it does not know.
 - `--model`, `--no-web`, `LLM_URL`, `SEARXNG_URL`, `AGENT_CONTACT` and
-  `AGENT_CACHE_DIR` work as they do in the terminal chat. A turn can take up
-  to 600 seconds, plus a cold model load.
+  `AGENT_CACHE_DIR` work as they do in the terminal chat. The JSON agent
+  budgets up to 600 seconds for the turn and 840 seconds including setup.
+  After 240 seconds of setup, each additional second reduces turn time.
+  Allow 900 seconds in the caller and enforce that limit there. A tool
+  already running can outlast the agent's budget.
 
 #### Structured sources in JSON replies
 
 Use `--json --reply-version 2` to get the current turn's observed sources
 separately from the model's prose. The default and `--reply-version 1`
 keep the original byte format. An explicit version requires `--json`.
-Unknown versions are usage errors. Both versions keep the same `answer`,
+Unknown versions are usage errors. All versions keep the same `answer`,
 including its footer.
 
-Every version 2 reply includes a `sources` object like this one.
+Every version 2 or 3 reply includes a `sources` object like this one.
 
 ```json
 {
@@ -960,13 +976,37 @@ Every version 2 reply includes a `sources` object like this one.
 - On `ok: false`, request and setup errors have empty arrays. A stopped
   turn can include completed observations under the same limits in first-seen
   order. Failed replies omit `answer`.
-- Every v2 reply includes booleans `web` (search offered) and `pages`
+- Every v2 or v3 reply includes booleans `web` (search offered) and `pages`
   (page reading offered). Both are false for `bad-request` and `setup`
   because no tools were offered. These errors tell you nothing about
   search service health. Later stops retain the original settings even
   if the model made no calls. Failed v1 replies omit both flags.
 - Treat titles and links as untrusted. Listing a page records access only.
   Neither array conveys claim verification.
+
+#### Partial research in JSON v3
+
+Use `--json --reply-version 3` for the v2 sources, claims and tool reasons
+plus `partial_answer`, a nullable plain-text string. Server currently uses v2.
+On failure the agent still returns `ok: false`, exits with 1 and omits
+`answer`. If sources are available the recap can look like this.
+
+```text
+Incomplete research. Sources only.
+
+Pages opened
+Bridge report — https://example.org/report
+
+Search results (not opened)
+https://example.org/other
+```
+
+Empty groups disappear. A missing title leaves just the URL. Titles are
+single-line untrusted text. The recap uses the selected source order
+without another model call or fetch. It is null on success, without usable
+sources or if it would push the reply over 2 MiB including the newline.
+Treat it as transient display text. Keep failed turns out of chat history,
+render without HTML interpretation and use structured fields for status.
 
 #### Research claims in JSON v2
 

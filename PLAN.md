@@ -63,6 +63,51 @@ report tree. Generic tools cannot select private agent state as a workspace.
 The agent uses the same function to select tools for the model and to
 check incoming calls. Page reading requires web access.
 
+**Qwen4 prompt reuse (Phase 68, 2026-12-31).** After a tool call,
+the interactive loop asks llama.cpp to reuse the matching prefix in its
+slot. Every new turn begins uncached. Keep full prompt usage for the
+context guard, falling back to processed plus cached tokens. Other models,
+claim assessments and evaluation calls keep the uncached default.
+
+On a scratch router with the deployed preset, a synthetic two-file transcript
+at temperature 0 and seed 42 produced the same second file request and
+two-label answer in two runs per setting. Follow-up prompt processing took
+8,596 and 8,509 ms uncached versus 347 and 277 ms with 11,812 of 11,830
+tokens reused. A separate interactive file read returned the exact code
+and processed 19 tokens after the tool. These checks measure prefix reuse.
+They cannot guarantee identical outputs or completion of a long web search.
+
+**Research answer reserve (Phase 69).** Once a web tool has run, limit
+further research generation to the time left above 120 seconds. Stop
+starting tools with 150 seconds or less left, allowing a 30-second margin.
+When time reaches that threshold or only one step remains, remove tools
+and append `eval/prompts/agent-finish.md` to the system instructions.
+If a shortened generation wait expires at the reserve, use the remaining
+step budget for one final attempt. Reject empty replies, structured calls
+and Qwen tool markup on that attempt. The context guard still applies.
+The reserve is a target. A running tool may take longer than its margin.
+
+In a two-step scratch Qwen4 turn with a synthetic search result, withdrawing
+tools alone produced literal read_page markup. With the final instruction,
+the turn took 5.28 seconds after loading and returned the expected code
+with the snippet limitation and link. The 2,048-token ceiling is unchanged.
+
+**Repeated results (Phase 70).** For the current turn only, track the first
+tool position of each successful search response and each page body by
+final URL. On exact repeats, send a reference if shorter. Preserve the
+page header, including any saved-copy notice. All tool calls still run.
+Keep every evidence record and original activity count. Changed results,
+file tools and failed or empty searches are unaffected.
+
+**Hub deadline (Phase 71).** Server starts a 900-second timer before
+launching the JSON agent. Use the earlier of 840 seconds from JSON entry
+and 600 seconds from the start of the model loop for both generation and
+claim assessment. A 300-second setup thus leaves 540 seconds. The 60-second
+margin allows for process startup, final tool work and reply transfer.
+This is a scheduling limit. Blocking input, setup or a running tool can
+still overrun it. The Hub enforces the outer timeout. A scratch Qwen4
+v2 invocation including a cold load returned the requested word in 20.57 s.
+
 Search runs outside the sandbox through local SearXNG. Chat still works
 when search is unavailable. Opening pages also requires `AGENT_CONTACT`.
 `scripts/_web.py` checks public addresses before and during connection,
@@ -118,7 +163,7 @@ other query fields remain significant. Keep the first original URL for
 display. Grouping alone establishes neither agreement nor independence.
 
 After a successful turn, the agent appends the current groups to the
-assistant's answer once. Terminal history and the `answer` field in both
+assistant's answer once. Terminal history and the `answer` field in all
 JSON versions carry the same text. A trailing model-written
 `Sources` list is replaced only when it consists of standalone links,
 there is prose before it and at least one observed link fits. Keep
@@ -134,7 +179,7 @@ Hub's shared history each turn consumes.
 
 **Structured sources (Phase 47).** The Hub opts in with
 `--json --reply-version 2`. Preserve
-the default v1 bytes and the same answer in both versions. Share
+the default v1 bytes and the same answer in all versions. Share
 `_select_sources` between footer rendering and stopped turns. Completed
 turns reuse the exact displayed selection, including omissions. Pair
 each opened URL with its first matching read so later cache hits or
@@ -147,13 +192,22 @@ See [the JSON fields and null handling](README.md#structured-sources-in-json-rep
 **Tool activity (Phase 48).** A tool failure carries its reason alongside
 the original message. The sandbox helper uses distinct exit codes for
 policy and content refusals. The loop retains its existing validation
-flag and model text. Only opt-in v2 adds `tools[].reason` on failures
-and uses the fixed code in the activity summary. Successful reads and
+flag and model text. Opt-in v2 and v3 add `tools[].reason` on failures
+and use the fixed code in the activity summary. Successful reads and
 listings use character counts even when file text resembles a diagnostic.
 Keep v1 compatible. The Hub can map the [reason codes](README.md#tool-failure-reasons-in-json-v2)
 without interpreting file contents or error prose.
 
-**Failed turns (Phase 49).** Include `web` and `pages` on every v2
+**Partial research (Phase 72).** Opt-in JSON v3 extends v2 with
+`partial_answer`. A failed turn may return a deterministic source recap
+built from the selected opened titles and links followed by search-only
+links. Return null on success, without usable sources or when the recap
+would exceed the 2 MiB reply budget. No new model call, page excerpt,
+decision or saved assistant message. Treat the recap as untrusted display
+text. Use the structured fields for status. Server currently requests v2.
+See [the v3 contract](README.md#partial-research-in-json-v3).
+
+**Failed turns (Phase 49).** Include `web` and `pages` on every v2 and v3
 error so the Hub can distinguish availability from tool activity. Use
 false for both until setup completes. After setup, reuse the original
 offer without probing again. Keep v1 errors unchanged.
@@ -473,7 +527,7 @@ Raw decisions remain internal. The guarded v2 projection leaves answer text inta
 
 **Release status (Phase 56).** Local-LLM returns
 [`claims`](README.md#research-claims-in-json-v2) with opt-in
-`--json --reply-version 2` only. The Hub validates claims against the
+JSON reply versions 2 and 3 only. The Hub validates claims against the
 opened sources before display. Preserve the default v1 bytes,
 the answer including its footer, existing v2 fields and exit codes.
 The Hub must handle older v2 replies without this field. Absence means
@@ -1104,7 +1158,7 @@ Each of these is recorded in the `## Project-specific rules` section of
 |---|---|---|
 | `fit = off`, splits pinned per model | 2026-09-14 | Automatic fitting sizes the GPU/CPU split from VRAM free at load time, so a desktop app would change a benchmark's offload between runs. |
 | 2 GB fit margin (`gemma` 28, `qwen` 38, `qwen4` 40 at 131072 context) | 2026-09-14, values updated 2026-09-16, 2026-10-30 and 2026-11-20, `qwen4` added 2026-12-04 and re-pinned 2026-12-07, `gemma` re-pinned 2026-12-10 for its MTP file | The earlier values fit at llama.cpp's default 1 GB margin crashed with CUDA out of memory under normal desktop use plus a spike. Costs about 13% and 9% generation speed respectively, which Casey accepted. The 2026-09-14 values were 21 and 34 at 32768 context. `lite` is the accepted exception (2026-10-09, extended 2026-10-30): all-GPU, kept for speed, with about 1.7 GB spare at 65536 and only about 0.4 GB at 131072. `qwen` sits above the fitter's value of 37, because it failed the spike test there. `nemotron` was pinned at 50 until it left the lineup on 2026-11-20. |
-| `CACHE_PROMPT = False` | 2026-09-14 | Cached prompt prefixes make logits not bit-identical, and seed reproducibility is already unresolved. |
+| `CACHE_PROMPT = False` | 2026-09-14 | Cached prefixes can change logits. Phase 68 permits an explicit override for interactive Qwen4 tool follow-ups only. |
 | JSON schema sent as `response_format.json_schema.schema` | 2026-09-14 | The top-level `schema` shape shown in the llama-server README was accepted and silently ignored on build 10968, returning `{}`. |
 | `PARAMS` identical across builders | 2026-06-14 | The tables that mistake invalidated. |
 | The router endpoint, model names, and context size | 2026-09-15 | Jobhunt and SEO-LLM depend on them. |

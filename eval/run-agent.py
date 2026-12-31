@@ -114,7 +114,8 @@ def _timed_out(exc: BaseException) -> bool:
 
 def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system: str,
              execute, options: dict, timeout: int, deadline: float, n_ctx: int,
-             max_steps: int, history: list[dict] | None = None) -> dict:
+             max_steps: int, history: list[dict] | None = None, *, cache_prompt: bool = False,
+             answer_reserve: int = 0) -> dict:
     """Drive one attempt until the model stops, a limit is hit, or a call fails.
 
     The caller supplies the tools on offer, the system prompt, and `execute`,
@@ -130,15 +131,34 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
     out = {"stop": "step-cap", "steps": 0, "bad_calls": 0, "prompt_tokens": 0,
            "tok_per_s": 0.0, "messages": messages}
     speeds = []
-    for _ in range(max_steps):
-        remaining = deadline - time.monotonic()
+    tool_cutoff = deadline - answer_reserve - 30
+    researching = False
+    finish = False
+    for step in range(max_steps):
+        now = time.monotonic()
+        remaining = deadline - now
         if remaining <= 0:
             out["stop"] = "wall-clock"
             break
+        reuse = cache_prompt and out["steps"] > 0
+        # Allow a tool margin before the final reply. Only interactive web
+        # turns opt in. A shortened wait still consumes one step.
+        wait = max(1, min(timeout, int(remaining)))
+        shortened = False
+        if researching:
+            finish = finish or now >= tool_cutoff or step == max_steps - 1
+            if not finish and wait > int(remaining) - answer_reserve:
+                wait = int(remaining) - answer_reserve
+                shortened = True
+        if finish:
+            system += "\n\n" + (REPO_ROOT / "eval/prompts/agent-finish.md").read_text(encoding="utf-8")
         try:
-            text, calls, meta = chat(name, messages, max(1, min(timeout, int(remaining))),
-                                     think=think, options=options, tools=tools, system=system)
+            text, calls, meta = chat(name, messages, wait, think=think, options=options,
+                                     tools=None if finish else tools, system=system, cache_prompt=reuse)
         except (urllib.error.URLError, TimeoutError) as e:
+            if shortened and _timed_out(e) and deadline - time.monotonic() <= answer_reserve + 1:
+                finish = True
+                continue
             if _timed_out(e) and time.monotonic() >= deadline:
                 out["stop"] = "wall-clock"      # the attempt's own deadline cut the call short
             else:
@@ -147,7 +167,16 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
             break
         out["steps"] += 1
         out["prompt_tokens"] = meta.get("prompt_eval_count", 0)
+        if reuse:
+            # prompt_n measures new work. Context also includes the reused prefix.
+            raw = meta.get("raw", {})
+            out["prompt_tokens"] = max(
+                raw.get("usage", {}).get("prompt_tokens", 0),
+                out["prompt_tokens"] + raw.get("timings", {}).get("cache_n", 0))
         speeds.append({"tok_per_s": tok_per_s(meta)})
+        if finish and (calls or not text.strip() or "<tool_call" in text.lower() or "<function=" in text.lower()):
+            out["stop"] = "gen-fail"
+            break
         if not calls:
             messages.append({"role": "assistant", "content": text})
             out["stop"] = "done"
@@ -160,13 +189,18 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
                            for c in calls]})
         fed = 0
         for c in calls:
-            result, well_formed = execute(c)
-            out["bad_calls"] += 0 if well_formed else 1
+            if researching and time.monotonic() >= tool_cutoff:
+                result = "error: time reserved for the answer. Nothing was run."
+            else:
+                result, well_formed = execute(c)
+                if answer_reserve and c.get("name") in ("web_search", "read_page"):
+                    researching = True
+                out["bad_calls"] += 0 if well_formed else 1
             fed += len(result)
             messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "content": result})
         # Stop before a prompt that could not fit, instead of letting the server
         # truncate or reject it. The estimate errs high on purpose.
-        next_prompt = (meta.get("prompt_eval_count", 0) + meta.get("eval_count", 0)
+        next_prompt = (out["prompt_tokens"] + meta.get("eval_count", 0)
                        + fed // CHARS_PER_TOKEN)
         if next_prompt + options.get("num_predict", NUM_PREDICT) > n_ctx:
             out["stop"] = "context"
