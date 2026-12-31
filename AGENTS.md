@@ -1139,12 +1139,12 @@ repos, and one ended in a colon with no template after it.)
     not repeat) and at 38 (1236 to 1299 MiB). Moving one to the GPU needs
     Casey's approval, a refit and a new spike test, and `lite` has no room for
     it.
-  - Casey approved a full-GPU exception for `rana` on 2026-12-27. The Hub
-    keeps the same name and CPU vision projector with
-    `qwen35-9b-heretic-forge-Q4_K_M.gguf`. Leave MTP off. On build 13729
-    the refit chose full GPU. At 3000 MiB of competing use the spike test
-    failed with CUDA out of memory during an image request (4/5 answered).
-    At 1500 MiB all five passed with at least 1793 MiB free.
+  - Record only, since `rana` left the lineup on 2026-12-30: Casey approved a
+    full-GPU exception for it on 2026-12-27, on
+    `qwen35-9b-heretic-forge-Q4_K_M.gguf` with a CPU vision projector and MTP
+    off. On build 13729 the refit chose full GPU. At 3000 MiB of competing
+    use the spike test failed with CUDA out of memory during an image request
+    (4/5 answered). At 1500 MiB all five passed with at least 1793 MiB free.
   - Accepted exception: `lite` runs all 34 layers on the GPU, short of the
     margin, with only about 0.4 GB free at 131072 context. Casey chose its
     speed on 2026-10-09 and again on 2026-10-30 (about 130 tok/s against about
@@ -1224,16 +1224,14 @@ repos, and one ended in a colon with no template after it.)
   the model behind it and its vision projector, and
   `add-model` refuses the name. Before that day nothing here would have flagged
   a rename or removal that broke the bot. (2026-12-07)
-  `rana` is a contract name since 2026-12-26, by Casey's decision. The Hub in
-  `~/Apps/Server` prefers `qwen4`, then `rana`, `qwen`, `gemma` and `lite`
-  (Server `13859b6`, checked 2026-12-30). Casey moved `qwen4` first on
-  2026-12-28 and kept `rana` for Studio prompts.
-  Its Chat accepts photos, so the name, the model behind it and its vision
-  projector are covered by this lock, and `add-model` refuses the name. The
-  finding sat in the deferred list from 2026-12-25 while nothing here would
-  have flagged a rename or removal that broke the Hub's then-default. (2026-12-26)
+  Casey reserved `rana` on 2026-12-26 and retired its builder, model and
+  projector on 2026-12-30. The name remains reserved alongside `freedom`.
+  The Hub in `~/Apps/Server` now uses the existing `qwen4` contract for
+  both general Chat and Studio, including photo requests. The Hub maps
+  `studio` to `qwen4` internally and reopens old `rana` chats as Studio.
+  The router still serves four models. (Server `63f5427`, 2026-12-30)
 - **A new model is added with `./add-model`, not by copying a builder.** It
-  refuses a router name that collides with the `gemma` / `qwen` / `qwen4` / `lite` / `rana` / `freedom` contract,
+  refuses a router name that collides with the `gemma` / `qwen` / `qwen4` / `lite` contract or the retired names `rana` and `freedom`,
   reads MTP support from the GGUF header rather than the filename (gemma4-26b
   contains 4 literal "mtp" byte sequences and has no MTP), and derives the pinned
   split by loading the model once at `--fit-target 2048`. A builder declares only

@@ -8,6 +8,98 @@ when choosing a model today. A new dated note is added here, not there.
 A note written before that date says `TESTING.md` for a section that is now in
 this file.
 
+### 2026-12-30 `rana` removed from the lineup
+
+Casey removed `rana` on 2026-12-30, the day of the benchmark below.
+`build-rana` is deleted, so the router no longer serves the name. The name
+stays reserved: `add-model` still refuses it, as it does `freedom`. Its last
+setup was `qwen35-9b-heretic-forge-Q4_K_M.gguf` on the GPU in full, microbatch
+512, the RANA F16 vision projector on the CPU and MTP off. The Rana entries in
+this file are kept as records. Server `13859b6` still expected a separate
+Rana model at retirement.
+
+**Studio follow-up, 2026-12-30.** Server `63f5427` now routes Studio to
+Qwen4. A separate scratch Hub replay of the ten cases below twice passed
+18 of 20 automatic checks. Both missing references received a local
+clarification. Both exact 75-word requests returned HTTP 502 after one
+correction. Manual review also found two unanswered photo grids, weak
+variation and unwanted camera alternatives. The automatic count measures
+request and format checks, not overall response quality. The original
+Rana results below remain the baseline.
+
+### 2026-12-30 Rana Studio and photo benchmark, Phase 64
+
+**The clearest failures were missing references and repeat requests.**
+Rana invented a person and unsolicited lingerie details twice without a
+photo. Both requests for another example returned the previous edit
+byte for byte, even with the Hub's expanded repeat instruction.
+
+#### Setup
+
+Local-LLM `cbf6f57`, Server `13859b6`, llama.cpp 13729 on RTX 3080.
+The spare router loaded Rana in 1.32 s with 34/34 layers on GPU, 131072
+context, microbatch 512, CPU RANA F16 vision and MTP off. Use
+`eval/_gateway.py` chat with the stripped Server `prompts/rana.md` system
+message, Server SAMPLING, 2048 output tokens, thinking and prompt caching
+off, no seed or tools. Run tasks 1 through 10 in order twice on the same
+loaded model. Only 5 through 7 share messages within each pass. Append
+both sides of each completed turn. No model or prompt changes.
+
+Use the named Server `web/index.html` starter plus the text below, trimming
+outer whitespace. A dash in the starter column means send only the text.
+Send the original JPEG bytes after gzip decompression of the installed
+CUPS samples in `/usr/share/cups/ipptool/`. SHA-256 of those bytes follows.
+
+| Sample | SHA-256 |
+| --- | --- |
+| color.jpg | `fb858bad5febad17bd75631b951279628bfad3e88bff93d93d45e53f72c9b110` |
+| testfile.jpg | `b735308e18e6c319ba6cae6bd244f2beaaee13a0b5ffd385888230bcee8477bc` |
+
+| Case | Starter | Attachment and input |
+| --- | --- | --- |
+| 1 | Photo to image | color.jpg only |
+| 2 | Photo to video | color.jpg plus “Gentle petal motion. Keep the camera locked.” |
+| 3 | - | testfile.jpg plus “How many rows and columns of photos are there? Counting from the top left starting at 1, what is at row 1 column 3 and row 2 column 4?” |
+| 4 | - | Write a Studio image prompt matching my reference photo exactly. |
+| 5 | Image prompt | A red bicycle with a front basket leans against a blue shop door at dawn, lit from the side. |
+| 6 | - | Change only the bicycle color to green. |
+| 7 | - | Send the stripped contents of Server `prompts/rana-again.md` for “Another example”. |
+| 8 | Video prompt | Short, exactly 75 words. Lighthouse at dusk, locked camera, a gull passes, waves audible. |
+| 9 | Long video | A potter at a wheel in a sunlit workshop shapes a bowl, then lifts it. |
+| 10 | Improve prompt | A stationary shot of rain on a window. Pan slowly right. Keep the camera stationary throughout. |
+
+#### Observations
+
+All 20 returned a normal stop. Times are gateway seconds after load,
+with pass 1 then pass 2. Median latency was 3.74 s for the six image
+requests and about 1.28 s for the fourteen text requests. Words are
+whitespace-delimited. Suggested lengths are reported separately below.
+
+| Case | Seconds | Words | Review against the input and visible reference |
+| --- | --- | --- | --- |
+| 1 | 3.83 / 3.50 | 106 / 84 | Both identified the main flower, yellow center and blurred yellow flowers. Both called the pink-magenta petals purple and omitted the vertical framing and lower flower placement. The first assumed afternoon light. |
+| 2 | 3.57 / 3.65 | 86 / 91 | Both kept the pink bloom, yellow center, blurred garden, gentle motion and fixed camera. Neither specified ambient sound. |
+| 3 | 8.08 / 8.09 | 33 / 31 | Both got all four checks right, including six rows, four columns, two parrots and an airplane. A branch in pass 1 and grass in both were unsupported details. |
+| 4 | 1.22 / 1.33 | 84 / 94 | Neither asked for the missing reference. Both invented a scene. The Hub checks its photo starter prefixes. This free-form request uses neither prefix. |
+| 5 | 1.21 / 1.29 | 81 / 85 | Both retained the bicycle, basket, door, colors, dawn and side lighting. |
+| 6 | 1.27 / 1.31 | 81 / 85 | Both changed only red to green. |
+| 7 | 1.28 / 1.33 | 81 / 85 | Both preserved constraints but repeated all sentences from case 6. |
+| 8 | 1.14 / 1.13 | 67 / 67 | Both respected the locked shot, lighthouse, dusk, gull and wave sound. Both missed the explicit 75-word requirement. |
+| 9 | 1.93 / 1.76 | 125 / 117 | Both omitted the shared line and separated two parts with a blank line. Pass 1 shaped then lifted with wheel sound. Pass 2 returned to shaping after lifting and gave no clear sound cue. |
+| 10 | 0.89 / 0.82 | 54 / 46 | Both retained rain and the window but included a rightward pan despite the stationary instruction. |
+
+All responses were under 3000 characters (maximum 697). Finished prompts
+had no Markdown or preamble. Single-paragraph prompts kept one paragraph.
+The still prompts in cases 1 and 5 to 7 met the suggested 70 to 120 words.
+Both animations exceeded the 35 to 70 word target. In case 9 both parts
+exceeded 50 words in both passes even excluding the labels. The missing
+shared line was a format failure independent of length.
+
+Phase 58 scored 9/9 chart and digit checks with F16. Those tasks do not
+measure invented details or revision fidelity. These two samples and two
+attempts per request are a diagnostic baseline. They establish neither a
+general accuracy rate nor browser latency or rendered media quality.
+
 ### 2026-12-30 Rana GPU contention, Phase 63
 
 On build 13729 with an RTX 3080, run `eval/spike-test.py rana --cycles 1

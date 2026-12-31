@@ -257,13 +257,20 @@ before origin assessment took 3.11–3.13 seconds for four 12000-character pages
 (8904 input and 158 output tokens). Four short pages took 0.71–0.72
 seconds (359 input and 105 output tokens). These are fixture measurements.
 
-Server at `13859b6` (reviewed 2026-12-30) prefers `qwen4`, then `rana`,
-`qwen`, `gemma` and `lite`. For general text Chat it runs
-`scripts/agent --json --reply-version 2` once per turn, prefixes the model's
-instructions and accepts a single v2 reply. The Hub owns shared history.
-Rana goes directly to the router for Studio drafting, including text alone.
-A retained photo also sends general Chat directly to the router, including
-text follow-ups. Neither direct route offers agent tools.
+Server `63f5427` defaults to `qwen4`. The Hub lists `qwen4`, `studio`,
+`qwen`, `gemma` and `lite` in that order when available. Studio is a Hub
+choice backed by Qwen4. Both share availability, state and context.
+Unloading acts on each physical router entry once.
+
+General text Chat runs `scripts/agent --json --reply-version 2` once per
+turn with the model instructions prefixed to the first user message.
+A retained photo sends general Chat directly to the router, even on
+text follow-ups. Studio also bypasses the agent. Its direct requests
+use Qwen4 with Studio instructions and at most one correction attempt.
+
+The Hub owns shared history. Legacy `rana` chats reopen as Studio.
+The next send refreshes the instructions. Only a successful save
+persists the migration, so a failed turn leaves the original chat intact.
 The signed-in Library can browse the workspace read-only.
 
 ### Direction and scope
@@ -273,9 +280,9 @@ standard library for new agent code. Auto-Agent is retired and its
 Debian VM has been removed. Its source at `e4b48fe` remains a reference.
 The native agent runs independently of Hermes, its plugins and Telegram.
 
-Keep `rana` as the Studio prompt specialist and preserve the Hub's model
-preferences. `qwen4`, `qwen`, `gemma` and `lite` remain general-purpose
-agents. Preserve each model's instructions. On agent turns, offer eligible
+Keep the four general assistants available for research. Server owns
+Studio instructions and validation. Local-LLM owns the Qwen4 weights,
+projector and router preset. On agent turns, offer eligible
 tools subject to permissions, service availability and the Hub web switch.
 
 Public research includes sports odds, scores and crypto prices. Personal
@@ -651,7 +658,8 @@ another request, spends API credits or sends private context externally.
 
 **Requested timeframes (Phase 51).** Match one cue in the current user
 message. With no recognized cue, keep the current age rules. A rolling
-request such as "last 5 minutes" can only shorten those limits. Accept
+request can only shorten those limits. Phase 66 treats "past 5 minutes"
+and "last 5 minutes" as the same inclusive 300-second window. Accept
 positive counts of up to nine digits in minutes, hours or days. A rolling
 day is 24 elapsed hours. "Today", "yesterday" and "on YYYY-MM-DD" use
 America/New_York calendar dates, including 23- and 25-hour days.
@@ -662,7 +670,8 @@ prove a historical match.
 Keep raw freshness and requested eligibility separate for each read.
 Apply eligibility to primary matches and both members of a pair. Retain
 opposing evidence. Multiple recognized cues, invalid recognized windows,
-future dates and "latest" block positive decisions. We have no ordering
+future dates and requests for "latest", "newest" or "most recent" block
+positive decisions. Phase 67 maps all three to `latest`. We have no ordering
 proof yet. Other phrasing may go unrecognized. V2 reports the selected
 mode and each displayed read's timing eligibility.
 
@@ -775,15 +784,12 @@ missed-run behavior, retention and notification expectations.
 
 ### Recommended order for remaining native work
 
-1. Resolve the two repository-local scratch test assumptions and check
-   Rana under GPU contention before relying on its image margin. Compare
-   actual Studio requests and photographs with the synthetic tests.
-2. Extend evidence coverage for periods, publication dates and independent
+1. Extend evidence coverage for periods, publication dates and independent
    reporting. Require ordering evidence before confirming a latest result.
-3. Coordinate opt-in progress events and prior tool context with Server.
+2. Coordinate opt-in progress events and prior tool context with Server.
    Preserve the single-reply interface. Keep private file contents out of
    progress messages and prior tool summaries.
-4. Connect validated public data with quota and cache controls. Follow with
+3. Connect validated public data with quota and cache controls. Follow with
    approved memory, isolated schedules and report delivery under the
    privacy and persistence decisions above. Revisit Telegram after the Hub
    workflow is reliable.
@@ -895,16 +901,13 @@ new builder was silently ignored until someone edited it.
 | `qwen` | `qwen3.6-35b-a3b-mtp` | 35B A3B MoE, the largest model that stays usable on this card. Since 2026-11-20 the file is unsloth's `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, which replaced the Ollama-era blob. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M` with `mtp-Qwen4-35B-A3B-Q4_K_M` | Qwen4 35B A3B MoE, since 2026-12-10 in dealignai's edit with the refusals removed, by Casey's decision. It replaced OpenUncensored's edit of 2026-12-09. Served since 2026-12-04 beside `qwen`, which stays on the 3.6 file by Casey's decision. The first model with a vision projector (2026-12-07). It holds about 19.7 GiB of RAM, so RAM is its tighter limit. |
 | `lite` | `qwen3.5-9b-mtp` | Dense 9B. Speed anchor and third judge. |
-| `rana` | `qwen35-9b-heretic-forge-Q4_K_M` | Studio prompt specialist. Casey chose Heretic Forge on 2026-12-27 with MTP off and full GPU. Microbatch 512 since 2026-12-30. Heavy GPU use can still cause image failures. |
 
 `gemma`, `qwen` and `qwen4` are mixture-of-experts: few parameters are active
 per token, so spilling experts to system RAM stays usable even though none
 fits fully in VRAM. `lite` is dense but small enough to avoid spillover,
 which is what makes it the baseline the other three are measured against.
 
-Every model uses a CPU vision projector. `rana` keeps its original RANA
-projector with Heretic Forge. The other four use projectors from their own
-model repositories.
+Every model uses a CPU vision projector from its own model repository.
 On the GPU a projector costs 1.1 to 1.7 GB of VRAM, which no pinned split has
 to spare, while on the CPU it costs 44 to 110 MiB of VRAM, about 1 to 2 GB of
 RAM, and about 9 to 14 s per 1280x960 image.
@@ -936,6 +939,11 @@ stack `prompts/safety.md` spends tokens every turn fighting the model's own
 tuning. `qwen4` has served an uncensored edit under that same stack since
 2026-12-09, by Casey's decision. Its prompt-stack score was 86% on the unsloth
 file, 76% on the first edit and 71% on the current one.
+`rana` was in the lineup from 2026-12-22 to 2026-12-30 as the Hub's Studio
+prompt specialist, on a RANA tune of the 9B and then on Heretic Forge from
+2026-12-27, and Casey removed it. Its results stay in `TESTING-HISTORY.md`,
+and `add-model` still refuses the name.
+
 `freedom`'s results stay in `TESTING-HISTORY.md`. `add-model` still refuses the name, so
 no other model can answer to it while Friends-Hermes calls it.
 
@@ -954,9 +962,9 @@ repos, not a local edit.
 
 - `POST http://localhost:8080/v1/chat/completions`, OpenAI format.
 - `model` is one of `gemma`, `qwen`, `lite`, which Jobhunt and SEO-LLM use, or
-  `qwen4`, the Hub's first choice and a contract name since 2026-12-07,
-  or `rana`, the Studio prompt specialist and a contract name
-  since 2026-12-26. All five accept images.
+  `qwen4`, the Hub's first choice and a contract name since 2026-12-07.
+  All four accept images. `rana` was a contract name from 2026-12-26 and is
+  no longer served since 2026-12-30. The name stays reserved.
   Friends-Hermes runs in a QEMU guest that reaches the host's `127.0.0.1:8080`
   at `10.0.2.2:8080`, so the router stays bound to localhost. It called
   `freedom`, removed on 2026-11-20, and needs another model name. Since build

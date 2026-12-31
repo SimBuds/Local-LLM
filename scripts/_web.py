@@ -676,15 +676,15 @@ def sports_freshness(expected: dict, event: dict, observation: dict, now: dateti
 def requested_timeframe(message: str, now: datetime.datetime) -> dict:
     """Resolve one explicit window in the current question at the answer instant."""
     cues = list(re.finditer(
-        r"\b(?:today|yesterday|latest|on\s+([0-9]+-[0-9]+-[0-9]+)"
-        r"|last\s+([+-]?[0-9.]+)\s+(minute|hour|day)s?)\b", message.lower()))
+        r"\b(?:today|yesterday|latest|newest|most\s+recent|on\s+([0-9]+-[0-9]+-[0-9]+)"
+        r"|(?:last|past)\s+([+-]?[0-9.]+)\s+(minute|hour|day)s?)\b", message.lower()))
     window = dict(now=now, mode="unknown")
     if not cues:
         return dict(window, mode="current")
     if len(cues) != 1:
         return window
     cue = cues[0]
-    if cue[0] == "latest":
+    if cue[0] in ("latest", "newest") or cue[0].startswith("most"):
         return dict(window, mode="latest")
     if cue[2]:
         count = cue[2]

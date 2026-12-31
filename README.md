@@ -7,8 +7,7 @@ searches and page requests can leave it.
 
 The builders assemble Markdown prompts for clients that choose to send
 them. The Hub supplies its own instructions. The evaluation suite compares
-general assistants across tasks. Rana has separate Studio and vision checks
-in the [testing history](TESTING-HISTORY.md).
+general assistants across tasks.
 
 This README covers what the project is and how to run it. Runner docs, safety
 notes and current results are in [`TESTING.md`](TESTING.md), and the dated history
@@ -24,11 +23,9 @@ The lineup, on llama.cpp since 2026-09-14:
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | 128K | 38 MoE layers on CPU, MTP, vision projector on CPU | 35B A3B MoE. The largest model that stays usable here. The pick for agent work and tool calling. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 128K | 40 MoE layers on CPU, MTP from the second file, vision projector on CPU | Qwen4 35B A3B, added 2026-12-04. Since 2026-12-10 the file is dealignai's edit with the refusals removed, by Casey's decision. The first to read images (2026-12-07). It holds about 19.7 GiB of RAM while loaded. The `standard` and agent rows of the leaderboard are measured on it. Earlier files: [`TESTING.md`](TESTING.md), *Models Tested*. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | 128K | all GPU, MTP, vision projector on CPU | Dense 9B. Speed baseline for the general assistants. |
-| `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | 128K | all GPU, MTP off, vision projector on CPU | Studio prompt specialist. Microbatch 512. |
 
-All five models read images through CPU vision projectors to conserve VRAM.
-Rana keeps its earlier RANA F16 projector with Heretic Forge. The other
-four use projectors from their model repositories. A 1280x960 image takes about
+All four models read images through CPU vision projectors to conserve VRAM,
+using the projectors from their model repositories. A 1280x960 image takes about
 9 to 14 s to read, and a projector holds about 1 to 2 GB of RAM while its
 model is loaded ([`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Image input on
 gemma, qwen and lite*).
@@ -48,6 +45,11 @@ gemma, qwen and lite*).
 - **`freedom` was removed on 2026-11-20.** It was the uncensored tune that
   Friends-Hermes called. Its results stay in [`TESTING-HISTORY.md`](TESTING-HISTORY.md), and
   `add-model` still refuses the name so no other model can answer to it.
+- **`rana` was removed on 2026-12-30,** by Casey's decision. It was the Hub's
+  Studio prompt specialist, last on the Heretic Forge 9B weights. Its results
+  stay in [`TESTING-HISTORY.md`](TESTING-HISTORY.md), and `add-model` still
+  refuses the name so no other model can answer to it. Choose Studio
+  in the Hub for prompt drafting with Qwen4.
 - **`nemotron` was removed on 2026-11-20.** NVIDIA's Nemotron 3.5 Lightning
   30B-A3B was served from 2026-11-19 and earned no role in two passes. Its
   results stay in [`TESTING-HISTORY.md`](TESTING-HISTORY.md), *Five-model pass with nemotron* and
@@ -108,16 +110,6 @@ and names the path if its file is missing.
 | `qwen` | `qwen3.6-35b-a3b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, file `Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`, staged 2026-11-20. |
 | `qwen4` | `Qwen4-35B-A3B-Q4_K_M.gguf` and `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | `dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF`, staged 2026-12-10. The main file has no MTP layers. They are in the second file, which the builder loads as the draft model. It replaced the one-file Q4_K_M from `bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF`. |
 | `lite` | `qwen3.5-9b-mtp-q4_K_M.gguf` | `unsloth/Qwen3.5-9B-MTP-GGUF`, file `Qwen3.5-9B-Q4_K_M.gguf`. |
-| `rana` | `qwen35-9b-heretic-forge-Q4_K_M.gguf` | Local Heretic Forge weights with MTP disabled. Reuses `mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf` on the CPU. |
-
-`rana` keeps all model layers on the GPU. On build 13729, microbatch 512
-passed five cold loads with text and image requests at 1501 MiB of competing
-GPU use. Peak sampled usage reached 8596 MiB on the 10 GiB card
-([Phase 63 results](TESTING-HISTORY.md)). At about 3000 MiB of competing
-use the earlier microbatch 128 failed one image request. That higher load
-remains untested at 512. Close GPU-heavy apps before using photos if memory
-is tight.
-
 Check the files against these local checksums. Each line must print
 `OK`:
 
@@ -134,8 +126,6 @@ a7254fdeb94baa5f4f89c28f4c818b27c8042d0fde027da1795ff01ed7f2b42a  Qwen4-35B-A3B-
 41cdabd1e8066e983ee6c288eb0117777376223ee0279cadcd67b2295e4d975f  mmproj-google_gemma-4-26B-A4B-it-f16.gguf
 71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160  mmproj-Qwen3.6-35B-A3B-F16.gguf
 5a40d1f771686432172a4981018a0d30d03a5aaf5793a5badd5416573362a232  mmproj-Qwen3.5-9B-F16.gguf
-4ab6ce09b03ea53f82881e303eb53681a2298c457f55607bc85a83c7e8039226  qwen35-9b-heretic-forge-Q4_K_M.gguf
-6260fa41307751b6d3f6e85cc36db8381559bdf1d933ad9a578e2c5b8b12896b  mmproj-Qwen3.5-9B-RANA-abliterated-F16.gguf
 EOF
 ```
 
@@ -190,7 +180,7 @@ EOF
 ├── models/models.ini     # generated router preset: server.ini + every preset.ini
 ├── server.ini            # llama-server settings shared by every model
 ├── build-common.sh       # shared assembly of the prompt stack and presets
-├── build-*               # one per model (gemma, qwen, qwen4, lite, rana), discovered by make
+├── build-*               # one per model (gemma, qwen, qwen4, lite), discovered by make
 ├── add-model             # scaffolds a new build-* from a staged or remote GGUF
 ├── apply-universal.py    # ports the portable half of AGENTS.md between repos
 ├── check-agents.py       # read-only size and repeated-rule report for AGENTS.md
@@ -237,11 +227,11 @@ GGUF stops with the reason.
 - It refuses a GGUF that a builder already names in `BASE_MODEL`, and names that
   builder.
 - It asks for the router name and refuses one that is malformed, taken, or part
-  of the `gemma` / `qwen` / `qwen4` / `lite` / `rana` contract, or the retired name `freedom`.
+  of the `gemma` / `qwen` / `qwen4` / `lite` contract, or the retired names `rana` and `freedom`.
 - It treats a positive `<arch>.nextn_predict_layers` header value as
   evidence of integrated MTP and emits `spec-type = draft-mtp`. This
   check can give a false positive. Heretic Forge declares one layer but
-  lacks its prediction tensors. Keep MTP off in `build-rana`.
+  lacks its prediction tensors, so the retired `build-rana` kept MTP off.
 - Without that marker, it looks for `mtp-` plus the model's file name in
   `$GGUF_DIR`. Use `--mtp FILE` for a different name. The draft must
   declare the marker and the main model must lack it. Both the builder
@@ -642,13 +632,16 @@ Friends-Hermes, this repo's evals and editors are all clients of `http://localho
   and rewrite steps. Jobhunt's config sends every task to `lite` (read
   2026-12-04). Auto-Agent is retired and its Debian VM has been removed.
   Its former model `qwen4` remains a contract name since 2026-12-07.
-- The Hub in `~/Apps/Server` prefers `qwen4`, then `rana`, `qwen`, `gemma`
-  and `lite` (Server `13859b6`). For research, choose a general assistant
-  in a conversation without photos. Chat requests
-  `scripts/agent --json --reply-version 2` for these turns and displays sources and assessments
-  when available. The CLI still defaults to v1 in JSON mode. All Rana
-  requests and conversations with a retained photo go directly to the
-  router without agent tools. `rana` is a contract name since 2026-12-26.
+- Server Hub (`~/Apps/Server`, `63f5427`) lists `qwen4`, `studio`, `qwen`,
+  `gemma` and `lite` when all four router models are available. Chat defaults
+  to `qwen4`. Studio shares Qwen4's load state and context and appears only
+  when Qwen4 is listed. For direct router calls use `qwen4`. The Hub supplies
+  Studio's instructions.
+- For web research, choose a general assistant in a chat without photos.
+  The Hub requests `scripts/agent --json --reply-version 2` and displays
+  available sources and assessments. The CLI defaults to v1 in JSON mode.
+  Studio turns and general chats with a retained photo bypass agent tools,
+  including on text follow-ups. Saved `rana` chats reopen as Studio.
 - Friends-Hermes runs in a QEMU guest, which reaches the host's localhost at
   `10.0.2.2:8080`, so the router stays bound to `127.0.0.1`. It called
   `freedom`, removed on 2026-11-20, and needs another model name. It is also
@@ -1010,6 +1003,13 @@ page may support a statement without establishing that it is the latest.
   `undated`, `unreliable` or `unknown`. Age is elapsed seconds at answer time
   or null. `eligible` concerns timing only. A historical observation can be
   stale today and still match the requested day.
+- “Latest”, “newest” and “most recent” all select `latest` when used alone.
+  A fresh page can describe an older result. Without evidence of ordering,
+  even a fresh citation has `eligible: false` for these requests.
+- For a rolling window, use “past 4 minutes” or “last 4 minutes”.
+  Both accept positive whole numbers of minutes, hours or days. Evidence
+  exactly at the cutoff qualifies if it also meets the source's freshness
+  rules. A longer request cannot extend those limits.
 - Treat text as untrusted plain text. Render only claims the agent returns.
   Missing findings carry no verdict. The agent can withhold a claim when
   evidence is ambiguous, omitted or inconsistent with a visible label.
@@ -1111,7 +1111,7 @@ repos:
 
 - Endpoint `POST http://localhost:8080/v1/chat/completions` (OpenAI format). Any
   non-empty API key is accepted.
-- `model` is one of `gemma`, `qwen`, `qwen4`, `lite` or `rana`. All five
+- `model` is one of `gemma`, `qwen`, `qwen4` or `lite`. All four
   read images sent as OpenAI `image_url` parts.
 - The app sends its own system message. A request without one gets the bare base
   model.
@@ -1136,7 +1136,7 @@ repos:
 
 Both extensions use the router's OpenAI-compatible API at
 `http://localhost:8080/v1` with the `llama-server` service running. The model
-names are `gemma`, `qwen`, `qwen4`, `lite` and `rana`, and any non-empty key is
+names are `gemma`, `qwen`, `qwen4` and `lite`, and any non-empty key is
 accepted.
 
 A client that does not send `models/<name>/prompt.txt` as its system message

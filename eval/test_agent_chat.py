@@ -906,7 +906,16 @@ class WebSearchTests(SearchCase):
             ("last 5 minutes", 300, "primary", False, "primary"),
             ("last 4 minutes", 300, "primary", False, "unverified"),
             ("last 1 day", 301, "primary", False, "unverified"),
+            ("past 5 minutes", 300, "primary", False, "primary"),
+            ("past 4 minutes", 300, "primary", False, "unverified"),
+            ("past 1 hour", 301, "primary", False, "unverified"),
+            ("past 5 minutes", 300, "pair", False, "independent"),
+            ("past 4 minutes", 300, "pair", False, "unverified"),
+            ("past 4 minutes", 300, "primary", True, "conflicting"),
             ("latest", 300, "primary", False, "unverified"),
+            ("newest", 300, "primary", False, "unverified"),
+            ("most recent", 300, "pair", False, "unverified"),
+            ("newest", 300, "primary", True, "conflicting"),
             ("yesterday", 86400, "primary", False, "primary"),
             ("yesterday", 86400, "mixed", False, "unverified"),
             ("today", 300, "pair", False, "independent"),
@@ -930,6 +939,15 @@ class WebSearchTests(SearchCase):
             ):
                 out, _ = cli.run_turn("lite", False, question, [], ".", N_CTX, web=True, pages=True)
                 self.assertEqual(out["claim_decisions"][0]["outcome"], expected)
+                if question in ("newest", "most recent"):
+                    self.assertEqual(out["requested_timeframe"], "latest")
+                    self.assertFalse(out["claim_freshness"][0][0]["eligible"])
+                    if not opposed:
+                        claim, = cli.public_claims(out, 10000)
+                        self.assertEqual(claim["timeframe"], "latest")
+                        self.assertFalse(claim["freshness"][0]["eligible"])
+                if question.startswith("past "):
+                    self.assertEqual(out["requested_timeframe"], "rolling")
                 decisive = {"primary": [0], "independent": [0, 1], "conflicting": [1], "unverified": []}
                 self.assertEqual(out["claim_decisions"][0]["decisive_reads"], decisive[expected])
                 self.assertEqual(out["primary_scope_matches"], scopes)

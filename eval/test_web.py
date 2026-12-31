@@ -127,8 +127,22 @@ class PublisherTests(unittest.TestCase):
             ("last -1 minutes", "unknown"), ("last 1.5 hours", "unknown"),
             ("last " + "9"*5000 + " days", "unknown"), ("latest", "latest"),
             ("latest today", "unknown"), ("today or yesterday", "unknown"),
+            ("NEWEST?", "latest"), ("Most  Recent", "latest"), ("most\nrecent", "latest"),
+            ("almost recent", "current"), ("most recently", "current"), ("newestish", "current"),
+            ("newest today", "unknown"), ("latest or most recent", "unknown"),
+            ("bypast 2 hours", "current"), ("past 1 daytime", "current"),
+            ("past 0 days", "unknown"), ("past -1 minute", "unknown"),
+            ("past 1.5 hours", "unknown"), ("past 1000000000 days", "unknown"),
+            ("last 5 minutes or past 2 hours", "unknown"), ("latest in the past 1 day", "unknown"),
         ]:
-            self.assertEqual(web.requested_timeframe(query, now)["mode"], mode, query)
+            with self.subTest(query=query):
+                self.assertEqual(web.requested_timeframe(query, now)["mode"], mode, query)
+        for unit, seconds in [("minute", 60), ("hour", 3600), ("day", 86400)]:
+            for count in (1, 2):
+                query = f"in the PAST {count} {unit}{'s' if count > 1 else ''}?"
+                with self.subTest(query=query):
+                    self.assertEqual(web.requested_timeframe(query, now),
+                                     dict(now=now, mode="rolling", seconds=count * seconds))
         for query, seconds in [("last 1 minute", 60), ("LAST 2 HOURS?", 7200), ("last 2 days", 172800)]:
             self.assertEqual(web.requested_timeframe(query, now)["seconds"], seconds)
 
