@@ -643,7 +643,7 @@ Friends-Hermes, this repo's evals and editors are all clients of `http://localho
   when Qwen4 is listed. For direct router calls use `qwen4`. The Hub supplies
   Studio's instructions.
 - For web research, choose a general assistant in a chat without photos.
-  The Hub requests `scripts/agent --json --reply-version 2` and displays
+  The Hub requests `scripts/agent --json --reply-version 3` and displays
   available sources and assessments. The CLI defaults to v1 in JSON mode.
   Studio turns and general chats with a retained photo bypass agent tools,
   including on text follow-ups. Saved `rana` chats reopen as Studio.
@@ -774,6 +774,17 @@ mkdir -p ~/agent-work
 - **Tool permissions.** The agent checks calls against the same tool list
   it offers the model. `--no-web` disables both search and page reading,
   even if the model requests them directly.
+- **Web-only research.** Add `--web-only` in terminal or JSON mode to
+  disable listing, reading and writing workspace files. It cannot be
+  combined with `--no-web`. Startup still checks the required workspace
+  and sandbox. Unavailable web tools never restore file permissions.
+  The caller must set the flag. Instructions in chat do not change access.
+  A successful web-only answer needs an inline link beside prose to a
+  page opened in this turn. Configure `AGENT_CONTACT` for page reading.
+  Search snippets, earlier pages, standalone source labels and lists cannot meet
+  this requirement. Missing evidence returns `gen-fail` without saving
+  the answer. V3 can still return a source recap. A link alone does not
+  establish that the page supports every claim.
 - **Each tool runs a fixed program in the bubblewrap sandbox** the agent suite
   uses, with the workspace as the only writable path and no network. The model
   never writes the command. A path that leaves the workspace, by `..`, by an
@@ -791,6 +802,12 @@ mkdir -p ~/agent-work
   strangers. The prompt tells the model to treat them as data, and with no
   shell the worst a result can do is get a file in the workspace changed, or
   text from the workspace put into a later query.
+- **Search pauses for the rest of a turn** if there are no usable links
+  and an engine reports a CAPTCHA or rate limit. The blocked search and
+  later attempts report `unavailable`. Later attempts send no request.
+  The agent tells the model whether it can still open supplied or known
+  public links. Refused pages remain blocked. A new turn can search
+  again. Usable results from other engines prevent the pause.
 - **A fifth tool, `read_page`,** opens one public web page and returns up to
   12,000 characters of its text. It is offered with `web_search` once
   `AGENT_CONTACT` holds a contact address, which each site sees in the
@@ -880,11 +897,26 @@ mkdir -p ~/agent-work
 - **Repeated web results** can use a short reference to earlier text in
   the same turn. Changed results still appear in full within the normal
   tool limits. The agent keeps the original sources for citation checks.
+- **Score comparisons.** For finals from different years, a research
+  answer can include a calculated margin note before the sources. The
+  agent looks for lines like `NFL final 2024: 25-22 https://example.org/game`.
+  It also recognizes the dated form seen for Super Bowls XLIX through LX,
+  such as `NFL Super Bowl LVIII, Feb 11, 2024: Chiefs 25-22 (OT) https://example.org/game`.
+  It needs at least two years in one supported league, with year and score
+  close together in each cited page. The note lists point differences and
+  ties for closest among matching rows only. It cannot verify game identity
+  or correct unrelated claims in the prose.
 - **Research stops to leave time for an answer.** After a web tool runs,
   the agent asks for a final answer with no tools on the last step or
   with 150 seconds left. It aims to keep 120 seconds for that answer.
   A slow tool already running can reduce that time. The final request
   adds `eval/prompts/agent-finish.md` to the agent instructions.
+- **Qwen4 research answers.** The forced final step allows up to 4,096
+  output tokens when the estimated remaining context fits. Otherwise it
+  keeps 2,048 or stops for context if even that cannot fit. Earlier calls
+  keep the normal limit. If the router explicitly reports a length stop
+  on a Qwen4 research answer, the agent returns `gen-fail` and omits
+  the cut-off answer. JSON v3 can still return a source recap.
 - **A turn that does not finish is not kept.** After a timeout, 25 steps with no
   answer, or a full context, the conversation stays as it was before that
   message. Files written during the turn stay. A full context needs `/new`.
@@ -900,7 +932,7 @@ mkdir -p ~/agent-work
 
 `--json` runs one turn and exits, for a program such as the Hub that keeps the
 conversation itself. Nothing in this repo is imported: the caller starts the
-command, writes one request to stdin and reads one line from stdout.
+command, writes one request to stdin and by default reads one line from stdout.
 
 ```bash
 echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
@@ -925,10 +957,10 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
   a short activity summary. Treat v1 activity and terminal diagnostics as
   sensitive. A successful read starting with `error:`, `wrote ` or
   `No results` can include the first line of the file in the v1 summary.
-- **stdout is exactly one line of JSON,** in ASCII, in every case above. The
+- **Without `--progress`, stdout is exactly one ASCII JSON line.** The
   exit code is 0 when `ok` is true and 1 otherwise. stderr carries the same lines
   as the activity summaries and may include sensitive targets.
-- **Two cases write nothing to stdout.** A wrong flag prints the usage on
+- **Two cases produce no final reply.** A wrong flag prints the usage on
   stderr and exits with 2. A fault in the command itself prints a traceback on
   stderr and exits with 1. A caller should treat empty stdout as a broken run.
 - **`version` changes when the shape of the reply does.** A caller should
@@ -939,6 +971,31 @@ echo '{"messages": [{"role": "user", "content": "List the files here."}]}' \
   After 240 seconds of setup, each additional second reduces turn time.
   Allow 900 seconds in the caller and enforce that limit there. A tool
   already running can outlast the agent's budget.
+
+#### Live tool progress in JSON v3
+
+Add `--progress` to `--json --reply-version 3` to receive newline-delimited
+JSON on stdout. Other flag combinations with `--progress` exit with code 2.
+Each attempted tool emits two flushed lines around execution.
+
+```json
+{"event":"tool_start","index":1,"name":"web_search"}
+{"event":"tool_end","index":1,"name":"web_search","ok":true,"reason":null}
+```
+
+Indices start at 1 each turn. Names are offered tool names or `unknown`.
+On failure the end event has `ok: false` and a fixed code from the tool
+failure table below. An ordinary empty search succeeds. These events omit
+targets, queries, arguments, tool output and model text. Keep them transient.
+Stderr and the final reply can still contain sensitive data.
+
+Drain stdout as it arrives and split complete lines, including across pipe
+reads. The last line is the ordinary v3 reply without an `event` key.
+A turn without tools emits only that reply. Validate the final version,
+exit code and outcome independently of tool status. A crash or timeout
+can leave unmatched events. Treat missing final JSON as an interrupted
+turn. Keep the caller deadline and apply the reply size limit separately
+from progress lines. Server currently uses single-reply mode.
 
 #### Structured sources in JSON replies
 
@@ -987,7 +1044,7 @@ Every version 2 or 3 reply includes a `sources` object like this one.
 #### Partial research in JSON v3
 
 Use `--json --reply-version 3` for the v2 sources, claims and tool reasons
-plus `partial_answer`, a nullable plain-text string. Server currently uses v2.
+plus `partial_answer`, a nullable plain-text string. Server requests v3.
 On failure the agent still returns `ok: false`, exits with 1 and omits
 `answer`. If sources are available the recap can look like this.
 
@@ -1007,6 +1064,13 @@ without another model call or fetch. It is null on success, without usable
 sources or if it would push the reply over 2 MiB including the newline.
 Treat it as transient display text. Keep failed turns out of chat history,
 render without HTML interpretation and use structured fields for status.
+
+When the final research step rejects a model reply, the terminal and v3
+`message` distinguish a structured tool request, an empty answer and raw
+tool markup. The rejected content stays private. The JSON error remains
+`gen-fail`, which also covers router failures. Versions 1 and 2 retain
+their original generic router message for these rejections. Treat the
+message as display text. Use the structured fields for program logic.
 
 #### Research claims in JSON v2
 
@@ -1072,7 +1136,7 @@ answer. A stopped turn still includes the calls that finished.
 
 | Reason | Meaning |
 |---|---|
-| `unavailable` | Unknown tool or disabled for this turn |
+| `unavailable` | Unknown tool, disabled tool or search blocked for this turn |
 | `invalid-arguments` | Malformed call, empty query or invalid file arguments |
 | `outside-workspace` | Absolute path, traversal or link escaping the workspace |
 | `reserved` | Write would affect the protected reports tree |

@@ -798,6 +798,65 @@ class AssessmentTests(unittest.TestCase):
 
 
 class WebSearchTests(SearchCase):
+    def test_paused_page_guidance(self):
+        self.serve({"results": [], "unresponsive_engines": [["engine", "CAPTCHA"]]})
+        query = reply(call("web_search", query="score"))
+        for enabled, refused in [(True, False), (True, True), (False, False)]:
+            script = [query, query, reply(call("read_page", url="https://example.org")), reply(text="ok")]
+            response = cli._web.ToolFailure("error: refused", "robots") if refused else "page"
+            with (self.subTest(enabled=enabled, refused=refused),
+                  mock.patch.object(cli._web, "read_page", return_value=(response, True)) as read,
+                  mock.patch.object(cli.agent, "chat", scripted(script)) as chat,
+                  contextlib.redirect_stderr(io.StringIO())):
+                _, used = cli.run_turn("qwen4", False, "go", [], ".", N_CTX, True, enabled,
+                                       reply_version=3, web_only=True)
+                for step in (1, 2):
+                    note = chat.sent[step][-1]["content"]
+                    self.assertIn("read_page remains available" if enabled else "read_page is unavailable", note)
+                    self.assertEqual(used[step - 1]["reason"], "unavailable")
+                self.assertEqual(read.call_count, int(enabled))
+                if refused:
+                    self.assertEqual(used[2]["reason"], "robots")
+        self.assertEqual(len(self.urls), 3)
+
+    def test_search_block(self):
+        url = "https://example.org/a"
+        for engines, hits, paused in [
+            ([["duckduckgo", "CAPTCHA"]], [], True),
+            ([["google cse", "too many requests"]], [], True),
+            ([["a", "rate limited"]], [], True),
+            ([["a", "CAPTCHA"]], [{"url": url}], False),
+            ([["a", "timeout"]], [], False), ([], [], False),
+            (34, [], False), ([[None, "CAPTCHA"], ["x", {}]], [], False),
+        ]:
+            events = io.StringIO()
+            query = reply(call("web_search", query="birds"))
+            page = reply(call("read_page", url=url))
+            script = [query, query, page, reply(text="done"), query, reply(text="done")]
+            with (self.subTest(engines=engines, hits=hits),
+                  mock.patch.object(cli.urllib.request, "urlopen", side_effect=lambda *a, **kw:
+                                    FakeReply({"results": hits, "unresponsive_engines": engines})) as fetch,
+                  mock.patch.object(cli._web, "read_page", return_value=("page", True)) as read,
+                  mock.patch.object(cli.agent, "chat", scripted(script)) as chat,
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, used = cli.run_turn("qwen4", False, "go", [], ".", N_CTX, True, True,
+                                         reply_version=3, progress=events)
+                self.assertEqual(fetch.call_count, 1 if paused else 2)
+                self.assertEqual(read.call_count, 1)
+                self.assertEqual(len(out["evidence"]), 2 if hits else 0)
+                if paused:
+                    self.assertIn("paused", chat.sent[1][-1]["content"])
+                    self.assertEqual(used[1]["reason"], "unavailable")
+                    self.assertEqual(json.loads(events.getvalue().splitlines()[3])["reason"], "unavailable")
+                cli.run_turn("qwen4", False, "again", [], ".", N_CTX, True)
+                self.assertEqual(fetch.call_count, 2 if paused else 3)
+
+    def test_search_recovery_prompt(self):
+        prompt = " ".join(cli.PROMPT.split())
+        self.assertIn("If search is paused", prompt)
+        self.assertIn("Do not guess URLs", prompt)
+        self.assertIn("end each item with its source URL", prompt)
+
     def test_repeat_results(self):
         url = "https://example.org/report"
         long = "data " * 2000
@@ -859,8 +918,67 @@ class WebSearchTests(SearchCase):
                 self.assertEqual(out["stop"], "done" if left else "wall-clock")
                 self.assertEqual(chat.call_count, 2 if left else 1)
                 if left:
-                    self.assertEqual(bool(chat.call_args.kwargs["tools"]), not final)
+                    self.assertEqual(chat.call_args.kwargs["tools"], chat.call_args_list[0].kwargs["tools"])
+                    self.assertEqual(chat.call_args.kwargs.get("disable_tool_calls", False), final)
                     self.assertLessEqual(chat.call_args.args[2], left)
+
+    def test_research_budget(self):
+        # First call uses 500 prompt and 20 generated tokens, then six characters.
+        estimate = 522 + len((REPO / "eval/prompts/agent-finish.md").read_bytes())
+        for model, room, steps, expected in [
+            ("qwen4", 4096, 2, 4096), ("qwen4", 4095, 2, 2048),
+            ("qwen4", 2048, 2, 2048), ("qwen4", 2047, 2, None),
+            ("qwen4", 8192, 3, 2048), ("lite", 8192, 2, 2048),
+        ]:
+            script = [reply(call("web_search")), reply(text="ok", meta=dict(META, eval_count=2048))]
+            with (self.subTest(model=model, room=room, steps=steps),
+                  mock.patch.object(cli, "MAX_STEPS", steps),
+                  mock.patch.object(cli.agent, "chat", scripted(script)) as chat,
+                  mock.patch.object(cli, "execute_call", return_value=("abcdef", True)) as execute,
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, _ = cli.run_turn(model, False, "go", [], ".", estimate + room, True)
+                self.assertEqual(out["stop"], "done" if expected else "context")
+                self.assertEqual(execute.call_count, 1)
+                limits = [c.kwargs["options"]["num_predict"] for c in chat.call_args_list]
+                self.assertEqual(limits, [2048, expected] if expected else [2048])
+
+    def test_qwen4_final_request(self):
+        for last, expected, timeout in [
+            (reply(text="Result"), "done", False),
+            (reply(text="Result"), "done", True),
+            (reply(text=" "), "gen-fail", False),
+            (reply(text="<tool_call>"), "gen-fail", False),
+            (reply(call("write_file")), "gen-fail", False),
+        ]:
+            def execute(*args, **kwargs):
+                if timeout:
+                    clock.return_value = 400
+                return "fixture", True
+
+            def model(*args, **kwargs):
+                if timeout and chat.call_count == 2:
+                    clock.return_value += args[2]
+                    raise TimeoutError()
+                return reply(call("web_search")) if chat.call_count == 1 else last
+
+            with (self.subTest(last=last, timeout=timeout),
+                  mock.patch.object(cli, "MAX_STEPS", 4 if timeout else 2),
+                  mock.patch.object(cli.time, "monotonic", return_value=0) as clock,
+                  mock.patch.object(cli, "execute_call", side_effect=execute) as ran,
+                  mock.patch.object(cli.agent, "chat", side_effect=model) as chat,
+                  contextlib.redirect_stderr(io.StringIO())):
+                out, _ = cli.run_turn("qwen4", False, "go", [], ".", N_CTX, True)
+                self.assertEqual(out["stop"], expected)
+                self.assertEqual(ran.call_count, 1)
+                final = chat.call_args
+                self.assertEqual(final.kwargs["system"], cli.PROMPT)
+                self.assertTrue(final.kwargs["disable_tool_calls"])
+                self.assertTrue(final.kwargs["cache_prompt"])
+                self.assertEqual(final.kwargs["tools"], chat.call_args_list[0].kwargs["tools"])
+                self.assertEqual(final.args[1][-1]["role"], "user")
+                self.assertIn("Research is over", final.args[1][-1]["content"])
+                self.assertEqual([m for m in out["messages"] if m["role"] == "user"],
+                                 [{"role": "user", "content": "go"}])
 
     def test_final_markup(self):
         for text in ("<tool_call>read_page</tool_call>", "<function=read_page>", "  ", "Result"):
@@ -1326,6 +1444,28 @@ class SearchUpTests(SearchCase):
 
 
 class WebToolWiringTests(WorkspaceCase):
+    def test_web_only_history(self):
+        history = [{"role": "user", "content": "earlier"},
+                   {"role": "assistant", "content": "Fact https://example.org/a"}]
+        kept, stdout, err, _ = self.chat([reply(text="Guess https://example.org/a")],
+                                         history=history, web_only=True)
+        self.assertIs(kept, history)
+        self.assertEqual(stdout, "")
+        self.assertIn("page opened this turn", err)
+
+    def test_web_only_permissions(self):
+        script = [reply(call("list_files"), call("read_file", path="note"),
+                        call("write_file", path="note", content="edited"), call("read_file", ok=False)),
+                  reply(text="done")]
+        for web, pages, expected in [(True, True, ["web_search", "read_page"]),
+                                     (True, False, ["web_search"]), (False, False, [])]:
+            with self.subTest(web=web, pages=pages), mock.patch.object(gw, "sandbox_exec") as sandbox:
+                _, _, _, chat = self.chat(script, web=web, pages=pages, web_only=True)
+                self.assertEqual([t["function"]["name"] for t in chat.call_args_list[0].kwargs["tools"]],
+                                 expected)
+                self.assertEqual(sum("unknown tool" in m["content"] for m in chat.sent[1]), 4)
+                sandbox.assert_not_called()
+
     def test_pages_cannot_override_web_off(self):
         with mock.patch.object(cli._web, "read_page", return_value=("PAGE", True)) as read:
             history, _, _, chat = self.chat(
@@ -1413,6 +1553,64 @@ class MainWebTests(MainCase):
 
 
 class SourceDisplayTests(unittest.TestCase):
+    def test_dated_score_rows(self):
+        a, b = "https://example.org/a", "https://example.org/b"
+        evidence = [dict(tool="read_page", requested=url, final=url, text=text)
+                    for url, text in [(a, "2023 Kansas City 38-35"), (b, "25–22 in 2024")]]
+        sources = cli._web.group_sources(evidence)
+        body = (f"NFL Super Bowl LVII, Feb 12, 2023: Chiefs 38-35 {a}\n"
+                f"NFL Super Bowl LVIII, Feb 11, 2024: Chiefs 25-22 (OT) {b}")
+        note = cli._web.score_margin_note
+        self.assertIn("Closest among these rows: 2023, 2024.", note(body, sources, evidence))
+        self.assertIn("2024 = 3", note(body.replace("LVII,", "50,"), sources, evidence))
+        for wrong in [body.replace("NFL", "NBA"), body.replace("Feb 11", "Feb 31"),
+                      body.replace("Feb 11", "Jul 11"), body.replace(", 2024", ""),
+                      body.replace(b, ""), body.replace("25-22", "25-23"),
+                      body.replace("NFL Super Bowl", "Super Bowl"),
+                      body + f"\nNFL final 2024: 27-22 {b}"]:
+            with self.subTest(wrong=wrong):
+                self.assertEqual(note(wrong, sources, evidence), "")
+
+    def test_score_margins(self):
+        urls = [f"https://example.org/{i}" for i in range(3)]
+        evidence = [dict(tool="read_page", requested=url, final=url, text=text)
+                    for url, text in zip(urls, ["2021 final 0–3", "2022 final 999-996", "2023 final 24-24"])]
+        sources = cli._web.group_sources(evidence)
+        rows = [f"NFL final {2021+i}: {score} {urls[i]}" for i, score in enumerate(["0-3", "999-996", "24-24"])]
+        note = cli._web.score_margin_note
+        pair = "\n".join(rows[:2])
+        tied = note(pair, sources, evidence)
+        self.assertIn("2021 = 3, 2022 = 3", tied)
+        self.assertIn("Closest among these rows: 2021, 2022.", tied)
+        self.assertEqual(note(pair + "\n" + rows[0], sources, evidence), tied)
+        self.assertIn("Closest among these rows: 2023.", note("\n".join(rows), sources, evidence))
+        for invalid in ["", rows[0], "~~~\n" + pair + "\n~~~", pair.replace("NFL", "Auction"),
+                        pair.replace("2022", "2020"), pair.replace("0-3", "0-2"),
+                        pair.replace("NFL final 2022", "NBA final 2022"),
+                        pair.replace(urls[0], "https://example.org/unknown"),
+                        pair + "\n" + rows[0].replace("0-3", "4-2")]:
+            with self.subTest(invalid=invalid):
+                self.assertEqual(note(invalid, sources, evidence), "")
+        for wrong in ["2021-10-30", "2021 10-3", "2021 0-30", "2021-0-3", "2020 0-3"]:
+            self.assertEqual(note(pair, sources, [dict(evidence[0], text=wrong), evidence[1]]), "")
+        self.assertEqual(note(pair, dict(opened=urls[1:], search_only=urls[:1]), evidence), "")
+
+    def test_margin_rendering(self):
+        a, b = "https://example.org/a", "https://example.org/b"
+        events = [dict(tool="read_page", requested=url, final=url, text=text)
+                  for url, text in [(a, "2024 result 25–22"), (b, "2025 result 40-22")]]
+        text = f"NFL final 2024: 25-22 {a}\nNFL final 2025: 40-22 {b}\nBoth were three-point wins."
+        sources = cli._web.group_sources(events)
+        footer = f"\n\nPages opened\n{a}\n{b}"
+        self.assertEqual(cli._web.with_sources(text, sources, events), text + footer)
+        result = cli._web.with_sources(text, sources, events, research=True)
+        self.assertTrue(result.startswith(text))
+        self.assertTrue(result.endswith(footer))
+        self.assertIn("2024 = 3, 2025 = 18", result)
+        self.assertIn("Closest among these rows: 2024.", result)
+        self.assertNotIn("Confirmed", result)
+        self.assertIn("NFL final 2024: 25-22", cli.PROMPT)
+
     def render(self, text, opened=(), hits=(), evidence=()):
         return cli._web.with_sources(text, {"opened": opened, "search_only": hits}, evidence)
 
@@ -1590,6 +1788,165 @@ class JsonTests(MainCase):
     def ask(*contents: str) -> dict:
         roles = ("user", "assistant")
         return {"messages": [{"role": roles[n % 2], "content": c} for n, c in enumerate(contents)]}
+
+    def test_final_rejection_reporting(self):
+        url = "https://example.org/game"
+        write = call("write_file", path="unexpected", content="PRIVATE")
+        for final, reason in [
+            (reply(write), "requested a tool"),
+            (reply(write, text="PRIVATE"), "requested a tool"),
+            (reply(text="  "), "returned an empty answer"),
+            (reply(text="PRIVATE <TOOL_Call>"), "returned tool markup"),
+            (reply(text="<Function=PRIVATE>"), "returned tool markup"),
+        ]:
+            for version in ("1", "2", "3", "terminal"):
+                with (self.subTest(final=final, version=version),
+                      mock.patch.object(cli, "MAX_STEPS", 2),
+                      mock.patch.object(cli.urllib.request, "urlopen",
+                                        return_value=FakeReply({"results": [{"url": url}]}))):
+                    steps = [reply(call("web_search", query="game")), final]
+                    up = mock.Mock(return_value=True)
+                    message = f"Stopped: the model {reason} during the final answer."
+                    if version == "terminal":
+                        _, stdout, stderr, _ = self.run_main("go\n", steps, search_up=up)
+                        self.assertNotIn("PRIVATE", stdout + stderr)
+                        self.assertIn(message, stderr)
+                        continue
+                    code, got, err, _ = self.run_json(self.ask("go"), steps,
+                                                     ("--reply-version", version), search_up=up)
+                    self.assertEqual((code, got["error"], len(got["tools"])), (1, "gen-fail", 1))
+                    self.assertNotIn("PRIVATE", json.dumps(got) + err)
+                    self.assertNotIn("answer", got)
+                    self.assertFalse((self.ws / "unexpected").exists())
+                    if version == "3":
+                        self.assertIn(url, got["partial_answer"])
+                        self.assertEqual(got["message"], message)
+                    else:
+                        self.assertEqual(got["message"], "Stopped: the router did not answer.")
+
+    def test_web_only_evidence(self):
+        alias, page, hit = ["https://example.org/" + part for part in ("alias", "page", "hit")]
+        def read(address, *, evidence):
+            if address == hit:
+                return cli._web.ToolFailure("error: refused", "robots"), True
+            evidence.append(dict(tool="read_page", requested=address, final=page, text="a fact"))
+            return "a fact", True
+
+        opened = reply(call("read_page", url=alias))
+        flags = ("--reply-version", "3", "--web-only")
+        for steps, answer, ok in [
+            ([], "Guess", False), ([opened], "", False), ([opened], "Guess", False),
+            ([reply(call("web_search", query="news"))], "Fact " + hit, False),
+            ([reply(call("read_page", url=hit))], "Fact " + hit, False),
+            ([opened], "Fact " + hit, False), ([opened], "Fact\nSources\n" + page, False),
+            ([opened], "Fact\n" + page, False), ([opened], "~~~\nFact " + page + "\n~~~", False),
+            ([opened], "Fact\nSource: " + page, False),
+            ([opened], "Fact\n- **Sources:** " + page, False),
+            ([opened], "Fact\n[1] " + page, False),
+            ([opened], "Fact\nReferences: " + page, False),
+            ([opened], "Fact\nSource: " + page + " (opened via read_page)", False),
+            ([opened], "Fact " + page + ".", True),
+            ([opened], "See [source](" + alias + ") for this fact.", True),
+        ]:
+            with (self.subTest(answer=answer, steps=steps),
+                  mock.patch.object(cli._web, "CONTACT", "fixture@example.invalid"),
+                  mock.patch.object(cli._web, "read_page", side_effect=read),
+                  mock.patch.object(cli.urllib.request, "urlopen",
+                                    return_value=FakeReply({"results": [{"url": hit}]})),
+                  mock.patch.object(gw, "generate", side_effect=TimeoutError())):
+                code, got, _, _ = self.run_json(self.ask("go"), steps + [reply(text=answer)], flags,
+                                                 search_up=mock.Mock(return_value=True))
+                self.assertEqual((code, got["ok"]), (int(not ok), ok))
+                if not ok:
+                    self.assertEqual(got["error"], "gen-fail")
+                    self.assertNotIn("answer", got)
+                    self.assertIn("page opened this turn", got["message"])
+                    self.assertEqual(bool(got["partial_answer"]), any(got["sources"].values()))
+
+    def test_web_only_usage(self):
+        base = ["agent", "--workspace", str(self.ws), "--model", "lite", "--web-only"]
+        code, stdout, _, _ = self.run_main("", argv=base + ["--no-web"])
+        self.assertEqual((code, stdout), (2, ""))
+        steps = [reply(call("write_file", path="hidden", content="x")), TimeoutError()]
+        _, _, _, chat = self.run_main("go\n", steps, base)
+        self.assertEqual(chat.call_args_list[0].kwargs["tools"], [])
+        code, raw, _, _ = self.run_main(json.dumps(self.ask("go")), steps,
+                                        base + ["--json", "--reply-version", "3", "--progress"])
+        self.assertEqual(code, 1)
+        start, end, final = map(json.loads, raw.splitlines())
+        self.assertEqual(start["name"], "unknown")
+        self.assertEqual(end["reason"], "unavailable")
+        self.assertEqual(final["tools"][0]["reason"], "unavailable")
+        self.assertFalse((self.ws / "hidden").exists())
+
+    def test_research_length_stop(self):
+        url = "https://example.org/game"
+        for model, steps, reason, reject in [
+            ("qwen4", 2, "length", True), ("qwen4", 3, "length", True),
+            ("qwen4", 2, "stop", False), ("lite", 2, "length", False),
+        ]:
+            meta = dict(META, raw={"choices": [{"finish_reason": reason}]})
+            script = [reply(call("web_search", query="game")), reply(text="Example answer", meta=meta)]
+            argv = ["agent", "--workspace", str(self.ws), "--model", model, "--json", "--reply-version", "3"]
+            with (self.subTest(model=model, steps=steps, reason=reason),
+                  mock.patch.object(cli, "MAX_STEPS", steps),
+                  mock.patch.object(cli.urllib.request, "urlopen",
+                                    return_value=FakeReply({"results": [{"url": url}]}))):
+                code, got, err, chat = self.run_json(self.ask("go"), script, argv=argv,
+                    require_ctx=mock.Mock(return_value={model: N_CTX}), search_up=mock.Mock(return_value=True))
+                self.assertEqual((code, chat.call_count), (int(reject), 2))
+                if reject:
+                    self.assertEqual(got["error"], "gen-fail")
+                    self.assertIn("output limit", got["message"])
+                    self.assertNotIn("answer", got)
+                    self.assertNotIn("Example answer", json.dumps(got) + err)
+                    self.assertIn(url, got["partial_answer"])
+                else:
+                    self.assertIn("Example answer", got["answer"])
+
+    def test_progress_usage(self):
+        base = ["agent", "--workspace", str(self.ws), "--model", "lite", "--progress"]
+        for flags in ([], ["--json"], ["--json", "--reply-version", "1"],
+                      ["--json", "--reply-version", "2"]):
+            code, stdout, err, _ = self.run_main("", argv=base + flags)
+            self.assertEqual((code, stdout), (2, ""))
+            self.assertIn("--progress requires", err)
+        flags = ("--reply-version", "3", "--progress")
+        for request, options, error in [
+            ("bad", {}, "bad-request"),
+            (self.ask("go"), {"preflight": mock.Mock(side_effect=SystemExit("offline"))}, "setup"),
+            (self.ask("go"), {}, None),
+        ]:
+            code, got, _, _ = self.run_json(request, [reply(text="ok")], flags, **options)
+            self.assertEqual((code, got.get("error")), (int(bool(error)), error))
+
+    def test_progress_events(self):
+        base = ["agent", "--workspace", str(self.ws), "--model", "lite", "--json", "--reply-version", "3"]
+        (self.ws / "private").write_text("error: secret body")
+        url = "https://example.org/private"
+        calls = reply(call("read_file", path="private"), call("read_file", "b", path="../private"),
+                      call("secret-name", "c"), call("web_search", "d", query="secret query"))
+        expected = []
+        for index, (name, reason) in enumerate([
+            ("read_file", None), ("read_file", "outside-workspace"),
+            ("unknown", "unavailable"), ("web_search", None),
+        ], 1):
+            expected.append(dict(event="tool_start", index=index, name=name))
+            expected.append(dict(event="tool_end", index=index, name=name, ok=reason is None, reason=reason))
+        for final, code in [(reply(text="finished"), 0), (TimeoutError(), 1)]:
+            outputs = []
+            for flags in ([], ["--progress"]):
+                with mock.patch.object(cli.urllib.request, "urlopen",
+                                       return_value=FakeReply({"results": [{"url": url}]})):
+                    status, raw, _, _ = self.run_main(json.dumps(self.ask("go")), [calls, final],
+                                                      base + flags, search_up=mock.Mock(return_value=True))
+                self.assertEqual(status, code)
+                outputs.append(raw.splitlines(keepends=True))
+            plain, stream = outputs
+            self.assertEqual(plain, stream[-1:])
+            self.assertEqual([json.loads(line) for line in stream[:-1]], expected)
+            if code:
+                self.assertIn(url, json.loads(stream[-1])["partial_answer"])
 
     def test_json_setup_budget(self):
         for setup, available in [(0, 600), (240, 600), (300, 540), (839, 1), (840, 0), (901, 0)]:

@@ -183,7 +183,8 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
          tools: list[dict] | None = None,
          system: str | None = None,
          images: list[bytes | Path] | None = None, *,
-         cache_prompt: bool = CACHE_PROMPT) -> tuple[str, list[dict], dict]:
+         cache_prompt: bool = CACHE_PROMPT,
+         disable_tool_calls: bool = False) -> tuple[str, list[dict], dict]:
     """Message-list call. Returns (response_text, tool_calls, meta).
 
     `generate()` is the single-turn wrapper around this, so both share one
@@ -219,6 +220,8 @@ def chat(model: str, messages: list[dict], timeout: int, think: bool = False,
     }
     if tools:
         body_obj["tools"] = tools
+        if disable_tool_calls:
+            body_obj["tool_choice"] = "none"
     if isinstance(fmt, dict):
         # Nested OpenAI shape. The top-level `"schema"` shape in the server README
         # was accepted but ignored on build 10968 (decode came back "{}").

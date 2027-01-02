@@ -264,6 +264,13 @@ WEATHER_TOOL = {
 class ChatTests(GatewayCase):
     """chat() is the message-list entry point the tool suite needs."""
 
+    def test_final_tool_choice(self):
+        self.serve(CHAT_RESPONSE, CHAT_RESPONSE)
+        gw.chat("lite", [], 30, tools=[WEATHER_TOOL])
+        gw.chat("lite", [], 30, tools=[WEATHER_TOOL], disable_tool_calls=True)
+        self.assertNotIn("tool_choice", self.sent(0))
+        self.assertEqual(self.sent(1), dict(self.sent(0), tool_choice="none"))
+
     def test_tools_are_sent_and_calls_come_back_parsed(self):
         self.serve(TOOL_CALL_RESPONSE)
         text, calls, meta = gw.chat(

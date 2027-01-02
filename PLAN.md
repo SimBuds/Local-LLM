@@ -80,8 +80,10 @@ They cannot guarantee identical outputs or completion of a long web search.
 **Research answer reserve (Phase 69).** Once a web tool has run, limit
 further research generation to the time left above 120 seconds. Stop
 starting tools with 150 seconds or less left, allowing a 30-second margin.
-When time reaches that threshold or only one step remains, remove tools
-and append `eval/prompts/agent-finish.md` to the system instructions.
+When time reaches that threshold or only one step remains, disable tool
+execution and request a final answer using `eval/prompts/agent-finish.md`.
+Except for cached Qwen4 turns, omit the definitions and append the
+instruction to the system prompt.
 If a shortened generation wait expires at the reserve, use the remaining
 step budget for one final attempt. Reject empty replies, structured calls
 and Qwen tool markup on that attempt. The context guard still applies.
@@ -91,6 +93,220 @@ In a two-step scratch Qwen4 turn with a synthetic search result, withdrawing
 tools alone produced literal read_page markup. With the final instruction,
 the turn took 5.28 seconds after loading and returned the expected code
 with the snippet limitation and link. The 2,048-token ceiling is unchanged.
+
+**Long research check (Phase 73, 2027-01-02).** On a scratch router with
+the deployed Qwen4 preset, two identical v3 requests for linked Super Bowl
+recaps covering 2015 through 2026 used separate empty page caches. Both
+reached 48 tool calls and 25 model calls without router truncation.
+
+| Start | Elapsed | Last prompt tokens processed | Last prompt time | Result |
+|---|---:|---:|---:|---|
+| Cold | 245.5 s | 77,684 | 71.9 s | gen-fail |
+| Warm | 213.9 s | 66,188 | 62.6 s | gen-fail |
+
+Both exceeded the earlier 21-request, roughly 48,500-token workload.
+Neither exhausted the 600-second turn budget. Prefix reuse worked during
+research, but the tool-free final call processed nearly the entire context.
+Both replies exited 1 with a source-only recap of 10 opened and 10
+search-only links. Neither delivered the requested answer. The router
+logged generation even though the agent reported no response. The same
+error covers unusable final output and transport failures. These runs
+did not capture the raw final responses to distinguish them.
+
+**Final answer diagnostics (Phase 74).** On the tool-free step, classify
+structured calls first, then empty text, then raw tool markup. Keep only
+the fixed reason for the rejected reply. Terminal and v3 messages explain
+the rejection. The error code stays `gen-fail` and v1/v2 wording stays fixed.
+
+Repeating the Phase 73 request on the same date confirmed raw tool markup
+in the cold run after 48 tool calls and 25 model calls (268.7 s). The agent
+returned a source recap. The warm run finished in 165.4 s with 31 tool
+calls, 19 model calls and a 6,812-character answer. Both returned ten
+opened and ten search-only links. This checks delivery, not factual
+accuracy. The successful run ended before the forced final step. These
+two samples do not establish a cold versus warm effect.
+
+**Cached final answers (Phase 75).** On a forced interactive Qwen4 final
+step, retain the system prompt and tool definitions, set `tool_choice` to
+`none` and append the finish instruction as a temporary user message.
+Keep it out of history. The agent still rejects calls and raw tool markup
+before execution even if the model ignores the instruction.
+
+On a scratch router, three scripted page reads supplied synthetic station
+bulletins. Real Qwen4 processed the first two pages before the final call
+and answered from all three (seed 42, temperature zero). Both baseline
+runs processed 3,671 final prompt tokens with zero reuse in 3.48 and
+3.39 seconds. Both revised runs reused 4,067 tokens and processed 150
+new tokens in 0.96 and 0.93 seconds. All four returned the three correct
+codes and URLs with no extra calls or saved reminder. These timings
+measure final prompt processing alone. The fixture tests cache reuse
+and delivery, leaving long live searches to a separate check.
+
+**Long research retest (Phase 76).** Both repeats of the Phase 73
+request returned v3 success with no raw tool markup. Each used 48 tool
+calls, a forced answer on model call 25 and one assessment call.
+The router reported no context truncation.
+
+| Start | Elapsed | New final prompt tokens | Prompt time | Opened / search-only links | Years absent from answer body |
+|---|---:|---:|---:|---:|---|
+| Cold | 207.89 s | 1,484 | 2.33 s | 3 / 10 | 2017, 2020, 2023 |
+| Warm | 244.67 s | 6,978 | 7.57 s | 10 / 10 | 2016, 2017, 2024 |
+
+Both generated exactly 2,048 tokens on the final step. Delivery succeeded
+but neither answer covered the requested twelve years. Checking year
+strings before the source footer detects omissions without establishing
+accuracy. The generation ceiling and coverage need separate evaluation.
+
+**Output budget trial (Phase 78).** Scratch Qwen4 used synthetic game
+reports, seed 42, temperature zero and a fresh prefix warmup per run.
+The served context was 131,072. Final requests reused 45,856 tokens with
+all reports or 41,848 with one missing, then processed 4,150 new tokens
+in 4.11 to 4.15 seconds. No tool calls or tool markup appeared.
+
+| Reports | Limit | Generated | Generation | Final elapsed | Stop | Year sections |
+|---|---:|---:|---:|---:|---|---:|
+| 12 | 2,048 | 2,048 | 39.78 s | 43.95 s | length | 10, last cut short |
+| 12 | 4,096 | 2,838 | 54.58 s | 58.71 s | stop | 12 |
+| 11 | 2,048 | 2,028 | 38.24 s | 42.37 s | stop | 12 |
+| 11 | 4,096 | 2,160 | 39.97 s | 44.10 s | stop | 12 |
+
+Both larger-budget replies included the expected dates, teams, scores,
+MVPs, return distances and URLs for available years. Both missing-page
+trials disclosed the gap. The larger budget allowed a complete report
+within 120 seconds in these cases. It did not guarantee correct reasoning.
+Both longer-budget answers identified the closest game but made other
+incorrect scoring comparisons. Only one run per case and limit was
+measured. Neither used the full 4,096 tokens.
+
+**Research output limit (Phase 79).** On forced cached Qwen4 research
+answers only, allow 4,096 output tokens when the context estimate fits,
+counting an extra token per byte of the finish reminder. Otherwise keep
+2,048 if possible or stop for context. Deadlines and tool budgets stay
+unchanged. For early and forced Qwen4 research answers, an explicit
+`finish_reason=length` causes `gen-fail` before appending the answer.
+Preserve the v3 source recap. Never infer truncation from token count.
+
+The scratch loop with twelve scripted reads selected 4,096 and reused
+45,856 tokens. Real Qwen4 processed 4,150 new tokens in 4.14 seconds,
+then generated 2,838 in 56.08 seconds and stopped naturally. All twelve
+fixture links appeared. This check measures delivery and budget selection.
+
+**Live budget retest (Phase 80).** Two repeats of the Phase 76 request
+with independent page caches returned v3 success and natural stops.
+Neither exposed raw tool markup or reported router context truncation.
+
+| Start | Elapsed | Answer step | Limit | Generated | Cached / new prompt tokens | Prompt + generation | Tool failures / calls |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Cold | 255.58 s | Forced | 4,096 | 3,306 | 68,151 / 3,480 | 81.44 s | 9 / 48 |
+| Warm | 183.60 s | Early | 2,048 | 1,551 | 51,184 / 140 | 38.30 s | 21 / 46 |
+
+The forced answer included twelve year sections with links, a comparison
+and caveats. The early answer listed twelve years but marked 2022 and
+2023 as gaps, lacked inline links and described three three-point margins
+while listing margins of three, six and four. Both answers reported
+search limitations. The replies returned ten opened links each and ten
+and zero search-only links respectively. The runs demonstrate delivery
+and conditional budget selection. They do not establish factual accuracy,
+equal evidence availability or a difference caused by model load state.
+
+**Search availability (Phase 81).** One direct local SearXNG JSON query
+for Super Bowl XLIX NFL recap returned HTTP 200, zero results and two
+unresponsive engines. DuckDuckGo reported CAPTCHA and Google CSE reported
+too many requests. This identifies upstream restrictions on that request.
+It does not establish their duration or explain earlier page failures.
+The search health check only measures the local endpoint. The agent
+classifies empty searches as completed calls and records no source.
+Count engine restrictions separately from tool errors and page refusals.
+Do not bypass provider limits or change the local limiter to treat them.
+
+**Search backoff (Phase 82).** When no usable links remain and SearXNG
+reports CAPTCHA, too many requests, rate limit or rate limited, return
+`unavailable` and skip further search requests in the same turn. Count
+skipped calls in activity. Retain ordinary empty results and useful hits
+even when some engines fail. The pause can miss another engine recovering
+mid-turn. It expires with the turn. Keep page protections in force and
+ask the model to cite each finding inline and disclose evidence gaps.
+
+**Score arithmetic (Phase 83).** Reuse the trailing citation parser for
+explicit final score lines in the four supported competitions. Require a
+single link resolving to a single opened text and the same ordered score
+within 160 characters of the year after whitespace normalization. Exclude
+conflicting years and withhold mixed leagues. Compare absolute differences
+for at least two distinct eligible years and list all minimum ties. The
+arithmetic note precedes the footer. It changes neither claim decisions
+nor model prose. Nearby numbers can refer to different games. No game
+identity, completion or independent corroboration follows from this check.
+
+**Live research quality retest (Phase 84).** Repeat the Phase 80
+request with independent page caches and an empty workspace per turn.
+Both turns stopped naturally before the forced final step. In each,
+the first blocked search paused the turn and the second search attempt
+sent no request. Page reading remained available on both turns.
+
+| Start | Elapsed | Generated | Page reads | Other calls besides search | Years with inline links |
+|---|---:|---:|---:|---|---:|
+| Cold | 139.06 s | 1,395 | 14 successful | None | 12 |
+| Warm | 26.20 s | 831 | None | Two file listings, one invalid | 0 |
+
+The cold answer used Wikipedia instead of the requested reporting.
+Its three closest margins agreed with its own score lines, but those
+lines included team names and dates outside the required format. The
+computed note did not run. The warm answer wrongly equated paused search
+with unavailable page access, used memory despite the web-only request
+and ranked six points ahead of three. It disclosed missing evidence.
+Neither run produced the computed note or met the full research brief.
+A successful exit and a short duration do not establish research quality.
+A request in prose to use only the web does not disable workspace tools.
+
+**Web-only permissions (Phase 85).** Callers opt in with `--web-only`.
+The shared tool list excludes all file operations at both presentation
+and execution, even when search is unavailable. Workspace and sandbox
+preflight still run. Default mode and `--no-web` keep their permissions.
+Server must opt in separately. Model instructions never grant access.
+
+**Web-only evidence (Phase 86).** Before adding the source footer, require
+at least one citation beside prose resolving to a unique opened URL with
+nonempty text from this turn. Accept observed redirect aliases. Exclude
+code, standalone links and search-only hits. On failure omit the proposed
+answer, preserve earlier history and use the existing generation failure
+and source recap paths. The gate measures citation presence. It does
+not certify relevance, completeness or truth.
+
+**Page fallback (Phase 87).** A blocked search or skipped retry tells
+the model whether page reading remains available. Keep this hint out of
+activity and evidence. Supplied or known URLs still pass the usual
+network, contact and robots checks. A paused upstream search differs
+from a failed local startup health check, which disables both web tools.
+The first live fixture placed the link on a separate source label.
+Web-only checks now require words beyond common English citation labels
+on the link line. This syntactic check cannot establish semantic support.
+
+**Dated score rows (Phase 88).** Accept the observed Super Bowl XLIX
+through LX format with February date, team, score, optional OT and one
+trailing citation. Apply the same year and score checks as Phase 83.
+The parser recognizes the format without verifying the date, team or
+game number. Replaying all twelve Phase 84 row shapes with synthetic
+page text returned twelve margins and the three-point tie for 2022–24.
+
+**Restricted research benchmark (Phase 89).** Repeat the Phase 84
+request with explicit --web-only and v3 progress. Both turns ended
+naturally before the forced step with twelve linked score rows, thirteen
+successful page reads, no file calls and empty scratch workspaces. Each
+had one upstream search block and one suppressed search attempt.
+
+| Start | Elapsed | Progress events | Successful searches | Page errors | Generated tokens | Margins computed |
+|---|---:|---:|---:|---:|---:|---:|
+| Cold | 145.42 s | 36 | 3 | 0 | 1,797 | 0 |
+| Warm | 119.12 s | 34 | 0 | 2 HTTP | 1,362 | 10 |
+
+The cold answer inserted parenthesized game names after the year.
+That format bypassed the calculation and the model singled out 2024
+despite listing three equal margins. The warm note omitted 2017 and
+2018 and returned the 2022–24 tie among eligible rows. Both turns
+reported gaps in the requested reporting. The warm answer relied on
+Wikipedia. These trials demonstrate restricted delivery and partial
+arithmetic coverage, without verifying facts or isolating the effect
+of the changes from varying engine availability.
 
 **Repeated results (Phase 70).** For the current turn only, track the first
 tool position of each successful search response and each page body by
@@ -177,8 +393,17 @@ combined footer within 4 KiB of UTF-8 including headings and any omission
 notice. Skip whole links to protect the answer and limit how much of the
 Hub's shared history each turn consumes.
 
-**Structured sources (Phase 47).** The Hub opts in with
-`--json --reply-version 2`. Preserve
+**Tool progress (Phase 77).** Only explicit JSON v3 with `--progress`
+streams flushed `tool_start` and `tool_end` lines before the usual reply.
+Pair by one-based execution index. Restrict names to offered tools or
+`unknown` and derive success from typed failures. Never stream targets,
+arguments, results or raw errors. See README for the wire format.
+The Hub still needs to opt in and handle partial reads. A real scratch
+Qwen4 search delivered start and end through a pipe at 19.960 and
+20.605 seconds, before the successful reply at 22.762 seconds.
+
+**Structured sources (Phase 47).** Available from
+`--json --reply-version 2` onward. Preserve
 the default v1 bytes and the same answer in all versions. Share
 `_select_sources` between footer rendering and stopped turns. Completed
 turns reuse the exact displayed selection, including omissions. Pair
@@ -204,7 +429,7 @@ built from the selected opened titles and links followed by search-only
 links. Return null on success, without usable sources or when the recap
 would exceed the 2 MiB reply budget. No new model call, page excerpt,
 decision or saved assistant message. Treat the recap as untrusted display
-text. Use the structured fields for status. Server currently requests v2.
+text. Use the structured fields for status. Server requests v3.
 See [the v3 contract](README.md#partial-research-in-json-v3).
 
 **Failed turns (Phase 49).** Include `web` and `pages` on every v2 and v3
@@ -316,7 +541,7 @@ Server `63f5427` defaults to `qwen4`. The Hub lists `qwen4`, `studio`,
 choice backed by Qwen4. Both share availability, state and context.
 Unloading acts on each physical router entry once.
 
-General text Chat runs `scripts/agent --json --reply-version 2` once per
+General text Chat runs `scripts/agent --json --reply-version 3` once per
 turn with the model instructions prefixed to the first user message.
 A retained photo sends general Chat directly to the router, even on
 text follow-ups. Studio also bypasses the agent. Its direct requests
@@ -840,7 +1065,7 @@ missed-run behavior, retention and notification expectations.
 
 1. Extend evidence coverage for periods, publication dates and independent
    reporting. Require ordering evidence before confirming a latest result.
-2. Coordinate opt-in progress events and prior tool context with Server.
+2. Coordinate Server adoption of progress events and prior tool context.
    Preserve the single-reply interface. Keep private file contents out of
    progress messages and prior tool summaries.
 3. Connect validated public data with quota and cache controls. Follow with

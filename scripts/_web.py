@@ -902,6 +902,49 @@ def _select_sources(body: str, sources: dict, evidence: list[dict]) -> tuple[dic
     return shown, footer, notice
 
 
+def score_margin_note(body: str, sources: dict, evidence: list[dict]) -> str:
+    """Compare explicit score rows, without inferring game identity or authority."""
+    if " final " not in body and "NFL Super Bowl " not in body:
+        return ""
+    points = r"(0|[1-9][0-9]{0,2})[-–](0|[1-9][0-9]{0,2})"
+    league = None
+    scores = {}
+    excluded = set()
+    for claim in claim_candidates(body, sources, evidence):
+        row = re.fullmatch(r"(.+?) final ((?:19|20)[0-9]{2}): " + points, claim["text"])
+        if not row:
+            row = re.fullmatch(
+                r"(NFL) Super Bowl (?:XLIX|50|L(?:I{1,3}|IV|VI{0,3}|IX|X)), Feb (?:[1-9]|1[0-9]|2[0-8]), "
+                r"(20[0-9]{2}): " + TEAM + " " + points + r"(?: \(OT\))?", claim["text"])
+        if not row or row[1] not in FINAL_SCOPES:
+            continue
+        if league and league != row[1]:
+            return ""
+        league, year, left, right = row.groups()
+        pair = (int(left), int(right))
+        if year in scores and scores[year] != pair:
+            excluded.add(year)
+        scores[year] = pair
+        reads = claim["evidence_indices"]
+        if len(claim["citations"]) != 1 or len(reads) != 1:
+            excluded.add(year)
+            continue
+        page = " ".join(evidence[reads[0]]["text"].split())
+        # Exclude scores embedded in longer numbers or ISO dates.
+        score = rf"(?<![\w/–-]){left} *[-–] *{right}(?![\w/–-])"
+        date = rf"\b{year}\b"
+        if not re.search(rf"{date}.{{0,160}}{score}|{score}.{{0,160}}{date}", page):
+            excluded.add(year)
+    margins = {y: abs(a - b) for y, (a, b) in scores.items() if y not in excluded}
+    if len(margins) < 2:
+        return ""
+    smallest = min(margins.values())
+    closest = ", ".join(y for y, margin in margins.items() if margin == smallest)
+    values = ", ".join(f"{y} = {margin}" for y, margin in margins.items())
+    return (f"\n\n{league} point margins from cited scores (game identities unchecked)\n"
+            f"{values}\nClosest among these rows: {closest}.")
+
+
 def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bool = False,
                  selected: dict | None = None) -> str:
     """Append only observed URLs. Count headings, separators and notice in the budget."""
@@ -917,7 +960,8 @@ def with_sources(text: str, sources: dict, evidence: list[dict], *, research: bo
         selected.update(shown)
     body = body if footer else text
     if research:
-        body = _mark_links(body, sources, evidence)
+        margins = score_margin_note(body, sources, evidence)
+        body = _mark_links(body, sources, evidence) + margins
     return body + footer + notice
 
 

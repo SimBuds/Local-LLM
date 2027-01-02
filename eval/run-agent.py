@@ -150,11 +150,29 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
             if not finish and wait > int(remaining) - answer_reserve:
                 wait = int(remaining) - answer_reserve
                 shortened = True
+        request_messages = messages
+        request_tools = tools
+        request_options = options
+        keep_prefix = finish and reuse and name == "qwen4"
         if finish:
-            system += "\n\n" + (REPO_ROOT / "eval/prompts/agent-finish.md").read_text(encoding="utf-8")
+            instruction_text = (REPO_ROOT / "eval/prompts/agent-finish.md").read_text(encoding="utf-8")
+            if keep_prefix:
+                # Allow one token per UTF-8 byte of the added reminder.
+                room = n_ctx - next_prompt - len(instruction_text.encode("utf-8"))
+                if room < options.get("num_predict", NUM_PREDICT):
+                    out["stop"] = "context"
+                    break
+                if room >= 4096:
+                    request_options = dict(options, num_predict=4096)
+                # Keep the rendered prefix stable and the reminder out of history.
+                request_messages = [*messages, {"role": "user", "content": instruction_text}]
+            else:
+                system += "\n\n" + instruction_text
+                request_tools = None
         try:
-            text, calls, meta = chat(name, messages, wait, think=think, options=options,
-                                     tools=None if finish else tools, system=system, cache_prompt=reuse)
+            text, calls, meta = chat(name, request_messages, wait, think=think, options=request_options,
+                                     tools=request_tools, system=system, cache_prompt=reuse,
+                                     disable_tool_calls=keep_prefix)
         except (urllib.error.URLError, TimeoutError) as e:
             if shortened and _timed_out(e) and deadline - time.monotonic() <= answer_reserve + 1:
                 finish = True
@@ -174,10 +192,23 @@ def run_loop(name: str, think: bool, instruction: str, tools: list[dict], system
                 raw.get("usage", {}).get("prompt_tokens", 0),
                 out["prompt_tokens"] + raw.get("timings", {}).get("cache_n", 0))
         speeds.append({"tok_per_s": tok_per_s(meta)})
-        if finish and (calls or not text.strip() or "<tool_call" in text.lower() or "<function=" in text.lower()):
-            out["stop"] = "gen-fail"
-            break
+        if finish:
+            if calls:
+                out["final_rejection"] = "requested a tool"
+            elif not text.strip():
+                out["final_rejection"] = "returned an empty answer"
+            elif "<tool_call" in text.lower() or "<function=" in text.lower():
+                out["final_rejection"] = "returned tool markup"
+            if "final_rejection" in out:
+                out["stop"] = "gen-fail"
+                break
         if not calls:
+            if researching and reuse and name == "qwen4":
+                choices = raw.get("choices")
+                if choices and choices[0].get("finish_reason") == "length":
+                    out["stop"] = "gen-fail"
+                    out["final_rejection"] = "reached the output limit"
+                    break
             messages.append({"role": "assistant", "content": text})
             out["stop"] = "done"
             break
